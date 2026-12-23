@@ -1,0 +1,51 @@
+<div class="shell">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-mark">AS</div>
+      <div>
+        <div class="brand-title">AptiScan</div>
+        <div class="brand-sub">Rust · ARTEX Engine</div>
+      </div>
+    </div>
+
+    <nav class="nav">
+      <a routerLink="/" routerLinkActive="active" [routerLinkActiveOptions]="{ exact: true }">Dashboard</a>
+      <a routerLink="/tasks" routerLinkActive="active">Tasks &amp; Dual-Graph</a>
+      <a routerLink="/findings" routerLinkActive="active">Findings</a>
+      <a routerLink="/traffic" routerLinkActive="active">Traffic &amp; Replay</a>
+      <a routerLink="/approvals" routerLinkActive="active">
+        Approvals &amp; Rules
+        @if (health()?.counts?.pending_approvals; as p) {
+          @if (p > 0) {
+            <span class="badge-danger">{{ p }}</span>
+          }
+        }
+      </a>
+      <a routerLink="/wire-lab" routerLinkActive="active">Wire &amp; Race Lab</a>
+      <a routerLink="/settings" routerLinkActive="active">LLM &amp; Egress</a>
+    </nav>
+
+    <div class="sidebar-footer">
+      @if (health(); as h) {
+        <div class="status-row">
+          <span class="dot ok"></span>
+          <span>API v{{ h.version }}</span>
+        </div>
+        <div class="status-row">
+          <span class="dot" [class.ok]="h.llm_configured" [class.warn]="!h.llm_configured"></span>
+          <span>{{ h.llm_configured ? 'LLM Ready' : 'LLM Unconfigured' }}</span>
+        </div>
+        <div class="status-meta">Noise: {{ h.noise_profile }}</div>
+      } @else {
+        <div class="status-row">
+          <span class="dot warn"></span>
+          <span>Connecting to Rust API…</span>
+        </div>
+      }
+    </div>
+  </aside>
+
+  <main class="content">
+    <router-outlet />
+  </main>
+</div>

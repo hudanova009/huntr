@@ -1,0 +1,61 @@
+<h1>AptiScan Command Center</h1>
+<p class="subtitle">
+  Autonomous multi-agent penetration testing written in Rust + Angular 22 (ARTEX Dual-Graph Architecture).
+</p>
+
+@if (health(); as h) {
+  <div class="grid-4">
+    <div class="card">
+      <div class="stat-label">Tasks</div>
+      <div class="stat-value">{{ h.counts.tasks }}</div>
+    </div>
+    <div class="card">
+      <div class="stat-label">Findings</div>
+      <div class="stat-value">{{ h.counts.findings }}</div>
+    </div>
+    <div class="card">
+      <div class="stat-label">Discovered Assets</div>
+      <div class="stat-value">{{ h.counts.assets }}</div>
+    </div>
+    <div class="card">
+      <div class="stat-label">Pending Approvals</div>
+      <div class="stat-value">{{ h.counts.pending_approvals }}</div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Active Trust Boundaries</h2>
+    <div class="row">
+      <span class="pill ok">Untrusted Boundary: {{ h.untrusted_boundary ? 'ON (Nonce-Tagged)' : 'OFF' }}</span>
+      <span class="pill">Noise Profile: {{ h.noise_profile }}</span>
+      <span class="pill" [class.ok]="h.llm_configured">
+        LLM Pool: {{ h.llm_configured ? 'Configured' : 'Needs Setup' }}
+      </span>
+      <span class="pill" [class.ok]="h.oob_enabled">
+        OOB Listener: {{ h.oob_enabled ? 'Enabled' : 'Disabled' }}
+      </span>
+    </div>
+  </div>
+}
+
+<div class="card">
+  <div class="row" style="justify-content: space-between; margin-bottom: 0.75rem">
+    <h2>Live Engine Event Stream (SSE)</h2>
+    <div class="row">
+      <a class="btn" routerLink="/tasks">Create / Manage Tasks</a>
+      <a class="btn secondary" routerLink="/settings">Configure LLM</a>
+    </div>
+  </div>
+  @for (ev of liveEvents(); track $index) {
+    <div style="padding: 0.45rem 0; border-bottom: 1px solid #1e293b; font-size: 0.85rem">
+      <span class="pill">#{{ ev.exploration_id }}</span>
+      <span class="pill">{{ ev.worker }}</span>
+      <span class="pill">{{ ev.kind }}</span>
+      <span style="margin-left: 0.5rem">{{ ev.summary }}</span>
+    </div>
+  } @empty {
+    <p class="subtitle" style="margin: 0">
+      Waiting for live planner/worker events… Start a task to stream real-time activity here.
+    </p>
+  }
+</div>

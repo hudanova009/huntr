@@ -1,0 +1,121 @@
+<h1>LLM Providers &amp; Egress Noise Governor</h1>
+<p class="subtitle">
+  Configure multi-provider LLM chains (keys encrypted at rest with AES-256-GCM) and pace outbound target traffic.
+</p>
+
+@if (statusMsg()) {
+  <div class="card" style="border-color: #6d28d9">{{ statusMsg() }}</div>
+}
+
+<div class="grid-2">
+  <div class="card">
+    <h2>{{ editingId() !== null ? 'Edit LLM Profile #' + editingId() : 'Add / Update LLM Profile' }}</h2>
+    <div class="row" style="margin-bottom: 0.75rem">
+      <button type="button" class="secondary" (click)="applyPreset('groq')">Preset: Groq (Free)</button>
+      <button type="button" class="secondary" (click)="applyPreset('gemini')">Preset: Gemini (Free)</button>
+      <button type="button" class="secondary" (click)="applyPreset('openrouter')">Preset: OpenRouter (Free)</button>
+      <button type="button" class="secondary" (click)="applyPreset('ollama')">Preset: Ollama (Local)</button>
+    </div>
+    <label>Profile Name</label>
+    <input [(ngModel)]="name" />
+
+    <label>Provider Format</label>
+    <select [(ngModel)]="format" (ngModelChange)="onFormatChange()">
+      <option value="openai">OpenAI / OpenAI-Compatible (/v1/chat/completions)</option>
+      <option value="anthropic">Anthropic (/v1/messages)</option>
+      <option value="openai-responses">OpenAI Responses API (/v1/responses)</option>
+      <option value="ollama">Ollama (Local Keyless)</option>
+    </select>
+
+    <label>Base URL</label>
+    <input [(ngModel)]="baseUrl" />
+
+    <label>Model ID</label>
+    <div class="row" style="margin-bottom: 0.75rem">
+      <input [(ngModel)]="model" style="flex: 1; margin: 0" />
+      <button type="button" class="secondary" (click)="fetchModels()">↻ Fetch Models</button>
+    </div>
+    @if (availableModels().length > 0) {
+      <label>Select from Live Provider Models ({{ availableModels().length }})</label>
+      <select [(ngModel)]="model">
+        @for (m of availableModels(); track m) {
+          <option [value]="m">{{ m }}</option>
+        }
+      </select>
+    }
+
+    <label>API Key (leave empty for Ollama or to keep existing)</label>
+    <input type="password" [(ngModel)]="apiKey" placeholder="sk-..." />
+
+    <div class="row" style="margin-bottom: 0.75rem">
+      <div style="flex: 1">
+        <label>Failover Priority</label>
+        <input type="number" [(ngModel)]="priority" style="margin: 0" />
+      </div>
+      <label style="display:flex;align-items:center;gap:0.4rem;margin: 1.2rem 0 0">
+        <input type="checkbox" [(ngModel)]="isDefault" style="width:auto;margin:0" /> Default Profile
+      </label>
+    </div>
+
+    <div class="row">
+      <button (click)="saveLlm()">{{ editingId() !== null ? 'Update Profile' : 'Save Profile' }}</button>
+      @if (editingId() !== null) {
+        <button type="button" class="secondary" (click)="cancelEdit()">Cancel Edit</button>
+      }
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Configured Profiles ({{ profiles().length }})</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Format / Model</th>
+          <th>Key</th>
+          <th>Action</th>
+        </tr>
+      </thead>
+      <tbody>
+        @for (p of profiles(); track p.id) {
+          <tr>
+            <td>
+              <strong>{{ p.name }}</strong>
+              @if (p.is_default) {
+                <span class="pill ok">default</span>
+              }
+            </td>
+            <td>
+              <span class="pill">{{ p.format }}</span>
+              <div style="font-size:0.78rem;color:#94a3b8">{{ p.model }}</div>
+            </td>
+            <td><code>{{ p.api_key_hint || 'keyless' }}</code></td>
+            <td>
+              <div class="row">
+                <button class="secondary" (click)="testProfile(p)">Test</button>
+                <button class="secondary" (click)="editProfile(p)">Edit</button>
+                <button class="danger" (click)="deleteProfile(p)">Delete</button>
+              </div>
+            </td>
+          </tr>
+        } @empty {
+          <tr><td colspan="4" style="color:#94a3b8">No LLM profiles yet.</td></tr>
+        }
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="card">
+  <h2>Egress Noise Governor (Active: {{ noiseProfile() }})</h2>
+  <div class="row">
+    <select [(ngModel)]="selectedNoise" style="max-width: 260px; margin: 0">
+      <option value="off">off (strict passthrough)</option>
+      <option value="quiet">quiet (2 req/s, burst 4, 1 in-flight)</option>
+      <option value="balanced">balanced (5 req/s, burst 10, 2 in-flight)</option>
+      <option value="aggressive">aggressive (20 req/s, burst 40, 4 in-flight)</option>
+    </select>
+    <input [(ngModel)]="customUa" placeholder="Optional Target User-Agent" style="flex: 1; margin: 0" />
+    <button (click)="saveNoise()">Apply Profile</button>
+  </div>
+</div>

@@ -1,0 +1,315 @@
+#![allow(dead_code)]
+
+mod agent;
+mod config;
+mod crypto;
+mod db;
+mod egress;
+mod llm;
+mod oob;
+mod report;
+mod security;
+mod server;
+mod traffic;
+mod wire;
+
+use crate::agent::engine::Engine;
+use crate::config::AppConfig;
+use crate::crypto::{JwtSigner, SecretBox};
+use crate::db::Database;
+use crate::egress::{EgressGovernor, NoiseProfile};
+use crate::llm::LlmPool;
+use crate::oob::OobStore;
+use crate::report::{render_csv, render_markdown};
+use crate::security::intercept::Interceptor;
+use crate::server::AppState;
+use crate::traffic::TrafficManager;
+use anyhow::Result;
+use clap::{Parser, Subcommand};
+use std::path::PathBuf;
+use tracing_subscriber::EnvFilter;
+
+#[derive(Parser)]
+#[command(
+    name = "aptiscan",
+    version,
+    about = "AptiScan — Autonomous multi-agent penetration testing platform written in Rust (ARTEX alternative)"
+)]
+struct Cli {
+    /// Optional path to JSON config file (default: ./aptiscan.json)
+    #[arg(short, long, global = true)]
+    config: Option<PathBuf>,
+
+    #[command(subcommand)]
+    command: Commands,
+}
+
+#[derive(Subcommand)]
+enum Commands {
+    /// Start the AptiScan web API, Angular UI server, recording proxy, and optional OOB listener
+    Serve {
+        /// Override HTTP listen address (default 127.0.0.1:8787)
+        #[arg(long)]
+        addr: Option<String>,
+        /// Override recording HTTP proxy address (default 127.0.0.1:8788)
+        #[arg(long)]
+        proxy_addr: Option<String>,
+        /// Disable the recording HTTP proxy
+        #[arg(long)]
+        no_proxy: bool,
+        /// Path to compiled Angular UI dist folder (default: web/dist/web/browser)
+        #[arg(long)]
+        ui_dir: Option<PathBuf>,
+    },
+    /// Generate a starter aptiscan.json configuration file
+    InitConfig {
+        #[arg(long, default_value = "aptiscan.json")]
+        output: PathBuf,
+    },
+    /// Create a new autonomous pentest task from the CLI
+    NewTask {
+        #[arg(long)]
+        title: String,
+        #[arg(long)]
+        goal: String,
+        #[arg(long, default_value = "")]
+        description: String,
+        /// Authorized scope domains (repeatable, e.g. --domain example.com)
+        #[arg(long = "domain")]
+        domains: Vec<String>,
+        /// Enable Turbo mode (auto-approves in-scope ask rules; deny rules still block)
+        #[arg(long)]
+        turbo: bool,
+    },
+    /// Export a task's penetration test report (md, json, or csv)
+    Report {
+        #[arg(long)]
+        task_id: i64,
+        #[arg(long, default_value = "md")]
+        format: String,
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+    },
+    /// Configure or add an LLM provider profile (anthropic, openai, openai-responses, ollama)
+    AddLlm {
+        #[arg(long)]
+        name: String,
+        #[arg(long)]
+        format: String,
+        #[arg(long)]
+        model: String,
+        #[arg(long, default_value = "")]
+        base_url: String,
+        #[arg(long, default_value = "")]
+        api_key: String,
+        #[arg(long)]
+        default: bool,
+    },
+}
+
+fn bootstrap_runtime(cfg: &AppConfig) -> Result<AppState> {
+    cfg.ensure_dirs()?;
+    let key_dir = PathBuf::from(&cfg.key_dir);
+    let secrets = SecretBox::init(&key_dir)?;
+    let jwt = JwtSigner::init(&key_dir)?;
+    let db = Database::open(&cfg.db_path(), secrets)?;
+
+    // Auto-seed env LLM config as a profile if DB has none yet
+    if db.list_llm_profiles()?.is_empty() {
+        if let Some(ref prov) = cfg.llm.provider {
+            let model = cfg.llm.model.clone().unwrap_or_else(|| match prov.as_str() {
+                "anthropic" => "claude-sonnet-4-20250514".to_string(),
+                "ollama" => "qwen2.5-coder:14b".to_string(),
+                _ => "gpt-4o".to_string(),
+            });
+            let base = cfg.llm.base_url.clone().unwrap_or_default();
+            let key = cfg.llm.api_key.clone().unwrap_or_default();
+            if prov == "ollama" || !key.is_empty() {
+                let _ = db.upsert_llm_profile(
+                    "env-default",
+                    prov,
+                    &base,
+                    cfg.llm.proxy.as_deref().unwrap_or(""),
+                    &model,
+                    &key,
+                    100,
+                    true,
+                    200,
+                    4096,
+                );
+                tracing::info!("Seeded LLM profile 'env-default' ({}/{})", prov, model);
+            }
+        }
+    }
+
+    let llm = LlmPool::new(db.clone())?;
+    let interceptor = Interceptor::new(db.clone());
+    let traffic = TrafficManager::new(db.clone(), cfg.traffic_blob_dir(), cfg.evidence_blob_dir())?;
+    let egress = EgressGovernor::new(NoiseProfile::by_name(
+        &cfg.noise_profile,
+        cfg.target_user_agent.clone(),
+    ));
+    let oob = OobStore::new(cfg.oob_public_url.clone());
+    let engine = Engine::new(
+        cfg.clone(),
+        db.clone(),
+        llm.clone(),
+        interceptor.clone(),
+        traffic.clone(),
+        egress.clone(),
+        oob.clone(),
+    );
+
+    Ok(AppState {
+        cfg: cfg.clone(),
+        db,
+        llm,
+        engine,
+        interceptor,
+        traffic,
+        egress,
+        oob,
+        jwt,
+    })
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
+        )
+        .init();
+
+    let cli = Cli::parse();
+    let mut cfg = AppConfig::load(cli.config.as_deref())?;
+
+    match cli.command {
+        Commands::InitConfig { output } => {
+            let sample = serde_json::to_string_pretty(&AppConfig::default())?;
+            std::fs::write(&output, sample)?;
+            println!("Wrote starter configuration to {}", output.display());
+            Ok(())
+        }
+        Commands::NewTask {
+            title,
+            goal,
+            description,
+            domains,
+            turbo,
+        } => {
+            let state = bootstrap_runtime(&cfg)?;
+            let scope: Vec<(String, String)> = domains
+                .into_iter()
+                .map(|d| ("domain".to_string(), d))
+                .collect();
+            let task = state
+                .db
+                .create_task(&title, &description, &goal, &scope, true, turbo, false)?;
+            println!(
+                "Created task #{}: {} (status={}, target_gate={}, turbo={})",
+                task.id, task.title, task.status, task.target_gate, task.turbo_mode
+            );
+            Ok(())
+        }
+        Commands::AddLlm {
+            name,
+            format,
+            model,
+            base_url,
+            api_key,
+            default,
+        } => {
+            let state = bootstrap_runtime(&cfg)?;
+            let prof = state.db.upsert_llm_profile(
+                &name, &format, &base_url, "", &model, &api_key, 100, default, 200, 4096,
+            )?;
+            println!(
+                "Saved LLM profile #{} '{}' (format={}, model={}, key={})",
+                prof.id, prof.name, prof.format, prof.model, prof.api_key_hint
+            );
+            Ok(())
+        }
+        Commands::Report {
+            task_id,
+            format,
+            output,
+        } => {
+            let state = bootstrap_runtime(&cfg)?;
+            let task = state
+                .db
+                .get_task(task_id)?
+                .ok_or_else(|| anyhow::anyhow!("task #{} not found", task_id))?;
+            let findings = state.db.list_findings(Some(task_id))?;
+            let coverage = state.db.coverage_summary(task_id)?;
+            let content = match format.as_str() {
+                "json" => serde_json::to_string_pretty(&serde_json::json!({
+                    "task": task,
+                    "findings": findings,
+                    "coverage": coverage
+                }))?,
+                "csv" => render_csv(&findings),
+                _ => render_markdown(&task, &findings, &coverage),
+            };
+            if let Some(path) = output {
+                std::fs::write(&path, &content)?;
+                println!("Report written to {}", path.display());
+            } else {
+                println!("{}", content);
+            }
+            Ok(())
+        }
+        Commands::Serve {
+            addr,
+            proxy_addr,
+            no_proxy,
+            ui_dir,
+        } => {
+            if let Some(a) = addr {
+                cfg.listen_addr = a;
+            }
+            if let Some(p) = proxy_addr {
+                cfg.proxy_addr = p;
+            }
+            let state = bootstrap_runtime(&cfg)?;
+
+            if !no_proxy {
+                let proxy_mgr = state.traffic.clone();
+                let p_addr = cfg.proxy_addr.clone();
+                tokio::spawn(async move {
+                    if let Err(e) = proxy_mgr.serve_proxy(&p_addr).await {
+                        tracing::error!("Recording proxy exited: {}", e);
+                    }
+                });
+            }
+
+            if let Some(ref oob_addr) = cfg.oob_addr {
+                let oob = state.oob.clone();
+                let addr_clone = oob_addr.clone();
+                tokio::spawn(async move {
+                    if let Err(e) = oob.serve(&addr_clone).await {
+                        tracing::error!("OOB listener exited: {}", e);
+                    }
+                });
+            }
+
+            let resolved_ui = ui_dir.or_else(|| {
+                let candidate = PathBuf::from("web/dist/web/browser");
+                if candidate.exists() {
+                    Some(candidate)
+                } else {
+                    None
+                }
+            });
+
+            tracing::info!(
+                "AptiScan ready — Panel/API: http://{} | Proxy: http://{} | Boundary: {} | Noise: {}",
+                cfg.listen_addr,
+                cfg.proxy_addr,
+                cfg.untrusted_boundary,
+                cfg.noise_profile
+            );
+            server::serve(state, resolved_ui).await
+        }
+    }
+}

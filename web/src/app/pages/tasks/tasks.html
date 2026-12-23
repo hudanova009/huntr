@@ -1,0 +1,161 @@
+<h1>Tasks &amp; Dual-Graph Explorer</h1>
+<p class="subtitle">
+  Launch autonomous Planner + Worker engagements, inspect exploration nodes, steer with hints, and export reports.
+</p>
+
+<div class="grid-2">
+  <div class="card">
+    <h2>New Penetration Test Task</h2>
+
+    <label>Goal Template (pilih preset siap pakai)</label>
+    <select [ngModel]="selectedTemplateId" (ngModelChange)="applyTemplate($event)">
+      <option value="">-- Pilih Template Goal Populer --</option>
+      @for (tpl of goalTemplates; track tpl.id) {
+        <option [value]="tpl.id">[{{ tpl.category }}] {{ tpl.label }}</option>
+      }
+    </select>
+
+    <label>Title</label>
+    <input [(ngModel)]="title" placeholder="e.g. Staging API Assessment" />
+
+    <label>Goal (Operator Goal Anchor)</label>
+    <textarea [(ngModel)]="goal" rows="3" placeholder="Pilih template di atas atau tulis target pengujian Anda secara spesifik..."></textarea>
+
+    <label>Authorized Scope (domains, URLs, or CIDRs — comma/newline separated)</label>
+    <input [(ngModel)]="scopeDomains" placeholder="example.com, api.example.com, 10.10.0.0/24" />
+
+    <label>Description / Notes</label>
+    <input [(ngModel)]="description" placeholder="Optional context or credentials reference" />
+
+    <div class="row" style="margin-bottom: 0.75rem">
+      <label style="display:flex;align-items:center;gap:0.4rem;margin:0">
+        <input type="checkbox" [(ngModel)]="targetGate" style="width:auto;margin:0" /> Target Scope Gate
+      </label>
+      <label style="display:flex;align-items:center;gap:0.4rem;margin:0">
+        <input type="checkbox" [(ngModel)]="turboMode" style="width:auto;margin:0" /> Turbo Mode
+      </label>
+      <label style="display:flex;align-items:center;gap:0.4rem;margin:0">
+        <input type="checkbox" [(ngModel)]="llmRotate" style="width:auto;margin:0" /> Multi-LLM Rotate
+      </label>
+      <label style="display:flex;align-items:center;gap:0.4rem;margin:0">
+        <input type="checkbox" [(ngModel)]="autoStart" style="width:auto;margin:0" /> Auto-Start
+      </label>
+    </div>
+
+    <button (click)="create()">Create Task</button>
+    @if (message()) {
+      <p class="subtitle" style="margin: 0.6rem 0 0">{{ message() }}</p>
+    }
+  </div>
+
+  <div class="card">
+    <div class="row" style="justify-content: space-between; margin-bottom: 0.6rem">
+      <h2>All Tasks</h2>
+      <button class="secondary" (click)="loadTasks()">Refresh</button>
+    </div>
+    <table>
+      <thead>
+        <tr>
+          <th>ID</th>
+          <th>Title</th>
+          <th>Status</th>
+          <th>Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        @for (t of tasks(); track t.id) {
+          <tr>
+            <td>#{{ t.id }}</td>
+            <td>
+              <strong>{{ t.title }}</strong>
+              <div style="font-size:0.78rem;color:#94a3b8">{{ t.goal }}</div>
+            </td>
+            <td><span class="pill">{{ t.status }}</span> (R{{ t.round_no }})</td>
+            <td>
+              <div class="row">
+                <button class="secondary" (click)="select(t)">Inspect</button>
+                @if (t.status === 'running') {
+                  <button class="danger" (click)="pause(t)">Pause</button>
+                } @else {
+                  <button class="success" (click)="start(t)">Start</button>
+                }
+              </div>
+            </td>
+          </tr>
+        } @empty {
+          <tr><td colspan="4" style="color:#94a3b8">No tasks yet. Create one on the left.</td></tr>
+        }
+      </tbody>
+    </table>
+  </div>
+</div>
+
+@if (selectedTask(); as task) {
+  <div class="card">
+    <div class="row" style="justify-content: space-between; margin-bottom: 0.8rem">
+      <div>
+        <h2>Task #{{ task.id }} — {{ task.title }}</h2>
+        <div class="row">
+          <button class="secondary" (click)="toggleFlag(task, 'target_gate')">
+            Target Gate: {{ task.target_gate ? 'ON' : 'OFF' }}
+          </button>
+          <button class="secondary" (click)="toggleFlag(task, 'turbo_mode')">
+            Turbo: {{ task.turbo_mode ? 'ON' : 'OFF' }}
+          </button>
+          <button class="secondary" (click)="toggleFlag(task, 'llm_rotate')">
+            LLM Rotate: {{ task.llm_rotate ? 'ON' : 'OFF' }}
+          </button>
+        </div>
+      </div>
+      <div class="row">
+        <a class="btn secondary" [href]="api.reportUrl(task.id, 'md')" target="_blank">Export Markdown</a>
+        <a class="btn secondary" [href]="api.reportUrl(task.id, 'csv')" target="_blank">Export CSV</a>
+        <a class="btn secondary" [href]="api.reportUrl(task.id, 'json')" target="_blank">Export JSON</a>
+      </div>
+    </div>
+
+    <div class="row" style="margin-bottom: 1rem">
+      <input
+        [(ngModel)]="hintText"
+        placeholder="Inject strategic human hint to wake and steer the planner…"
+        style="flex: 1; margin: 0"
+      />
+      <button (click)="sendHint()">Send Hint</button>
+    </div>
+
+    <div class="grid-2">
+      <div>
+        <h2>Exploration Graph Nodes ({{ nodes().length }})</h2>
+        @for (n of nodes(); track n.id) {
+          <div style="padding: 0.55rem; border: 1px solid #1e293b; border-radius: 8px; margin-bottom: 0.5rem">
+            <div class="row" style="justify-content: space-between">
+              <div>
+                <span class="pill">#{{ n.id }}</span>
+                <span class="pill">{{ n.kind }}</span>
+                <span class="pill ok">{{ n.state }}</span>
+              </div>
+              <span style="font-size:0.75rem;color:#94a3b8">{{ n.owner || n.origin || '' }}</span>
+            </div>
+            <pre>{{ n.payload | json }}</pre>
+          </div>
+        }
+      </div>
+
+      <div>
+        <h2>Activity Trace ({{ activity().length }})</h2>
+        @for (a of activity(); track a.id) {
+          <div style="padding: 0.5rem; border-bottom: 1px solid #1e293b; font-size: 0.82rem">
+            <span class="pill">{{ a.worker || 'engine' }}</span>
+            <span class="pill" [class.critical]="a.is_error">{{ a.kind }}</span>
+            @if (a.tool) {
+              <span class="pill">{{ a.tool }}</span>
+            }
+            <div style="margin-top: 0.3rem; color: #e2e8f0">{{ a.summary }}</div>
+          </div>
+        } @empty {
+          <p class="subtitle">No activity recorded yet.</p>
+        }
+      </div>
+    </div>
+  </div>
+}

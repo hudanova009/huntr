@@ -1,0 +1,48 @@
+<h1>Findings &amp; Evidence Verification</h1>
+<p class="subtitle">
+  Confirmed vulnerabilities bound to reproducible PoCs and verified traffic evidence.
+</p>
+
+<div class="card">
+  <table>
+    <thead>
+      <tr>
+        <th>ID</th>
+        <th>Severity</th>
+        <th>Finding</th>
+        <th>Verification</th>
+        <th>Status</th>
+        <th>Triage</th>
+      </tr>
+    </thead>
+    <tbody>
+      @for (f of findings(); track f.id) {
+        <tr>
+          <td>#{{ f.id }}</td>
+          <td><span class="pill" [class]="sevClass(f.severity)">{{ f.severity }}</span></td>
+          <td>
+            <strong>{{ f.name }}</strong>
+            <div style="font-size:0.8rem;color:#94a3b8">{{ f.summary }}</div>
+            @if (f.poc) {
+              <pre>{{ f.poc }}</pre>
+            }
+          </td>
+          <td>
+            <span class="pill" [class.ok]="f.verification_status === 'verified'">{{ f.verification_status }}</span>
+            <div style="font-size:0.75rem;color:#94a3b8">{{ f.proof_basis }}</div>
+          </td>
+          <td><span class="pill">{{ f.status }}</span></td>
+          <td>
+            <div class="row">
+              <button class="success" (click)="setStatus(f, 'confirmed')">Confirm</button>
+              <button class="secondary" (click)="setStatus(f, 'fixed')">Fixed</button>
+              <button class="danger" (click)="setStatus(f, 'false_positive')">FP</button>
+            </div>
+          </td>
+        </tr>
+      } @empty {
+        <tr><td colspan="6" style="color:#94a3b8">No findings recorded yet.</td></tr>
+      }
+    </tbody>
+  </table>
+</div>

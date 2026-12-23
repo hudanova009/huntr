@@ -1,0 +1,19 @@
+# Rust build artifacts
+/target/
+
+# Runtime data, SQLite databases, and encryption keys (NEVER commit)
+/data/
+/keys/
+*.db
+*.db-wal
+*.db-shm
+secret.key
+jwt.key
+.env
+
+# Angular build artifacts & dependencies
+web/node_modules/
+web/dist/
+web/.angular/
+web/.vscode/
+*.log
