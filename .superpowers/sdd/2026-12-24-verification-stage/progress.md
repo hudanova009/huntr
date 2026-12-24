@@ -1,0 +1,9 @@
+# SDD ledger — plan: docs/superpowers/plans/2026-12-24-verification-stage.md
+
+Pre-flight: shared interfaces checked below.
+- T1→T2,7: NewFindingVerification / record_finding_verification / list_finding_verifications — consistent names used across tasks.
+- T6→T7: decide_verify_plan / VerifyPlan / classify_browser_blocked — consumed only by T7.
+- T2/T3→T7: verify_tools() / VERIFY_PROMPT — consumed by run_verification_stage.
+- T4→T7: EnvBudgetConfig.verification_tokens/turns — consumed by verification ledger.
+- T1→T5,T8: ExplorationRecord.verification_status/summary/verified_at — consumed by progress & REST.
+

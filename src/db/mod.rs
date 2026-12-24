@@ -63,6 +63,9 @@ CREATE TABLE IF NOT EXISTS explorations (
     turbo_mode  INTEGER NOT NULL DEFAULT 0,
     llm_rotate  INTEGER NOT NULL DEFAULT 0,
     round_no    INTEGER NOT NULL DEFAULT 0,
+    verification_status  TEXT NOT NULL DEFAULT 'pending',
+    verification_summary TEXT NOT NULL DEFAULT '',
+    verified_at TEXT,
     created_at  TEXT NOT NULL,
     updated_at  TEXT NOT NULL
 );
@@ -200,6 +203,21 @@ CREATE TABLE IF NOT EXISTS finding_evidence (
     PRIMARY KEY (finding_id, snapshot_id)
 );
 
+CREATE TABLE IF NOT EXISTS finding_verifications (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    finding_id     INTEGER NOT NULL REFERENCES findings(id) ON DELETE CASCADE,
+    task_id        INTEGER NOT NULL,
+    role_label     TEXT NOT NULL DEFAULT '',
+    outcome        TEXT NOT NULL CHECK (outcome IN ('verified','not_reproduced','skipped','blocked')),
+    notes          TEXT NOT NULL DEFAULT '',
+    evidence_url   TEXT NOT NULL DEFAULT '',
+    traffic_id     TEXT,
+    screenshot_b64 TEXT NOT NULL DEFAULT '',
+    created_at     TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_fverif_task ON finding_verifications(task_id);
+CREATE INDEX IF NOT EXISTS idx_fverif_finding ON finding_verifications(finding_id);
+
 CREATE TABLE IF NOT EXISTS llm_profiles (
     id               INTEGER PRIMARY KEY AUTOINCREMENT,
     name             TEXT NOT NULL UNIQUE,
@@ -326,6 +344,32 @@ pub struct Database {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NewFindingVerification {
+    pub finding_id: i64,
+    pub task_id: i64,
+    pub role_label: String,
+    pub outcome: String,
+    pub notes: String,
+    pub evidence_url: String,
+    pub traffic_id: Option<String>,
+    pub screenshot_b64: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FindingVerification {
+    pub id: i64,
+    pub finding_id: i64,
+    pub task_id: i64,
+    pub role_label: String,
+    pub outcome: String,
+    pub notes: String,
+    pub evidence_url: String,
+    pub traffic_id: Option<String>,
+    pub screenshot_b64: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TaskRecord {
     pub id: i64,
     pub title: String,
@@ -337,6 +381,12 @@ pub struct TaskRecord {
     pub turbo_mode: bool,
     pub llm_rotate: bool,
     pub round_no: i64,
+    #[serde(default)]
+    pub verification_status: String,
+    #[serde(default)]
+    pub verification_summary: String,
+    #[serde(default)]
+    pub verified_at: Option<String>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -613,6 +663,7 @@ impl Database {
         let conn = Connection::open(path)
             .with_context(|| format!("failed to open sqlite db at {}", path.display()))?;
         conn.execute_batch(SCHEMA_SQL)?;
+        Self::run_migrations(&conn);
         // Self-heal any URL scope entries accidentally stored as cidr
         let _ = conn.execute(
             "UPDATE task_scope SET kind='url' WHERE kind='cidr' AND (value LIKE 'http://%' OR value LIKE 'https://%')",
@@ -627,6 +678,7 @@ impl Database {
     pub fn open_in_memory(secrets: SecretBox) -> Result<Self> {
         let conn = Connection::open_in_memory()?;
         conn.execute_batch(SCHEMA_SQL)?;
+        Self::run_migrations(&conn);
         // Self-heal any URL scope entries accidentally stored as cidr
         let _ = conn.execute(
             "UPDATE task_scope SET kind='url' WHERE kind='cidr' AND (value LIKE 'http://%' OR value LIKE 'https://%')",
@@ -636,6 +688,18 @@ impl Database {
             conn: Arc::new(Mutex::new(conn)),
             secrets,
         })
+    }
+
+    /// Lightweight additive migrations for databases created before a column existed.
+    /// Each `ADD COLUMN` is ignored when the column is already present (older DB upgrade path).
+    fn run_migrations(conn: &Connection) {
+        for stmt in [
+            "ALTER TABLE explorations ADD COLUMN verification_status TEXT NOT NULL DEFAULT 'pending'",
+            "ALTER TABLE explorations ADD COLUMN verification_summary TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE explorations ADD COLUMN verified_at TEXT",
+        ] {
+            let _ = conn.execute(stmt, []);
+        }
     }
 
     pub fn secrets(&self) -> &SecretBox {
@@ -724,7 +788,7 @@ impl Database {
     pub fn get_task(&self, id: i64) -> Result<Option<TaskRecord>> {
         let conn = self.conn.lock().unwrap();
         conn.query_row(
-            "SELECT id, title, description, goal, status, company_id, target_gate, turbo_mode, llm_rotate, round_no, created_at, updated_at
+            "SELECT id, title, description, goal, status, company_id, target_gate, turbo_mode, llm_rotate, round_no, verification_status, verification_summary, verified_at, created_at, updated_at
              FROM explorations WHERE id=?1",
             params![id],
             |r| {
@@ -739,8 +803,11 @@ impl Database {
                     turbo_mode: r.get::<_, i32>(7)? != 0,
                     llm_rotate: r.get::<_, i32>(8)? != 0,
                     round_no: r.get(9)?,
-                    created_at: r.get(10)?,
-                    updated_at: r.get(11)?,
+                    verification_status: r.get(10)?,
+                    verification_summary: r.get(11)?,
+                    verified_at: r.get(12)?,
+                    created_at: r.get(13)?,
+                    updated_at: r.get(14)?,
                 })
             },
         )
@@ -751,7 +818,7 @@ impl Database {
     pub fn list_tasks(&self) -> Result<Vec<TaskRecord>> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
-            "SELECT id, title, description, goal, status, company_id, target_gate, turbo_mode, llm_rotate, round_no, created_at, updated_at
+            "SELECT id, title, description, goal, status, company_id, target_gate, turbo_mode, llm_rotate, round_no, verification_status, verification_summary, verified_at, created_at, updated_at
              FROM explorations ORDER BY id DESC",
         )?;
         let rows = stmt
@@ -767,8 +834,11 @@ impl Database {
                     turbo_mode: r.get::<_, i32>(7)? != 0,
                     llm_rotate: r.get::<_, i32>(8)? != 0,
                     round_no: r.get(9)?,
-                    created_at: r.get(10)?,
-                    updated_at: r.get(11)?,
+                    verification_status: r.get(10)?,
+                    verification_summary: r.get(11)?,
+                    verified_at: r.get(12)?,
+                    created_at: r.get(13)?,
+                    updated_at: r.get(14)?,
                 })
             })?
             .collect::<std::result::Result<Vec<_>, _>>()?;
@@ -1413,6 +1483,103 @@ impl Database {
             )?;
         }
         Ok(())
+    }
+
+    // -------------------------------------------------------------------------
+    // Browser verification records (mandatory post-scan verification stage)
+    // -------------------------------------------------------------------------
+    pub fn set_task_verification(
+        &self,
+        task_id: i64,
+        status: &str,
+        summary: Option<&str>,
+    ) -> Result<()> {
+        let now = Utc::now().to_rfc3339();
+        let verified_at = if status == "done" { Some(now.clone()) } else { None };
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "UPDATE explorations SET verification_status=?1,
+                 verification_summary=COALESCE(?2, verification_summary),
+                 verified_at=COALESCE(?3, verified_at),
+                 updated_at=?4
+             WHERE id=?5",
+            params![status, summary, verified_at, now, task_id],
+        )?;
+        Ok(())
+    }
+
+    /// Record one per-finding verification outcome, then recompute the finding's
+    /// aggregate `verification_status`: any `verified` wins; otherwise if every
+    /// recorded outcome is `not_reproduced`, mark `disputed`; else leave as-is.
+    pub fn record_finding_verification(&self, v: &NewFindingVerification) -> Result<i64> {
+        let now = Utc::now().to_rfc3339();
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO finding_verifications(finding_id, task_id, role_label, outcome, notes, evidence_url, traffic_id, screenshot_b64, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            params![
+                v.finding_id,
+                v.task_id,
+                v.role_label,
+                v.outcome,
+                v.notes,
+                v.evidence_url,
+                v.traffic_id,
+                v.screenshot_b64,
+                now
+            ],
+        )?;
+        let id = conn.last_insert_rowid();
+
+        let verified_count: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM finding_verifications WHERE finding_id=?1 AND outcome='verified'",
+            params![v.finding_id],
+            |r| r.get(0),
+        )?;
+        let reproducible_total: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM finding_verifications WHERE finding_id=?1 AND outcome IN ('verified','not_reproduced')",
+            params![v.finding_id],
+            |r| r.get(0),
+        )?;
+        let agg = if verified_count > 0 {
+            Some("verified")
+        } else if reproducible_total > 0 {
+            Some("disputed")
+        } else {
+            None
+        };
+        if let Some(status) = agg {
+            conn.execute(
+                "UPDATE findings SET verification_status=?1, updated_at=?2 WHERE id=?3",
+                params![status, now, v.finding_id],
+            )?;
+        }
+        Ok(id)
+    }
+
+    pub fn list_finding_verifications(&self, task_id: i64) -> Result<Vec<FindingVerification>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT id, finding_id, task_id, role_label, outcome, notes, evidence_url, traffic_id, screenshot_b64, created_at
+             FROM finding_verifications WHERE task_id=?1 ORDER BY id ASC",
+        )?;
+        let rows = stmt
+            .query_map(params![task_id], |r| {
+                Ok(FindingVerification {
+                    id: r.get(0)?,
+                    finding_id: r.get(1)?,
+                    task_id: r.get(2)?,
+                    role_label: r.get(3)?,
+                    outcome: r.get(4)?,
+                    notes: r.get(5)?,
+                    evidence_url: r.get(6)?,
+                    traffic_id: r.get(7)?,
+                    screenshot_b64: r.get(8)?,
+                    created_at: r.get(9)?,
+                })
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        Ok(rows)
     }
 
     pub fn bind_finding_evidence(
@@ -2734,5 +2901,49 @@ mod tests {
         assert_eq!(cov.total_assets, 1);
         assert_eq!(cov.tested_assets, 1);
         assert_eq!(asset.asset_type, "endpoint");
+    }
+
+    #[test]
+    fn test_verification_persist_and_finding_status() {
+        let db = Database::open_in_memory(SecretBox::from_bytes([2u8; 32])).unwrap();
+        let task = db
+            .create_task(
+                "v",
+                "",
+                "goal",
+                &[("domain".into(), "example.com".into())],
+                true,
+                false,
+                false,
+            )
+            .unwrap();
+        // Fresh task defaults to pending verification.
+        assert_eq!(db.get_task(task.id).unwrap().unwrap().verification_status, "pending");
+
+        let f = db
+            .create_finding(task.id, None, "XSS", "xss", "High", "high", "executed-live", "s", "poc", "", "")
+            .unwrap();
+        db.record_finding_verification(&NewFindingVerification {
+            finding_id: f.id,
+            task_id: task.id,
+            role_label: "Admin".into(),
+            outcome: "verified".into(),
+            notes: "re-login ok".into(),
+            evidence_url: "http://x/".into(),
+            traffic_id: None,
+            screenshot_b64: String::new(),
+        })
+        .unwrap();
+
+        let list = db.list_finding_verifications(task.id).unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].outcome, "verified");
+        // Aggregate: a verified record flips the finding's verification_status.
+        assert_eq!(db.list_findings(Some(task.id)).unwrap()[0].verification_status, "verified");
+
+        db.set_task_verification(task.id, "done", Some("1 verified")).unwrap();
+        let t = db.get_task(task.id).unwrap().unwrap();
+        assert_eq!(t.verification_status, "done");
+        assert!(t.verified_at.is_some());
     }
 }
