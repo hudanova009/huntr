@@ -1,5 +1,5 @@
-use crate::agent::prompts::{GOALS_PROMPT, PLANNER_PROMPT, WORKER_PROMPT};
-use crate::agent::tools::{execute_tool, goals_tools, planner_tools, worker_tools, ToolContext};
+use crate::agent::prompts::{GOALS_PROMPT, PLANNER_PROMPT, VERIFY_PROMPT, WORKER_PROMPT};
+use crate::agent::tools::{execute_tool, goals_tools, planner_tools, verify_tools, worker_tools, ToolContext};
 use crate::browser::BrowserClient;
 use crate::config::AppConfig;
 use crate::db::Database;
@@ -103,6 +103,8 @@ impl Engine {
             }
         }
         self.db.update_task_status(exploration_id, "running")?;
+        // Re-arm the mandatory verification stage for this (re)run.
+        let _ = self.db.set_task_verification(exploration_id, "pending", None);
         let wake = Arc::new(Notify::new());
         let (cancel_tx, cancel_rx) = tokio::sync::watch::channel(false);
         let eng = self.clone();
@@ -251,6 +253,10 @@ impl Engine {
                 break;
             };
             if matches!(task.status.as_str(), "achieved" | "failed" | "cancelled" | "paused") {
+                // Mandatory browser verification runs once when a scan completes.
+                if task.status == "achieved" && task.verification_status == "pending" {
+                    self.run_verification_stage(exploration_id).await;
+                }
                 break;
             }
             if !self.llm.has_configured_profile() {
@@ -708,6 +714,111 @@ impl Engine {
 
         Ok(last_text)
     }
+
+    /// Mandatory terminal stage: re-confirm findings in a real browser session.
+    /// Runs once per scan (guarded by the task's `verification_status`), with its
+    /// own budget so it still runs when the main task budget is exhausted.
+    async fn run_verification_stage(&self, exploration_id: i64) {
+        let Ok(Some(task)) = self.db.get_task(exploration_id) else {
+            return;
+        };
+        if task.verification_status != "pending" {
+            return; // already verified / skipped this scan
+        }
+
+        let findings = self.db.list_findings(Some(exploration_id)).unwrap_or_default();
+        let creds = self.db.list_task_credentials(exploration_id).unwrap_or_default();
+        let plan = decide_verify_plan(self.llm.has_configured_profile(), findings.len(), creds.len());
+
+        if let VerifyPlan::Skip(reason) = &plan {
+            let _ = self.db.set_task_verification(
+                exploration_id,
+                "skipped",
+                Some(&format!("Verifikasi dilewati: {}", reason)),
+            );
+            self.emit(exploration_id, "verifier", "status", &format!("Verification skipped: {}", reason));
+            return;
+        }
+
+        let _ = self.db.set_task_verification(exploration_id, "running", None);
+        self.emit(exploration_id, "verifier", "round", "Mandatory browser verification started");
+
+        let v_budget = Budget::new(
+            self.cfg.budgets.verification_tokens,
+            self.cfg.budgets.verification_turns,
+            0,
+        );
+        let ledger = BudgetLedger::new(v_budget, v_budget, Spend::default());
+
+        let cred_lines = creds
+            .iter()
+            .map(|c| format!("- credential_id={} role=\"{}\" login_url={}", c.id, c.role_label, c.login_url))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let user_msg = match &plan {
+            VerifyPlan::VerifyFindings(n) => {
+                let finding_lines = findings
+                    .iter()
+                    .map(|f| {
+                        format!(
+                            "- finding_id={} [{}] {} :: {}",
+                            f.id,
+                            f.severity,
+                            f.name,
+                            f.poc.chars().take(180).collect::<String>()
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                let creds_block = if cred_lines.is_empty() {
+                    "(none configured — verify only publicly reachable findings)"
+                } else {
+                    cred_lines.as_str()
+                };
+                format!(
+                    "Re-confirm {} finding(s) in a REAL logged-in browser, then call verify_finding for each.\n\n[Credentials]\n{}\n\n[Findings]\n{}",
+                    n, creds_block, finding_lines
+                )
+            }
+            VerifyPlan::SmokeTest => format!(
+                "No findings were produced. Smoke-test: log in with each role and open the main page to confirm the credentials work.\n\n[Credentials]\n{}\n\nTask goal/target: {}",
+                cred_lines, task.goal
+            ),
+            VerifyPlan::Skip(_) => return,
+        };
+
+        let max_turns = (self.cfg.budgets.verification_turns.max(2)) as usize;
+        let res = self
+            .run_agent_turns(
+                exploration_id,
+                None,
+                "verifier",
+                VERIFY_PROMPT,
+                &user_msg,
+                &verify_tools(),
+                max_turns,
+                false,
+                &ledger,
+            )
+            .await;
+        if let Err(e) = res {
+            self.emit(exploration_id, "verifier", "error", &format!("Verification agent error: {}", e));
+        }
+
+        let records = self.db.list_finding_verifications(exploration_id).unwrap_or_default();
+        let verified = records.iter().filter(|r| r.outcome == "verified").count();
+        let not_repro = records.iter().filter(|r| r.outcome == "not_reproduced").count();
+        let blocked = records.iter().filter(|r| r.outcome == "blocked").count();
+        let summary = match &plan {
+            VerifyPlan::SmokeTest => format!("Smoke-test login selesai untuk {} role.", creds.len()),
+            _ => format!(
+                "Verifikasi browser selesai: {} verified, {} tidak tereproduksi, {} blocked dari {} temuan.",
+                verified, not_repro, blocked, findings.len()
+            ),
+        };
+        let _ = self.db.set_task_verification(exploration_id, "done", Some(&summary));
+        self.emit(exploration_id, "verifier", "status", &summary);
+    }
 }
 
 /// Port of ARTEX `detectStagnation`: flags normalized intent directions repeated >= 3 times
@@ -842,5 +953,34 @@ mod tests {
     fn test_classify_browser_blocked() {
         assert!(classify_browser_blocked("Browser HTTP 423: operator Take-Over hold"));
         assert!(!classify_browser_blocked("Browser HTTP 500: boom"));
+    }
+
+    fn test_engine() -> (Engine, Database) {
+        let db = Database::open_in_memory(crate::crypto::SecretBox::from_bytes([7u8; 32])).unwrap();
+        let cfg = AppConfig::default();
+        let llm = LlmPool::new(db.clone()).unwrap();
+        let interceptor = Interceptor::new(db.clone());
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let tmp = std::env::temp_dir().join(format!("aptiscan-eng-{}", nanos));
+        let traffic = TrafficManager::new(db.clone(), tmp.join("blob"), tmp.join("ev")).unwrap();
+        let egress = EgressGovernor::new(crate::egress::NoiseProfile::by_name("quiet", None));
+        let oob = OobStore::new(None);
+        let browser = BrowserClient::new(8789, std::path::PathBuf::from("browser-agent")).unwrap();
+        let eng = Engine::new(cfg, db.clone(), llm, interceptor, traffic, egress, oob, browser);
+        (eng, db)
+    }
+
+    #[tokio::test]
+    async fn test_run_verification_stage_skips_without_llm() {
+        let (eng, db) = test_engine();
+        let task = db
+            .create_task("vs", "", "g", &[("domain".into(), "example.com".into())], true, false, false)
+            .unwrap();
+        // No LLM profile, no findings, no credentials -> deterministically skipped, never hangs.
+        eng.run_verification_stage(task.id).await;
+        assert_eq!(db.get_task(task.id).unwrap().unwrap().verification_status, "skipped");
     }
 }

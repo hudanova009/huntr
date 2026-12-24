@@ -13,3 +13,4 @@ Task 2: complete (commit 303f69b, tests: cargo test -> exit 0 — 22 passed; 0 f
 Task 3: complete (commit fed2795, tests: cargo test -> exit 0 — 23 passed; 0 failed (log: task-3-tests.log))
 Task 4: complete (commit 395b375, tests: cargo test -> exit 0 — 24 passed; 0 failed (log: task-4-tests.log))
 Task 5: complete (commit 6fa3440, tests: cargo test -> exit 0 — 25 passed; 0 failed (log: task-5-tests.log))
+Task 6: complete (commit 43d87ff, tests: cargo test -> exit 0 — 27 passed; 0 failed (log: task-6-tests.log))
