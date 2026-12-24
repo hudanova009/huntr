@@ -37,6 +37,10 @@ hyper = { version = "1", features = ["full"] }
 hyper-util = { version = "0.1", features = ["full"] }
 http-body-util = "0.1"
 bytes = "1"
+similar = "2"
+russh = "0.48"
+russh-keys = "0.48"
+russh-sftp = "2.0"
 
 [dev-dependencies]
 tempfile = "3"

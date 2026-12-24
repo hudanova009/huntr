@@ -1,61 +1,248 @@
-<h1>AptiScan Command Center</h1>
-<p class="subtitle">
-  Autonomous multi-agent penetration testing written in Rust + Angular 22 (ARTEX Dual-Graph Architecture).
-</p>
+<div class="page-header">
+  <div>
+    <h1>Security Overview</h1>
+    <p class="subtitle" style="margin-bottom: 0">
+      Pantau progres scan secara real-time, visualisasi temuan, Playwright Browser, dan kesiapan patch kode.
+    </p>
+  </div>
+  <div class="row">
+    <button class="secondary" (click)="refresh()">↻ Refresh</button>
+    <a class="btn" routerLink="/tasks">+ Mulai Scan Baru</a>
+  </div>
+</div>
 
+<!-- 3-Step Visual Onboarding Guide -->
 @if (health(); as h) {
-  <div class="grid-4">
-    <div class="card">
-      <div class="stat-label">Tasks</div>
-      <div class="stat-value">{{ h.counts.tasks }}</div>
+  <div class="card card-hero">
+    <div class="between" style="margin-bottom: 0.9rem">
+      <div>
+        <h2 style="margin-bottom: 0.2rem">Alur Audit &amp; Perbaikan Cepat (3 Langkah)</h2>
+        <span style="font-size: 0.82rem; color: var(--muted)">
+          Mulai dari scan otomatis berbasis OWASP/BSSN Skills hingga 1-klik Apply Patch ke server dev.
+        </span>
+      </div>
+      <div class="row">
+        <span class="pill ok">📚 {{ skillsCount() }} Skills Aktif</span>
+        <span class="pill accent">Kesiapan: {{ readinessPercent() }}%</span>
+      </div>
     </div>
-    <div class="card">
-      <div class="stat-label">Findings</div>
-      <div class="stat-value">{{ h.counts.findings }}</div>
-    </div>
-    <div class="card">
-      <div class="stat-label">Discovered Assets</div>
-      <div class="stat-value">{{ h.counts.assets }}</div>
-    </div>
-    <div class="card">
-      <div class="stat-label">Pending Approvals</div>
-      <div class="stat-value">{{ h.counts.pending_approvals }}</div>
+
+    <div class="grid-3">
+      <a class="select-card" [class.selected]="h.llm_configured" routerLink="/settings" style="text-decoration: none; color: inherit">
+        <div class="between">
+          <span class="pill" [class.ok]="h.llm_configured">{{ h.llm_configured ? '✓ Selesai' : 'Langkah 1' }}</span>
+          <span>🤖</span>
+        </div>
+        <h3 style="margin-top: 0.35rem">1. Setup AI &amp; Skills</h3>
+        <span style="font-size: 0.8rem; color: var(--muted)">
+          Hubungkan Groq/Gemini/Ollama dan kelola 10 standar OWASP WSTG &amp; Custom Skills.
+        </span>
+      </a>
+
+      <a class="select-card" [class.selected]="h.counts.tasks > 0" routerLink="/tasks" style="text-decoration: none; color: inherit">
+        <div class="between">
+          <span class="pill" [class.ok]="h.counts.tasks > 0">{{ h.counts.tasks > 0 ? '✓ ' + h.counts.tasks + ' Scan' : 'Langkah 2' }}</span>
+          <span>🚀</span>
+        </div>
+        <h3 style="margin-top: 0.35rem">2. Scan + Akun Uji + Browser</h3>
+        <span style="font-size: 0.8rem; color: var(--muted)">
+          Tambahkan akun multi-role (Admin/User), pantau Playwright Live Browser &amp; SSH Dev.
+        </span>
+      </a>
+
+      <a class="select-card" [class.selected]="h.counts.findings > 0" routerLink="/findings" style="text-decoration: none; color: inherit">
+        <div class="between">
+          <span class="pill" [class.ok]="h.counts.findings > 0">{{ h.counts.findings > 0 ? '✓ ' + h.counts.findings + ' Temuan' : 'Langkah 3' }}</span>
+          <span>🧩</span>
+        </div>
+        <h3 style="margin-top: 0.35rem">3. Review Diff &amp; 1-Klik Fix</h3>
+        <span style="font-size: 0.8rem; color: var(--muted)">
+          Lihat diff merah/hijau ala GitLab, klik Accept &amp; Apply, lalu Auto-Retest!
+        </span>
+      </a>
     </div>
   </div>
 
-  <div class="card">
-    <h2>Active Trust Boundaries</h2>
-    <div class="row">
-      <span class="pill ok">Untrusted Boundary: {{ h.untrusted_boundary ? 'ON (Nonce-Tagged)' : 'OFF' }}</span>
-      <span class="pill">Noise Profile: {{ h.noise_profile }}</span>
-      <span class="pill" [class.ok]="h.llm_configured">
-        LLM Pool: {{ h.llm_configured ? 'Configured' : 'Needs Setup' }}
-      </span>
-      <span class="pill" [class.ok]="h.oob_enabled">
-        OOB Listener: {{ h.oob_enabled ? 'Enabled' : 'Disabled' }}
-      </span>
+  <!-- 4 Visual Metric Cards -->
+  <div class="grid-4">
+    <div class="card stat-card">
+      <div>
+        <div class="stat-label">Active / Total Scans</div>
+        <div class="stat-value">
+          {{ runningTasksCount() }}
+          <span style="font-size: 1rem; color: var(--muted)">/ {{ h.counts.tasks }}</span>
+        </div>
+      </div>
+      <div class="stat-icon">🚀</div>
+    </div>
+
+    <div class="card stat-card">
+      <div>
+        <div class="stat-label">Vulnerabilities</div>
+        <div class="stat-value">{{ h.counts.findings }}</div>
+      </div>
+      <div class="stat-icon danger">🛡️</div>
+    </div>
+
+    <div class="card stat-card">
+      <div>
+        <div class="stat-label">Discovered Assets</div>
+        <div class="stat-value">{{ h.counts.assets }}</div>
+      </div>
+      <div class="stat-icon cyan">🌐</div>
+    </div>
+
+    <div class="card stat-card">
+      <div>
+        <div class="stat-label">Pending Approvals</div>
+        <div class="stat-value">{{ h.counts.pending_approvals }}</div>
+      </div>
+      <div class="stat-icon ok">🔐</div>
     </div>
   </div>
 }
 
-<div class="card">
-  <div class="row" style="justify-content: space-between; margin-bottom: 0.75rem">
-    <h2>Live Engine Event Stream (SSE)</h2>
-    <div class="row">
-      <a class="btn" routerLink="/tasks">Create / Manage Tasks</a>
-      <a class="btn secondary" routerLink="/settings">Configure LLM</a>
+<!-- Scan Progress Overview Card -->
+@if (tasks().length > 0) {
+  <div class="card">
+    <div class="between" style="margin-bottom: 0.85rem">
+      <div>
+        <h2 style="margin-bottom: 0.15rem">Progres Scan Terbaru</h2>
+        <span style="font-size: 0.8rem; color: var(--muted)">Persentase otomatis dihitung dari fase, goals, dan tugas worker</span>
+      </div>
+      <a class="btn secondary sm" routerLink="/tasks">Kelola Semua Scan →</a>
+    </div>
+
+    <div style="display: flex; flex-direction: column; gap: 0.75rem">
+      @for (t of tasks().slice(0, 5); track t.id) {
+        <div style="padding: 0.75rem 0.9rem; border: 1px solid var(--border); border-radius: 11px; background: var(--surface-sub)">
+          <div class="between" style="margin-bottom: 0.4rem">
+            <div class="row">
+              <span class="pill accent">#{{ t.id }}</span>
+              <strong style="font-size: 0.9rem; color: var(--text-strong)">{{ t.title }}</strong>
+              <span class="pill" [class.ok]="t.status === 'running' || t.status === 'achieved'">
+                {{ t.status === 'running' ? '● Berjalan' : t.status }} · R{{ t.round_no }}
+              </span>
+            </div>
+            <div class="row">
+              <span class="pill">{{ t.progress?.phase || 'Menyiapkan' }}</span>
+              <strong style="font-size: 0.88rem; color: var(--accent)">{{ t.progress?.percent ?? 0 }}%</strong>
+            </div>
+          </div>
+          <div class="progress-track">
+            <div class="progress-fill" [style.width.%]="t.progress?.percent ?? 0"></div>
+          </div>
+          @if (t.progress; as pr) {
+            <div style="font-size: 0.76rem; color: var(--muted); margin-top: 0.35rem">
+              Goals {{ pr.met_goals }}/{{ pr.total_goals }} · Intents {{ pr.done_intents }}/{{ pr.total_intents }} ·
+              Assets {{ pr.assets_count }} · Facts {{ pr.facts_count }} · Findings {{ pr.findings_count }}
+            </div>
+          }
+        </div>
+      }
     </div>
   </div>
+}
+
+<!-- Visual Charts Row -->
+<div class="grid-2">
+  <div class="card">
+    <h2>Severity Breakdown</h2>
+    <div style="display: flex; flex-direction: column; gap: 0.75rem">
+      @for (bar of severityStats().bars; track bar.label) {
+        <div>
+          <div class="between" style="font-size: 0.82rem; margin-bottom: 0.25rem">
+            <span style="font-weight: 600">{{ bar.label }}</span>
+            <span style="color: var(--muted)">{{ bar.count }} temuan</span>
+          </div>
+          <div class="progress-track">
+            <div
+              class="progress-fill"
+              [style.width.%]="bar.width"
+              [style.background]="bar.color"
+            ></div>
+          </div>
+        </div>
+      }
+    </div>
+    @if (severityStats().total === 0) {
+      <p style="font-size: 0.8rem; color: var(--muted); margin: 0.9rem 0 0">
+        Belum ada kerentanan tercatat. Temuan terverifikasi dari worker akan muncul di grafik ini.
+      </p>
+    }
+  </div>
+
+  <div class="card">
+    <h2>System Readiness &amp; Protection</h2>
+    <div class="row" style="gap: 1.5rem; align-items: center">
+      <svg width="116" height="116" viewBox="0 0 116 116">
+        <circle cx="58" cy="58" r="42" fill="none" stroke="rgba(148,163,184,0.22)" stroke-width="10" />
+        <circle
+          cx="58"
+          cy="58"
+          r="42"
+          fill="none"
+          stroke="url(#gradReady)"
+          stroke-width="10"
+          stroke-linecap="round"
+          transform="rotate(-90 58 58)"
+          [attr.stroke-dasharray]="donutDash()"
+        />
+        <defs>
+          <linearGradient id="gradReady" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stop-color="#6366f1" />
+            <stop offset="100%" stop-color="#06b6d4" />
+          </linearGradient>
+        </defs>
+        <text x="58" y="63" text-anchor="middle" fill="var(--text-strong)" font-size="20" font-weight="800">
+          {{ readinessPercent() }}%
+        </text>
+      </svg>
+
+      @if (health(); as h) {
+        <div style="display: flex; flex-direction: column; gap: 0.45rem; flex: 1">
+          <div class="between" style="font-size: 0.84rem">
+            <span>Prompt-Injection Shield</span>
+            <span class="pill ok">{{ h.untrusted_boundary ? 'Aktif (Nonce)' : 'Off' }}</span>
+          </div>
+          <div class="between" style="font-size: 0.84rem">
+            <span>Rate Limiter (Egress)</span>
+            <span class="pill accent">{{ h.noise_profile }}</span>
+          </div>
+          <div class="between" style="font-size: 0.84rem">
+            <span>AI Provider Pool</span>
+            <span class="pill" [class.ok]="h.llm_configured">{{ h.llm_configured ? 'Terhubung' : 'Perlu Setup' }}</span>
+          </div>
+          <div class="between" style="font-size: 0.84rem">
+            <span>OWASP / BSSN Skills</span>
+            <span class="pill ok">{{ skillsCount() }} Modul Aktif</span>
+          </div>
+        </div>
+      }
+    </div>
+  </div>
+</div>
+
+<!-- Live Visual Activity Pulse -->
+<div class="card">
+  <div class="between" style="margin-bottom: 0.8rem">
+    <div>
+      <h2 style="margin-bottom: 0.15rem">Live Activity Feed</h2>
+      <span style="font-size: 0.8rem; color: var(--muted)">Aktivitas Planner &amp; Worker secara langsung (SSE)</span>
+    </div>
+    <a class="btn secondary sm" routerLink="/tasks">Buka Scans &amp; Browser →</a>
+  </div>
+
   @for (ev of liveEvents(); track $index) {
-    <div style="padding: 0.45rem 0; border-bottom: 1px solid #1e293b; font-size: 0.85rem">
-      <span class="pill">#{{ ev.exploration_id }}</span>
+    <div style="display: flex; align-items: center; gap: 0.65rem; padding: 0.55rem 0.4rem; border-bottom: 1px solid var(--border); font-size: 0.84rem">
+      <span style="font-size: 1rem">{{ eventIcon(ev) }}</span>
+      <span class="pill accent">Task #{{ ev.exploration_id }}</span>
       <span class="pill">{{ ev.worker }}</span>
-      <span class="pill">{{ ev.kind }}</span>
-      <span style="margin-left: 0.5rem">{{ ev.summary }}</span>
+      <span style="flex: 1; color: var(--text); word-break: break-word">{{ ev.summary }}</span>
     </div>
   } @empty {
-    <p class="subtitle" style="margin: 0">
-      Waiting for live planner/worker events… Start a task to stream real-time activity here.
-    </p>
+    <div style="text-align: center; padding: 1.5rem; color: var(--muted); font-size: 0.86rem">
+      📡 Menunggu event dari engine… Jalankan scan di menu <strong>Scans &amp; Browser</strong> untuk melihat aktivitas live di sini.
+    </div>
   }
 </div>

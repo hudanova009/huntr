@@ -1,29 +1,282 @@
 import { Component, OnInit, inject, signal } from '@angular/core';
-import { AptiScanApi, FindingRecord } from '../../api/aptiscan-api';
+import { FormsModule } from '@angular/forms';
+import { ActivatedRoute } from '@angular/router';
+import {
+  AptiScanApi,
+  DiffLine,
+  FindingPatchRecord,
+  FindingRecord,
+  InterceptRule,
+  PendingApproval,
+  TrafficExchange,
+} from '../../api/aptiscan-api';
+
+type ResultsTab = 'findings' | 'traffic' | 'safety';
+export interface SplitDiffPair {
+  left: DiffLine | null;
+  right: DiffLine | null;
+}
 
 @Component({
   selector: 'app-findings',
+  imports: [FormsModule],
   templateUrl: './findings.html',
 })
 export class Findings implements OnInit {
   private readonly api = inject(AptiScanApi);
+  private readonly route = inject(ActivatedRoute);
+
+  protected readonly activeTab = signal<ResultsTab>('findings');
   protected readonly findings = signal<FindingRecord[]>([]);
+  protected readonly patchesByFinding = signal<Record<number, FindingPatchRecord[]>>({});
+  protected readonly diffViewMode = signal<'unified' | 'split'>('unified');
+  protected readonly busyFindingId = signal<number | null>(null);
+  protected readonly busyPatchId = signal<number | null>(null);
+  protected readonly patchMsg = signal('');
+
+  // Traffic state
+  protected readonly exchanges = signal<TrafficExchange[]>([]);
+  protected readonly selectedTraffic = signal<{
+    exchange: TrafficExchange;
+    request_body: string;
+    response_body: string;
+  } | null>(null);
+  protected hostFilter = '';
+  protected queryFilter = '';
+  protected replayMsg = signal('');
+
+  // Safety / Approvals state
+  protected readonly pending = signal<PendingApproval[]>([]);
+  protected readonly rules = signal<InterceptRule[]>([]);
+  protected readonly safetyMsg = signal('');
+  protected ruleName = '';
+  protected toolName = 'bash_exec';
+  protected matchType = 'argv';
+  protected pattern = '["rm"]';
+  protected action = 'deny';
+  protected priority = 150;
 
   ngOnInit(): void {
-    this.load();
+    const qTab = this.route.snapshot.queryParamMap.get('tab');
+    if (qTab === 'traffic' || qTab === 'safety' || qTab === 'findings') {
+      this.activeTab.set(qTab);
+    }
+    this.loadAll();
   }
 
-  protected load(): void {
+  protected loadAll(): void {
     this.api.listFindings().subscribe({
-      next: (res) => this.findings.set(res.findings),
+      next: (r) => {
+        this.findings.set(r.findings);
+        for (const f of r.findings) {
+          this.loadPatches(f.id);
+        }
+      },
+    });
+    this.searchTraffic();
+    this.loadSafety();
+  }
+
+  protected loadPatches(findingId: number): void {
+    this.api.listFindingPatches(findingId).subscribe({
+      next: (r) => {
+        this.patchesByFinding.update((prev) => ({ ...prev, [findingId]: r.patches }));
+      },
     });
   }
 
+  protected patchesFor(findingId: number): FindingPatchRecord[] {
+    return this.patchesByFinding()[findingId] ?? [];
+  }
+
+  protected splitDiffRows(lines: DiffLine[] | undefined): SplitDiffPair[] {
+    if (!lines || lines.length === 0) return [];
+    const pairs: SplitDiffPair[] = [];
+    let i = 0;
+    while (i < lines.length) {
+      const cur = lines[i];
+      if (cur.kind === 'context') {
+        pairs.push({ left: cur, right: cur });
+        i++;
+      } else {
+        const dels: DiffLine[] = [];
+        const adds: DiffLine[] = [];
+        while (i < lines.length && lines[i].kind !== 'context') {
+          if (lines[i].kind === 'delete') dels.push(lines[i]);
+          else adds.push(lines[i]);
+          i++;
+        }
+        const count = Math.max(dels.length, adds.length);
+        for (let k = 0; k < count; k++) {
+          pairs.push({ left: dels[k] ?? null, right: adds[k] ?? null });
+        }
+      }
+    }
+    return pairs;
+  }
+
+  protected generatePatch(f: FindingRecord): void {
+    this.busyFindingId.set(f.id);
+    this.patchMsg.set(`🔍 AI sedang menganalisis kode di server SSH untuk temuan #${f.id}…`);
+    this.api.generateFindingPatch(f.id).subscribe({
+      next: (r) => {
+        this.busyFindingId.set(null);
+        this.patchMsg.set(`✓ Patch kode untuk ${r.patch.file_path} berhasil dibuat! Silakan review diff merah/hijau di bawah.`);
+        this.loadPatches(f.id);
+      },
+      error: (e) => {
+        this.busyFindingId.set(null);
+        this.patchMsg.set(`✕ Gagal membuat patch: ${e?.error?.error ?? e.message}`);
+      },
+    });
+  }
+
+  protected applyPatch(p: FindingPatchRecord): void {
+    if (!confirm(`Terapkan patch ke '${p.file_path}' di server dev? (Backup .aptiscan.bak akan dibuat otomatis)`)) {
+      return;
+    }
+    this.busyPatchId.set(p.id);
+    this.api.applyPatch(p.id).subscribe({
+      next: (r) => {
+        this.busyPatchId.set(null);
+        this.patchMsg.set(`✅ Patch diterapkan ke ${p.file_path}! Backup: ${r.backup_path}`);
+        this.loadPatches(p.finding_id);
+      },
+      error: (e) => {
+        this.busyPatchId.set(null);
+        this.patchMsg.set(`✕ Gagal apply patch: ${e?.error?.error ?? e.message}`);
+      },
+    });
+  }
+
+  protected retestPatch(p: FindingPatchRecord): void {
+    this.busyPatchId.set(p.id);
+    this.patchMsg.set('🧪 Menjalankan Auto-Retest dengan memutar ulang bukti PoC…');
+    this.api.retestPatch(p.id).subscribe({
+      next: (r) => {
+        this.busyPatchId.set(null);
+        this.patchMsg.set(`🧪 Hasil Auto-Retest: ${r.retest_result}`);
+        this.loadPatches(p.finding_id);
+      },
+      error: (e) => {
+        this.busyPatchId.set(null);
+        this.patchMsg.set(`✕ Auto-Retest gagal: ${e?.error?.error ?? e.message}`);
+      },
+    });
+  }
+
+  protected rollbackPatch(p: FindingPatchRecord): void {
+    if (!confirm(`Kembalikan '${p.file_path}' ke versi sebelum patch?`)) return;
+    this.busyPatchId.set(p.id);
+    this.api.rollbackPatch(p.id).subscribe({
+      next: () => {
+        this.busyPatchId.set(null);
+        this.patchMsg.set(`↩ File ${p.file_path} berhasil di-rollback ke versi asli.`);
+        this.loadPatches(p.finding_id);
+      },
+      error: (e) => {
+        this.busyPatchId.set(null);
+        this.patchMsg.set(`✕ Rollback gagal: ${e?.error?.error ?? e.message}`);
+      },
+    });
+  }
+
+  protected copyDiff(p: FindingPatchRecord): void {
+    if (typeof navigator !== 'undefined' && navigator.clipboard) {
+      navigator.clipboard.writeText(p.unified_diff).then(() => {
+        this.patchMsg.set(`📋 Unified diff untuk ${p.file_path} disalin ke clipboard.`);
+      });
+    }
+  }
+
   protected setStatus(f: FindingRecord, status: string): void {
-    this.api.updateFindingStatus(f.id, status).subscribe(() => this.load());
+    this.api.updateFindingStatus(f.id, status).subscribe(() => this.loadAll());
   }
 
   protected sevClass(sev: string): string {
     return sev.trim().toLowerCase();
+  }
+
+  protected searchTraffic(): void {
+    this.api.searchTraffic(this.hostFilter.trim(), this.queryFilter.trim()).subscribe({
+      next: (r) => this.exchanges.set(r.exchanges),
+    });
+  }
+
+  protected inspectTraffic(ex: TrafficExchange): void {
+    this.api.getTrafficDetail(ex.id).subscribe({ next: (d) => this.selectedTraffic.set(d) });
+  }
+
+  protected replayTraffic(id: string): void {
+    this.replayMsg.set('Mengirim ulang request…');
+    this.api.replayTraffic(id).subscribe({
+      next: (r) => {
+        this.replayMsg.set(`Berhasil di-replay → HTTP ${r.replayed.status_code} (${r.replayed.duration_ms}ms)`);
+        this.searchTraffic();
+      },
+      error: (e) => this.replayMsg.set(e?.error?.error ?? 'Replay gagal'),
+    });
+  }
+
+  protected loadSafety(): void {
+    this.api.listPendingApprovals(true).subscribe({ next: (r) => this.pending.set(r.pending) });
+    this.api.listInterceptRules().subscribe({ next: (r) => this.rules.set(r.rules) });
+  }
+
+  protected decideApproval(p: PendingApproval, approved: boolean): void {
+    this.api.decideApproval(p.id, approved).subscribe(() => this.loadSafety());
+  }
+
+  protected applySafetyPreset(kind: 'block-rm' | 'ask-sqlmap' | 'block-git-push'): void {
+    if (kind === 'block-rm') {
+      this.ruleName = 'Blokir perintah rm (hapus file)';
+      this.toolName = 'bash_exec';
+      this.matchType = 'argv';
+      this.pattern = '["rm"]';
+      this.action = 'deny';
+      this.priority = 200;
+    } else if (kind === 'ask-sqlmap') {
+      this.ruleName = 'Minta izin sebelum jalankan sqlmap';
+      this.toolName = 'bash_exec';
+      this.matchType = 'argv';
+      this.pattern = '["sqlmap"]';
+      this.action = 'ask';
+      this.priority = 150;
+    } else {
+      this.ruleName = 'Blokir git push';
+      this.toolName = 'bash_exec';
+      this.matchType = 'argv';
+      this.pattern = '["git","push"]';
+      this.action = 'deny';
+      this.priority = 180;
+    }
+  }
+
+  protected addRule(): void {
+    if (!this.ruleName.trim() || !this.pattern.trim()) return;
+    this.api
+      .createInterceptRule({
+        name: this.ruleName.trim(),
+        tool_name: this.toolName,
+        match_type: this.matchType,
+        pattern: this.pattern.trim(),
+        action: this.action,
+        priority: this.priority,
+      })
+      .subscribe({
+        next: () => {
+          this.ruleName = '';
+          this.safetyMsg.set('Aturan keamanan berhasil disimpan.');
+          this.loadSafety();
+        },
+        error: (e) => this.safetyMsg.set(e?.error?.error ?? 'Gagal menyimpan aturan'),
+      });
+  }
+
+  protected statusPillClass(code: number): string {
+    if (code >= 500) return 'critical';
+    if (code >= 400) return 'medium';
+    if (code >= 200 && code < 300) return 'ok';
+    return '';
   }
 }

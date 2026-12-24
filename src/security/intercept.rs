@@ -210,8 +210,13 @@ fn rule_matches(rule: &InterceptRuleRecord, tool_name: &str, input: &Value, inpu
 
 pub fn extract_target_host(tool_name: &str, input: &Value) -> Option<String> {
     match tool_name {
-        "web_fetch" | "raw_http" => input
+        "web_fetch" | "raw_http" | "browser_navigate" | "identity_diff" => input
             .get("url")
+            .and_then(|u| u.as_str())
+            .and_then(|raw| Url::parse(raw).ok())
+            .and_then(|u| u.host_str().map(str::to_string)),
+        "auth_login" => input
+            .get("login_url")
             .and_then(|u| u.as_str())
             .and_then(|raw| Url::parse(raw).ok())
             .and_then(|u| u.host_str().map(str::to_string)),

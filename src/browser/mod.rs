@@ -1,0 +1,189 @@
+use anyhow::{anyhow, Result};
+use reqwest::Client;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::path::PathBuf;
+use std::process::Stdio;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::process::Command;
+use tokio::sync::Mutex;
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct BrowserState {
+    pub active: bool,
+    pub url: String,
+    pub title: String,
+    pub takeover: bool,
+    #[serde(default)]
+    pub headed: bool,
+    pub actions: Vec<Value>,
+    pub network: Vec<Value>,
+    pub screenshot_b64: String,
+}
+
+#[derive(Clone)]
+pub struct BrowserClient {
+    port: u16,
+    base_url: String,
+    client: Client,
+    sidecar_dir: PathBuf,
+    spawn_lock: Arc<Mutex<()>>,
+}
+
+impl BrowserClient {
+    pub fn new(port: u16, sidecar_dir: PathBuf) -> Result<Self> {
+        let client = Client::builder().timeout(Duration::from_secs(45)).build()?;
+        Ok(Self {
+            port,
+            base_url: format!("http://127.0.0.1:{}", port),
+            client,
+            sidecar_dir,
+            spawn_lock: Arc::new(Mutex::new(())),
+        })
+    }
+
+    pub async fn ensure_running(&self) -> Result<()> {
+        if self.is_healthy().await {
+            return Ok(());
+        }
+        let _guard = self.spawn_lock.lock().await;
+        if self.is_healthy().await {
+            return Ok(());
+        }
+        let script = self.sidecar_dir.join("server.mjs");
+        if !script.exists() {
+            return Err(anyhow!(
+                "Browser agent sidecar not found at {}",
+                script.display()
+            ));
+        }
+        tracing::info!(
+            "Spawning Playwright browser-agent sidecar from {} on port {}",
+            self.sidecar_dir.display(),
+            self.port
+        );
+        let mut cmd = Command::new("node");
+        cmd.arg("server.mjs")
+            .current_dir(&self.sidecar_dir)
+            .env("APTISCAN_BROWSER_PORT", self.port.to_string())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        let _child = cmd
+            .spawn()
+            .map_err(|e| anyhow!("failed to spawn node browser-agent: {}", e))?;
+
+        for _ in 0..30 {
+            if self.is_healthy().await {
+                tracing::info!("Playwright browser-agent ready on {}", self.base_url);
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+        Err(anyhow!(
+            "Browser agent sidecar did not become ready on {}",
+            self.base_url
+        ))
+    }
+
+    pub async fn is_healthy(&self) -> bool {
+        self.client
+            .get(format!("{}/health", self.base_url))
+            .timeout(Duration::from_millis(800))
+            .send()
+            .await
+            .map(|r| r.status().is_success())
+            .unwrap_or(false)
+    }
+
+    async fn post_json(&self, path: &str, body: Value) -> Result<Value> {
+        self.ensure_running().await?;
+        let resp = self
+            .client
+            .post(format!("{}{}", self.base_url, path))
+            .json(&body)
+            .send()
+            .await?;
+        let status = resp.status();
+        let val: Value = resp.json().await.unwrap_or(json!({}));
+        if !status.is_success() {
+            let err_msg = val
+                .get("error")
+                .and_then(|e| e.as_str())
+                .unwrap_or("browser error");
+            return Err(anyhow!("Browser HTTP {}: {}", status, err_msg));
+        }
+        Ok(val)
+    }
+
+    pub async fn navigate(&self, task_id: i64, url: &str) -> Result<Value> {
+        self.post_json("/navigate", json!({ "task_id": task_id, "url": url }))
+            .await
+    }
+
+    pub async fn navigate_operator(&self, task_id: i64, url: &str) -> Result<Value> {
+        self.post_json(
+            "/navigate",
+            json!({ "task_id": task_id, "url": url, "operator": true }),
+        )
+        .await
+    }
+
+    pub async fn interact(&self, task_id: i64, mut payload: Value) -> Result<Value> {
+        if let Some(m) = payload.as_object_mut() {
+            m.insert("task_id".into(), json!(task_id));
+            m.insert("operator".into(), json!(true));
+        }
+        self.post_json("/interact", payload).await
+    }
+
+    pub async fn set_headed(&self, task_id: i64, headed: bool) -> Result<Value> {
+        self.post_json(
+            "/headed",
+            json!({ "task_id": task_id, "headed": headed, "operator": true }),
+        )
+        .await
+    }
+
+    pub async fn snapshot(&self, task_id: i64) -> Result<Value> {
+        self.post_json("/snapshot", json!({ "task_id": task_id }))
+            .await
+    }
+
+    pub async fn click(&self, task_id: i64, element_ref: &str) -> Result<Value> {
+        self.post_json("/click", json!({ "task_id": task_id, "ref": element_ref }))
+            .await
+    }
+
+    pub async fn fill(&self, task_id: i64, element_ref: &str, value: &str, secret: bool) -> Result<Value> {
+        self.post_json(
+            "/fill",
+            json!({ "task_id": task_id, "ref": element_ref, "value": value, "secret": secret }),
+        )
+        .await
+    }
+
+    pub async fn cookies(&self, task_id: i64) -> Result<Value> {
+        self.post_json("/cookies", json!({ "task_id": task_id }))
+            .await
+    }
+
+    pub async fn set_takeover(&self, task_id: i64, takeover: bool) -> Result<Value> {
+        self.post_json("/takeover", json!({ "task_id": task_id, "takeover": takeover }))
+            .await
+    }
+
+    pub async fn state(&self, task_id: i64, refresh: bool) -> Result<BrowserState> {
+        if !self.is_healthy().await {
+            return Ok(BrowserState::default());
+        }
+        let q = if refresh { "&refresh=1" } else { "" };
+        let resp = self
+            .client
+            .get(format!("{}/state?task_id={}{}", self.base_url, task_id, q))
+            .send()
+            .await?;
+        let st: BrowserState = resp.json().await.unwrap_or_default();
+        Ok(st)
+    }
+}

@@ -1,45 +1,101 @@
 <div class="shell">
   <aside class="sidebar">
-    <div class="brand">
-      <div class="brand-mark">AS</div>
-      <div>
-        <div class="brand-title">AptiScan</div>
-        <div class="brand-sub">Rust · ARTEX Engine</div>
+    <div class="brand-bar">
+      <div class="brand">
+        <div class="brand-mark">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+            <path d="M12 2L3 7v6c0 5.5 3.8 10.4 9 12 5.2-1.6 9-6.5 9-12V7l-9-5z" />
+            <circle cx="12" cy="12" r="3" />
+          </svg>
+        </div>
+        <div>
+          <div class="brand-title">AptiScan</div>
+          <div class="brand-sub">AI Security Studio</div>
+        </div>
       </div>
+      <button
+        type="button"
+        class="theme-btn"
+        (click)="toggleTheme()"
+        [title]="theme() === 'dark' ? 'Beralih ke Light Mode' : 'Beralih ke Dark Mode'"
+      >
+        {{ theme() === 'dark' ? '☀️' : '🌙' }}
+      </button>
     </div>
 
+    <div class="nav-section-label">Workspace</div>
     <nav class="nav">
-      <a routerLink="/" routerLinkActive="active" [routerLinkActiveOptions]="{ exact: true }">Dashboard</a>
-      <a routerLink="/tasks" routerLinkActive="active">Tasks &amp; Dual-Graph</a>
-      <a routerLink="/findings" routerLinkActive="active">Findings</a>
-      <a routerLink="/traffic" routerLinkActive="active">Traffic &amp; Replay</a>
-      <a routerLink="/approvals" routerLinkActive="active">
-        Approvals &amp; Rules
+      <a routerLink="/" routerLinkActive="active" [routerLinkActiveOptions]="{ exact: true }">
+        <span class="nav-left">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <rect x="3" y="3" width="7" height="7" rx="1.5" />
+            <rect x="14" y="3" width="7" height="7" rx="1.5" />
+            <rect x="14" y="14" width="7" height="7" rx="1.5" />
+            <rect x="3" y="14" width="7" height="7" rx="1.5" />
+          </svg>
+          <span>Overview</span>
+        </span>
+      </a>
+
+      <a routerLink="/tasks" routerLinkActive="active">
+        <span class="nav-left">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="9" />
+            <polygon points="10 8 16 12 10 16 10 8" fill="currentColor" stroke="none" />
+          </svg>
+          <span>Scans &amp; Browser</span>
+        </span>
+        @if (health()?.counts?.tasks; as tc) {
+          <span class="nav-count">{{ tc }}</span>
+        }
+      </a>
+
+      <a routerLink="/findings" routerLinkActive="active">
+        <span class="nav-left">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+            <path d="M12 8v4m0 4h.01" />
+          </svg>
+          <span>Results &amp; Patches</span>
+        </span>
         @if (health()?.counts?.pending_approvals; as p) {
           @if (p > 0) {
             <span class="badge-danger">{{ p }}</span>
           }
+        } @else if (health()?.counts?.findings; as fc) {
+          @if (fc > 0) {
+            <span class="nav-count">{{ fc }}</span>
+          }
         }
       </a>
-      <a routerLink="/wire-lab" routerLinkActive="active">Wire &amp; Race Lab</a>
-      <a routerLink="/settings" routerLinkActive="active">LLM &amp; Egress</a>
+
+      <a routerLink="/settings" routerLinkActive="active">
+        <span class="nav-left">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
+            <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
+          </svg>
+          <span>Skills &amp; Setup</span>
+        </span>
+      </a>
     </nav>
 
     <div class="sidebar-footer">
       @if (health(); as h) {
-        <div class="status-row">
-          <span class="dot ok"></span>
-          <span>API v{{ h.version }}</span>
+        <div class="status-header">
+          <span class="pulse-dot ok"></span>
+          <span>Online · v{{ h.version }}</span>
         </div>
-        <div class="status-row">
-          <span class="dot" [class.ok]="h.llm_configured" [class.warn]="!h.llm_configured"></span>
-          <span>{{ h.llm_configured ? 'LLM Ready' : 'LLM Unconfigured' }}</span>
+        <div class="status-chips">
+          <span class="mini-chip" [class.ok]="h.llm_configured" [class.warn]="!h.llm_configured">
+            AI: {{ h.llm_configured ? 'Siap' : 'Setup' }}
+          </span>
+          <span class="mini-chip">Speed: {{ h.noise_profile }}</span>
         </div>
-        <div class="status-meta">Noise: {{ h.noise_profile }}</div>
       } @else {
-        <div class="status-row">
-          <span class="dot warn"></span>
-          <span>Connecting to Rust API…</span>
+        <div class="status-header">
+          <span class="pulse-dot warn"></span>
+          <span>Menghubungkan…</span>
         </div>
       }
     </div>

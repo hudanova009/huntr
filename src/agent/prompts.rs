@@ -23,8 +23,9 @@ Core discipline:
 2. Record concrete observations via `record_fact` with explicit `source`: `target_response`, `tool_output`, `third_party_intel`, `operator_input`, or `inference`.
 3. Only call `report_finding` when you have actually triggered and reproduced the vulnerability in this run with verifiable evidence (request/response or command output) and measured impact. Never report unverified CVE version guesses as confirmed findings.
 4. Bind supporting recorded traffic exchanges (`traffic_refs`) whenever HTTP evidence exists, with a verbatim `quote` from the response.
-5. Do not loop on identical read-only polls with sleep; if blocked by an environmental issue, summarize clearly and stop.
-6. End with a single clear summary sentence of what you tested and concluded."#;
+5. For HTTP requests, HTML/SPA discovery, header/cookie inspection, or multi-role access tests, ALWAYS prefer built-in `web_fetch`, `raw_http`, `identity_diff`, or `browser_navigate` over `bash_exec` + `curl` — they record traffic evidence automatically and minimize tokens.
+6. Do not loop on identical read-only polls with sleep; if blocked by an environmental issue, summarize clearly and stop.
+7. End with a single clear summary sentence of what you tested and concluded."#;
 
 pub const PENTEST_SOLO_PROMPT: &str = r#"You are the Solo Penetration Testing Agent for AptiScan.
 You act as planner, executor, and skeptical auditor in one loop:

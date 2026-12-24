@@ -18,6 +18,19 @@ export interface HealthResponse {
   };
 }
 
+export interface TaskProgress {
+  percent: number;
+  phase: string;
+  met_goals: number;
+  total_goals: number;
+  done_intents: number;
+  total_intents: number;
+  running_intents: number;
+  facts_count: number;
+  findings_count: number;
+  assets_count: number;
+}
+
 export interface TaskRecord {
   id: number;
   title: string;
@@ -30,6 +43,7 @@ export interface TaskRecord {
   round_no: number;
   created_at: string;
   updated_at: string;
+  progress?: TaskProgress;
 }
 
 export interface ExplorationNode {
@@ -75,6 +89,92 @@ export interface FindingRecord {
   measured_impact: string;
   remediation: string;
   created_at: string;
+}
+
+export interface DiffLine {
+  kind: 'context' | 'delete' | 'insert';
+  old_line?: number;
+  new_line?: number;
+  text: string;
+}
+
+export interface FindingPatchRecord {
+  id: number;
+  finding_id: number;
+  exploration_id: number;
+  file_path: string;
+  root_cause: string;
+  original_code: string;
+  patched_code: string;
+  unified_diff: string;
+  diff_lines?: DiffLine[];
+  status: string;
+  backup_path: string;
+  retest_result: string;
+  created_at: string;
+}
+
+export interface SkillRecord {
+  id: number;
+  slug: string;
+  name: string;
+  category: string;
+  content: string;
+  enabled: boolean;
+  is_builtin: boolean;
+  updated_at: string;
+}
+
+export interface TaskCredential {
+  id: number;
+  exploration_id: number;
+  role_label: string;
+  username: string;
+  has_password: boolean;
+  login_url: string;
+  has_auth_header: boolean;
+  has_cookies: boolean;
+  notes: string;
+  updated_at: string;
+}
+
+export interface SshTargetConfig {
+  exploration_id: number;
+  host: string;
+  port: number;
+  username: string;
+  auth_type: string;
+  has_secret: boolean;
+  app_root_path: string;
+  auto_git_branch: boolean;
+  updated_at?: string;
+}
+
+export interface BrowserState {
+  active: boolean;
+  url: string;
+  title: string;
+  takeover: boolean;
+  headed?: boolean;
+  actions: { action: string; detail: string; at: string }[];
+  network: { method: string; url: string; status: number; resource_type: string }[];
+  screenshot_b64: string;
+}
+
+export interface IdentityDiffResult {
+  url: string;
+  method: string;
+  guest_accessible: boolean;
+  identical_cross_role_200: boolean;
+  matrix: {
+    role: string;
+    status: number;
+    body_len?: number;
+    body_hash?: string;
+    traffic_id?: string;
+    preview?: string;
+    error?: string;
+  }[];
 }
 
 export interface TrafficExchange {
@@ -166,6 +266,41 @@ export class AptiScanApi {
     return this.http.post<{ task: TaskRecord }>(`${this.baseUrl}/tasks`, payload);
   }
 
+  getTask(id: number): Observable<{
+    task: TaskRecord;
+    progress: TaskProgress;
+    scope: { id: number; kind: string; value: string; approved: boolean }[];
+    credentials: TaskCredential[];
+    ssh: SshTargetConfig | null;
+  }> {
+    return this.http.get<{
+      task: TaskRecord;
+      progress: TaskProgress;
+      scope: { id: number; kind: string; value: string; approved: boolean }[];
+      credentials: TaskCredential[];
+      ssh: SshTargetConfig | null;
+    }>(`${this.baseUrl}/tasks/${id}`);
+  }
+
+  updateTask(
+    id: number,
+    payload: {
+      title: string;
+      description: string;
+      goal: string;
+      scope: { kind: string; value: string }[];
+      target_gate: boolean;
+      turbo_mode: boolean;
+      llm_rotate: boolean;
+    },
+  ): Observable<{ task: TaskRecord }> {
+    return this.http.put<{ task: TaskRecord }>(`${this.baseUrl}/tasks/${id}`, payload);
+  }
+
+  deleteTask(id: number): Observable<{ ok: boolean; deleted_id: number }> {
+    return this.http.delete<{ ok: boolean; deleted_id: number }>(`${this.baseUrl}/tasks/${id}`);
+  }
+
   startTask(id: number): Observable<{ ok: boolean }> {
     return this.http.post<{ ok: boolean }>(`${this.baseUrl}/tasks/${id}/start`, {});
   }
@@ -181,9 +316,11 @@ export class AptiScanApi {
     return this.http.put<{ task: TaskRecord }>(`${this.baseUrl}/tasks/${id}/flags`, flags);
   }
 
-  getTaskGraph(
-    id: number,
-  ): Observable<{ nodes: ExplorationNode[]; edges: { src_id: number; dst_id: number; rel: string }[]; overview: unknown }> {
+  getTaskGraph(id: number): Observable<{
+    nodes: ExplorationNode[];
+    edges: { src_id: number; dst_id: number; rel: string }[];
+    overview: unknown;
+  }> {
     return this.http.get<{
       nodes: ExplorationNode[];
       edges: { src_id: number; dst_id: number; rel: string }[];
@@ -191,8 +328,10 @@ export class AptiScanApi {
     }>(`${this.baseUrl}/tasks/${id}/graph`);
   }
 
-  getTaskActivity(id: number): Observable<{ activity: ActivityRecord[] }> {
-    return this.http.get<{ activity: ActivityRecord[] }>(`${this.baseUrl}/tasks/${id}/activity`);
+  getTaskActivity(id: number): Observable<{ activity: ActivityRecord[]; total?: number }> {
+    return this.http.get<{ activity: ActivityRecord[]; total?: number }>(
+      `${this.baseUrl}/tasks/${id}/activity`,
+    );
   }
 
   addHint(id: number, text: string): Observable<unknown> {
@@ -203,6 +342,121 @@ export class AptiScanApi {
     return `${this.baseUrl}/tasks/${id}/report?format=${format}`;
   }
 
+  // Credentials & Identity Diff
+  listCredentials(taskId: number): Observable<{ credentials: TaskCredential[] }> {
+    return this.http.get<{ credentials: TaskCredential[] }>(
+      `${this.baseUrl}/tasks/${taskId}/credentials`,
+    );
+  }
+
+  addCredential(
+    taskId: number,
+    payload: {
+      role_label: string;
+      username: string;
+      password: string;
+      login_url: string;
+      auth_header: string;
+      cookies: string;
+      notes: string;
+    },
+  ): Observable<{ credential: TaskCredential }> {
+    return this.http.post<{ credential: TaskCredential }>(
+      `${this.baseUrl}/tasks/${taskId}/credentials`,
+      payload,
+    );
+  }
+
+  deleteCredential(credId: number): Observable<{ ok: boolean }> {
+    return this.http.delete<{ ok: boolean }>(`${this.baseUrl}/credentials/${credId}`);
+  }
+
+  runIdentityDiff(
+    taskId: number,
+    payload: { url: string; method: string; body: string },
+  ): Observable<IdentityDiffResult> {
+    return this.http.post<IdentityDiffResult>(
+      `${this.baseUrl}/tasks/${taskId}/identity-diff`,
+      payload,
+    );
+  }
+
+  // Live Playwright Browser
+  getBrowserState(taskId: number, refresh = false): Observable<BrowserState> {
+    const q = refresh ? '?refresh=1' : '';
+    return this.http.get<BrowserState>(`${this.baseUrl}/tasks/${taskId}/browser/state${q}`);
+  }
+
+  browserNavigate(taskId: number, url: string): Observable<BrowserState> {
+    return this.http.post<BrowserState>(`${this.baseUrl}/tasks/${taskId}/browser/navigate`, {
+      url,
+    });
+  }
+
+  browserTakeover(taskId: number, takeover: boolean): Observable<BrowserState> {
+    return this.http.post<BrowserState>(`${this.baseUrl}/tasks/${taskId}/browser/takeover`, {
+      takeover,
+    });
+  }
+
+  browserInteract(
+    taskId: number,
+    payload: {
+      kind: 'click' | 'type' | 'key' | 'scroll' | 'back' | 'forward' | 'reload';
+      x?: number;
+      y?: number;
+      text?: string;
+      key?: string;
+      delta_y?: number;
+    },
+  ): Observable<BrowserState> {
+    return this.http.post<BrowserState>(
+      `${this.baseUrl}/tasks/${taskId}/browser/interact`,
+      payload,
+    );
+  }
+
+  browserSetHeaded(taskId: number, headed: boolean): Observable<BrowserState> {
+    return this.http.post<BrowserState>(`${this.baseUrl}/tasks/${taskId}/browser/headed`, {
+      headed,
+    });
+  }
+
+  // Dev Server SSH
+  getSshConfig(taskId: number): Observable<{ ssh: SshTargetConfig | null }> {
+    return this.http.get<{ ssh: SshTargetConfig | null }>(`${this.baseUrl}/tasks/${taskId}/ssh`);
+  }
+
+  saveSshConfig(
+    taskId: number,
+    payload: {
+      host: string;
+      port: number;
+      username: string;
+      auth_type: string;
+      secret: string;
+      app_root_path: string;
+      auto_git_branch: boolean;
+    },
+  ): Observable<{ ssh: SshTargetConfig }> {
+    return this.http.put<{ ssh: SshTargetConfig }>(
+      `${this.baseUrl}/tasks/${taskId}/ssh`,
+      payload,
+    );
+  }
+
+  testSshConfig(taskId: number): Observable<{ ok: boolean; message: string }> {
+    return this.http.post<{ ok: boolean; message: string }>(
+      `${this.baseUrl}/tasks/${taskId}/ssh/test`,
+      {},
+    );
+  }
+
+  deleteSshConfig(taskId: number): Observable<{ ok: boolean }> {
+    return this.http.delete<{ ok: boolean }>(`${this.baseUrl}/tasks/${taskId}/ssh`);
+  }
+
+  // Findings & GitLab-Style Code Patches
   listFindings(taskId?: number): Observable<{ findings: FindingRecord[] }> {
     const q = taskId ? `?task_id=${taskId}` : '';
     return this.http.get<{ findings: FindingRecord[] }>(`${this.baseUrl}/findings${q}`);
@@ -214,6 +468,67 @@ export class AptiScanApi {
     });
   }
 
+  listFindingPatches(findingId: number): Observable<{ patches: FindingPatchRecord[] }> {
+    return this.http.get<{ patches: FindingPatchRecord[] }>(
+      `${this.baseUrl}/findings/${findingId}/patches`,
+    );
+  }
+
+  generateFindingPatch(findingId: number): Observable<{ patch: FindingPatchRecord }> {
+    return this.http.post<{ patch: FindingPatchRecord }>(
+      `${this.baseUrl}/findings/${findingId}/generate-patch`,
+      {},
+    );
+  }
+
+  applyPatch(patchId: number): Observable<{ ok: boolean; status: string; backup_path: string }> {
+    return this.http.post<{ ok: boolean; status: string; backup_path: string }>(
+      `${this.baseUrl}/patches/${patchId}/apply`,
+      {},
+    );
+  }
+
+  retestPatch(patchId: number): Observable<{ ok: boolean; retest_result: string }> {
+    return this.http.post<{ ok: boolean; retest_result: string }>(
+      `${this.baseUrl}/patches/${patchId}/retest`,
+      {},
+    );
+  }
+
+  rollbackPatch(patchId: number): Observable<{ ok: boolean; status: string }> {
+    return this.http.post<{ ok: boolean; status: string }>(
+      `${this.baseUrl}/patches/${patchId}/rollback`,
+      {},
+    );
+  }
+
+  // Skills / Playbooks Manager
+  listSkills(): Observable<{ skills: SkillRecord[] }> {
+    return this.http.get<{ skills: SkillRecord[] }>(`${this.baseUrl}/skills`);
+  }
+
+  createSkill(payload: {
+    slug: string;
+    name: string;
+    category: string;
+    content: string;
+    enabled: boolean;
+  }): Observable<{ skill: SkillRecord }> {
+    return this.http.post<{ skill: SkillRecord }>(`${this.baseUrl}/skills`, payload);
+  }
+
+  updateSkill(
+    id: number,
+    payload: { name: string; category: string; content: string; enabled: boolean },
+  ): Observable<{ skill: SkillRecord }> {
+    return this.http.put<{ skill: SkillRecord }>(`${this.baseUrl}/skills/${id}`, payload);
+  }
+
+  deleteSkill(id: number): Observable<{ ok: boolean }> {
+    return this.http.delete<{ ok: boolean }>(`${this.baseUrl}/skills/${id}`);
+  }
+
+  // Traffic & Intercept
   searchTraffic(host?: string, q?: string): Observable<{ exchanges: TrafficExchange[] }> {
     const params = new URLSearchParams();
     if (host) params.set('host', host);
@@ -233,7 +548,10 @@ export class AptiScanApi {
   }
 
   replayTraffic(id: string): Observable<{ replayed: TrafficExchange }> {
-    return this.http.post<{ replayed: TrafficExchange }>(`${this.baseUrl}/traffic/${id}/replay`, {});
+    return this.http.post<{ replayed: TrafficExchange }>(
+      `${this.baseUrl}/traffic/${id}/replay`,
+      {},
+    );
   }
 
   listInterceptRules(): Observable<{ rules: InterceptRule[] }> {
@@ -264,6 +582,7 @@ export class AptiScanApi {
     });
   }
 
+  // LLM & Egress & Wire Lab
   listLlmProfiles(): Observable<{ profiles: LlmProfile[] }> {
     return this.http.get<{ profiles: LlmProfile[] }>(`${this.baseUrl}/llm/profiles`);
   }
@@ -317,7 +636,10 @@ export class AptiScanApi {
     return this.http.post<{ models: string[] }>(`${this.baseUrl}/llm/models`, payload);
   }
 
-  getEgressProfile(): Observable<{ profile: { name: string; rps: number; burst: number }; stats: { host: string; sent: number }[] }> {
+  getEgressProfile(): Observable<{
+    profile: { name: string; rps: number; burst: number };
+    stats: { host: string; sent: number }[];
+  }> {
     return this.http.get<{
       profile: { name: string; rps: number; burst: number };
       stats: { host: string; sent: number }[];
@@ -339,7 +661,12 @@ export class AptiScanApi {
   }
 
   runRaceHttp(payload: {
-    single: { method: string; url: string; headers: { name: string; value: string }[]; body: string };
+    single: {
+      method: string;
+      url: string;
+      headers: { name: string; value: string }[];
+      body: string;
+    };
     count: number;
   }): Observable<unknown> {
     return this.http.post(`${this.baseUrl}/wire/race`, payload);

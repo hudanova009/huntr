@@ -284,3 +284,32 @@ Worker akan otomatis memiliki tool `oob_allocate` (membuat URL unik `/cb/oob_<he
 | `APTISCAN_OOB_PUBLIC_BASE_URL` | *(off)* | URL publik callback OOB |
 
 > **Peringatan Etika & Legal**: Gunakan AptiScan **hanya** pada sistem, jaringan, dan aplikasi yang Anda miliki atau memiliki izin tertulis resmi untuk diuji (*authorized penetration testing*).
+
+
+---
+
+## 9. Fitur Baru AptiScan v2 (Enterprise Pentest + Greybox Code Patch)
+
+AptiScan v2 melengkapi engine dengan 6 modul utama untuk audit aplikasi nyata (termasuk aplikasi SPA Angular/React/Vue dan standar audit OWASP WSTG v4.2 / BSSN):
+
+1. **📚 Standard OWASP WSTG v4.2 / BSSN Skills + Custom Skills Manager**
+   - 10 modul playbook standar otomatis dimuat dari folder `aptiscan/skills/` ke SQLite saat startup (`01-recon-info-gathering.md` hingga `10-cryptography-wire.md`).
+   - Buka menu **Skills & Setup → 📚 Skills & Playbooks** untuk mengaktifkan/menonaktifkan modul, mengedit checklist Markdown, atau menambahkan **Custom Skill** mandiri sesuai standar aplikasi internal Anda.
+2. **🔑 Multi-Role Test Credentials Vault & Access Control Matrix (`identity_diff`)**
+   - Buka **Scans & Browser → Pilih Scan → Tab 🔑 Test Accounts**.
+   - Tambahkan akun uji multi-role (misal: `Admin`, `Operator`, `User A`, `User B`) dengan username/password, Bearer token, atau session cookie — seluruh rahasia terenkripsi **AES-256-GCM**.
+   - Gunakan **Uji Access Control Matrix (Identity Diff)** untuk mengetes 1 endpoint sekaligus sebagai `Guest` + semua Role terdaftar guna mendeteksi IDOR/BOLA/BFLA secara deterministik.
+3. **🖥️ Autonomous Playwright / Chromium Browser Agent + Live View & Take-Over**
+   - Dijalankan otomatis oleh sidecar `aptiscan/browser-agent/server.mjs` (menggunakan Chrome/Edge yang sudah terpasang).
+   - Buka **Scans & Browser → Tab 🖥️ Live Browser** untuk melihat screenshot layar Chromium secara real-time, riwayat aksi klik/ketik AI, daftar XHR/Fetch API yang otomatis tertangkap, serta tombol **✋ Pause / Take-Over** bila Anda ingin mengambil alih browser sementara (misal untuk melewati login OTP/SSO).
+4. **🔌 Dev Server SSH Greybox Scanner + GitLab-Style Red/Green Diff + 1-Klik Fix**
+   - Buka **Scans & Browser → Tab 🔌 Dev Server SSH** untuk memasukkan Host, Port, Username, Password / Private Key (terenkripsi AES-256-GCM), dan `app_root_path` (Path Jail ketat — traversal `..` diblokir di level Rust).
+   - Setelah temuan muncul di **Results & Patches → 🛡️ Findings & Code Patches**, klik **🔧 Analisis Kode & Buat Patch (SSH)**.
+   - Review **GitLab-Style Diff** (baris lama berlatar **merah**, baris perbaikan berlatar **hijau**), lalu klik:
+     - **✅ Accept & Apply**: membuat backup otomatis `*.aptiscan.bak` (dan opsional git branch `aptiscan/fix-*`) lalu menulis perbaikan.
+     - **🧪 Auto-Retest**: memutar ulang traffic PoC untuk memverifikasi celah sudah tertutup.
+     - **↩ Rollback**: mengembalikan file ke versi asli kapan saja.
+5. **📊 Real-Time Scan Progress (`0%–100%`) & Fase Audit**
+   - Setiap kartu scan di **Overview** dan **Scans & Browser** menampilkan persentase progres nyata (`0%–100%`) beserta nama fase saat ini (`Menyiapkan`, `Discovery`, `Testing Aktif`, `Verifikasi`, `Selesai`).
+6. **☀️ Light / 🌙 Dark Mode Toggle**
+   - Klik tombol tema di bagian bawah sidebar untuk beralih mulus antara mode Gelap dan Terang (tersimpan otomatis di `localStorage`).

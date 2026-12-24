@@ -1,6 +1,7 @@
 #![allow(dead_code)]
 
 mod agent;
+mod browser;
 mod config;
 mod crypto;
 mod db;
@@ -10,10 +11,12 @@ mod oob;
 mod report;
 mod security;
 mod server;
+mod ssh;
 mod traffic;
 mod wire;
 
 use crate::agent::engine::Engine;
+use crate::browser::BrowserClient;
 use crate::config::AppConfig;
 use crate::crypto::{JwtSigner, SecretBox};
 use crate::db::Database;
@@ -113,6 +116,7 @@ fn bootstrap_runtime(cfg: &AppConfig) -> Result<AppState> {
     let secrets = SecretBox::init(&key_dir)?;
     let jwt = JwtSigner::init(&key_dir)?;
     let db = Database::open(&cfg.db_path(), secrets)?;
+    let _ = db.seed_skills_from_dir(&PathBuf::from("skills"));
 
     // Auto-seed env LLM config as a profile if DB has none yet
     if db.list_llm_profiles()?.is_empty() {
@@ -150,6 +154,7 @@ fn bootstrap_runtime(cfg: &AppConfig) -> Result<AppState> {
         cfg.target_user_agent.clone(),
     ));
     let oob = OobStore::new(cfg.oob_public_url.clone());
+    let browser = BrowserClient::new(8789, PathBuf::from("browser-agent"))?;
     let engine = Engine::new(
         cfg.clone(),
         db.clone(),
@@ -158,6 +163,7 @@ fn bootstrap_runtime(cfg: &AppConfig) -> Result<AppState> {
         traffic.clone(),
         egress.clone(),
         oob.clone(),
+        browser.clone(),
     );
 
     Ok(AppState {
@@ -169,6 +175,7 @@ fn bootstrap_runtime(cfg: &AppConfig) -> Result<AppState> {
         traffic,
         egress,
         oob,
+        browser,
         jwt,
     })
 }
@@ -272,6 +279,7 @@ async fn main() -> Result<()> {
                 cfg.proxy_addr = p;
             }
             let state = bootstrap_runtime(&cfg)?;
+            state.engine.resume_running_tasks();
 
             if !no_proxy {
                 let proxy_mgr = state.traffic.clone();

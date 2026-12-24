@@ -16,4 +16,5 @@ web/node_modules/
 web/dist/
 web/.angular/
 web/.vscode/
+browser-agent/node_modules/
 *.log

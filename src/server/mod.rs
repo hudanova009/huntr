@@ -1,4 +1,7 @@
 use crate::agent::engine::Engine;
+use crate::agent::remediation::generate_patch_for_finding;
+use crate::agent::tools::run_identity_diff_for_task;
+use crate::browser::BrowserClient;
 use crate::config::AppConfig;
 use crate::crypto::JwtSigner;
 use crate::db::{Database, NewAsset};
@@ -7,6 +10,7 @@ use crate::llm::LlmPool;
 use crate::oob::OobStore;
 use crate::report::{render_csv, render_markdown};
 use crate::security::intercept::Interceptor;
+use crate::ssh;
 use crate::traffic::TrafficManager;
 use crate::wire::{run_race_http, send_raw_http, RaceHttpRequest, RawHttpRequest};
 use anyhow::Result;
@@ -17,7 +21,7 @@ use axum::{
         sse::{Event, KeepAlive, Sse},
         IntoResponse, Response,
     },
-    routing::{get, post, put},
+    routing::{delete, get, post, put},
     Json, Router,
 };
 use futures::stream::Stream;
@@ -41,6 +45,7 @@ pub struct AppState {
     pub traffic: TrafficManager,
     pub egress: EgressGovernor,
     pub oob: OobStore,
+    pub browser: BrowserClient,
     pub jwt: JwtSigner,
 }
 
@@ -49,7 +54,7 @@ pub fn build_router(state: AppState, static_dir: Option<PathBuf>) -> Router {
         .route("/health", get(health))
         // Tasks & Dual Graph
         .route("/tasks", get(list_tasks).post(create_task))
-        .route("/tasks/{id}", get(get_task))
+        .route("/tasks/{id}", get(get_task).put(update_task).delete(delete_task))
         .route("/tasks/{id}/start", post(start_task))
         .route("/tasks/{id}/pause", post(pause_task))
         .route("/tasks/{id}/flags", put(update_task_flags))
@@ -86,6 +91,27 @@ pub fn build_router(state: AppState, static_dir: Option<PathBuf>) -> Router {
         // OOB Callbacks
         .route("/oob/allocate", post(oob_allocate))
         .route("/oob/poll/{task_id}", get(oob_poll))
+        // Skills / Playbooks Manager
+        .route("/skills", get(list_skills).post(upsert_skill))
+        .route("/skills/{id}", put(update_skill).delete(delete_skill))
+        // Task Credentials Vault & Identity Diff
+        .route("/tasks/{id}/credentials", get(list_task_credentials).post(create_task_credential))
+        .route("/credentials/{id}", delete(delete_task_credential))
+        .route("/tasks/{id}/identity-diff", post(run_task_identity_diff))
+        // Live Playwright Browser Agent
+        .route("/tasks/{id}/browser/state", get(get_browser_state))
+        .route("/tasks/{id}/browser/navigate", post(browser_navigate_api))
+        .route("/tasks/{id}/browser/takeover", post(browser_takeover_api))
+        .route("/tasks/{id}/browser/interact", post(browser_interact_api))
+        .route("/tasks/{id}/browser/headed", post(browser_headed_api))
+        // Remote Dev Server SSH & GitLab-Style Code Remediation Patches
+        .route("/tasks/{id}/ssh", get(get_task_ssh).put(upsert_task_ssh).delete(delete_task_ssh))
+        .route("/tasks/{id}/ssh/test", post(test_task_ssh))
+        .route("/findings/{id}/patches", get(list_finding_patches))
+        .route("/findings/{id}/generate-patch", post(generate_finding_patch))
+        .route("/patches/{id}/apply", post(apply_finding_patch))
+        .route("/patches/{id}/retest", post(retest_finding_patch))
+        .route("/patches/{id}/rollback", post(rollback_finding_patch))
         // Live SSE Stream
         .route("/events", get(sse_events));
 
@@ -175,7 +201,16 @@ fn default_true() -> bool {
 
 async fn list_tasks(State(st): State<AppState>) -> Result<Json<Value>, ApiError> {
     let tasks = st.db.list_tasks()?;
-    Ok(Json(json!({ "tasks": tasks })))
+    let mut enriched = Vec::with_capacity(tasks.len());
+    for t in tasks {
+        let progress = st.db.compute_task_progress(t.id).ok();
+        let mut obj = serde_json::to_value(&t).unwrap_or(json!({}));
+        if let (Some(map), Some(prog)) = (obj.as_object_mut(), progress) {
+            map.insert("progress".into(), serde_json::to_value(prog).unwrap_or(json!({})));
+        }
+        enriched.push(obj);
+    }
+    Ok(Json(json!({ "tasks": enriched })))
 }
 
 async fn create_task(
@@ -213,14 +248,69 @@ async fn get_task(
     let scope = st.db.list_task_scope(id)?;
     let constraints = st.db.list_constraints(id)?;
     let coverage = st.db.coverage_summary(id)?;
+    let progress = st.db.compute_task_progress(id)?;
+    let credentials = st.db.list_task_credentials(id)?;
+    let ssh_target = st.db.get_ssh_target(id)?;
     let (tokens, turns, cost_micros) = st.db.task_usage_totals(id)?;
     Ok(Json(json!({
         "task": task,
+        "progress": progress,
         "scope": scope,
         "constraints": constraints,
         "coverage": coverage,
+        "credentials": credentials,
+        "ssh": ssh_target,
         "usage": { "tokens": tokens, "turns": turns, "cost_micros": cost_micros }
     })))
+}
+
+#[derive(Deserialize)]
+struct UpdateTaskReq {
+    title: String,
+    #[serde(default)]
+    description: String,
+    goal: String,
+    #[serde(default)]
+    scope: Option<Vec<ScopeInput>>,
+    #[serde(default = "default_true")]
+    target_gate: bool,
+    #[serde(default)]
+    turbo_mode: bool,
+    #[serde(default)]
+    llm_rotate: bool,
+}
+
+async fn update_task(
+    State(st): State<AppState>,
+    AxumPath(id): AxumPath<i64>,
+    Json(req): Json<UpdateTaskReq>,
+) -> Result<Json<Value>, ApiError> {
+    let pairs: Option<Vec<(String, String)>> = req
+        .scope
+        .map(|s| s.into_iter().map(|i| (i.kind, i.value)).collect());
+    let task = st.db.update_task(
+        id,
+        &req.title,
+        &req.description,
+        &req.goal,
+        pairs.as_deref(),
+        req.target_gate,
+        req.turbo_mode,
+        req.llm_rotate,
+    )?;
+    Ok(Json(json!({ "task": task })))
+}
+
+async fn delete_task(
+    State(st): State<AppState>,
+    AxumPath(id): AxumPath<i64>,
+) -> Result<Json<Value>, ApiError> {
+    st.engine.stop_task_for_delete(id);
+    let deleted = st.db.delete_task(id)?;
+    if !deleted {
+        return Err(ApiError::not_found("task not found"));
+    }
+    Ok(Json(json!({ "ok": true, "deleted_id": id })))
 }
 
 async fn start_task(
@@ -279,7 +369,8 @@ async fn get_task_activity(
     AxumPath(id): AxumPath<i64>,
 ) -> Result<Json<Value>, ApiError> {
     let items = st.db.list_activity(id, 200)?;
-    Ok(Json(json!({ "activity": items })))
+    let total = st.db.count_activity(id).unwrap_or(items.len() as i64);
+    Ok(Json(json!({ "activity": items, "total": total })))
 }
 
 #[derive(Deserialize)]
@@ -712,6 +803,418 @@ async fn oob_poll(
     AxumPath(task_id): AxumPath<i64>,
 ) -> Json<Value> {
     Json(json!({ "interactions": st.oob.poll_task(task_id, None) }))
+}
+
+// -----------------------------------------------------------------------------
+// Skills / Playbooks Manager
+// -----------------------------------------------------------------------------
+async fn list_skills(State(st): State<AppState>) -> Result<Json<Value>, ApiError> {
+    let skills = st.db.list_skills()?;
+    Ok(Json(json!({ "skills": skills })))
+}
+
+#[derive(Deserialize)]
+struct UpsertSkillReq {
+    slug: String,
+    name: String,
+    #[serde(default = "default_skill_cat")]
+    category: String,
+    content: String,
+    #[serde(default = "default_true")]
+    enabled: bool,
+}
+
+fn default_skill_cat() -> String {
+    "Custom".to_string()
+}
+
+async fn upsert_skill(
+    State(st): State<AppState>,
+    Json(req): Json<UpsertSkillReq>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let skill = st
+        .db
+        .upsert_skill(&req.slug, &req.name, &req.category, &req.content, req.enabled)?;
+    Ok((StatusCode::CREATED, Json(json!({ "skill": skill }))))
+}
+
+#[derive(Deserialize)]
+struct UpdateSkillReq {
+    name: String,
+    #[serde(default = "default_skill_cat")]
+    category: String,
+    content: String,
+    #[serde(default = "default_true")]
+    enabled: bool,
+}
+
+async fn update_skill(
+    State(st): State<AppState>,
+    AxumPath(id): AxumPath<i64>,
+    Json(req): Json<UpdateSkillReq>,
+) -> Result<Json<Value>, ApiError> {
+    let skill = st
+        .db
+        .update_skill_by_id(id, &req.name, &req.category, &req.content, req.enabled)?;
+    Ok(Json(json!({ "skill": skill })))
+}
+
+async fn delete_skill(
+    State(st): State<AppState>,
+    AxumPath(id): AxumPath<i64>,
+) -> Result<Json<Value>, ApiError> {
+    let deleted = st.db.delete_skill(id)?;
+    if !deleted {
+        return Err(ApiError::not_found("skill not found"));
+    }
+    Ok(Json(json!({ "ok": true, "deleted_id": id })))
+}
+
+// -----------------------------------------------------------------------------
+// Task Credentials Vault & Identity Diff
+// -----------------------------------------------------------------------------
+async fn list_task_credentials(
+    State(st): State<AppState>,
+    AxumPath(id): AxumPath<i64>,
+) -> Result<Json<Value>, ApiError> {
+    let creds = st.db.list_task_credentials(id)?;
+    Ok(Json(json!({ "credentials": creds })))
+}
+
+#[derive(Deserialize)]
+struct CreateCredReq {
+    role_label: String,
+    #[serde(default)]
+    username: String,
+    #[serde(default)]
+    password: String,
+    #[serde(default)]
+    login_url: String,
+    #[serde(default)]
+    auth_header: String,
+    #[serde(default)]
+    cookies: String,
+    #[serde(default)]
+    notes: String,
+}
+
+async fn create_task_credential(
+    State(st): State<AppState>,
+    AxumPath(id): AxumPath<i64>,
+    Json(req): Json<CreateCredReq>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let cred = st.db.upsert_task_credential(
+        id,
+        &req.role_label,
+        &req.username,
+        &req.password,
+        &req.login_url,
+        &req.auth_header,
+        &req.cookies,
+        &req.notes,
+    )?;
+    Ok((StatusCode::CREATED, Json(json!({ "credential": cred }))))
+}
+
+async fn delete_task_credential(
+    State(st): State<AppState>,
+    AxumPath(id): AxumPath<i64>,
+) -> Result<Json<Value>, ApiError> {
+    let deleted = st.db.delete_task_credential(id)?;
+    if !deleted {
+        return Err(ApiError::not_found("credential not found"));
+    }
+    Ok(Json(json!({ "ok": true, "deleted_id": id })))
+}
+
+#[derive(Deserialize)]
+struct IdentityDiffReq {
+    url: String,
+    #[serde(default = "default_get")]
+    method: String,
+    #[serde(default)]
+    body: String,
+}
+
+fn default_get() -> String {
+    "GET".to_string()
+}
+
+async fn run_task_identity_diff(
+    State(st): State<AppState>,
+    AxumPath(id): AxumPath<i64>,
+    Json(req): Json<IdentityDiffReq>,
+) -> Result<Json<Value>, ApiError> {
+    let result = run_identity_diff_for_task(
+        &st.db,
+        &st.egress,
+        &st.traffic,
+        id,
+        &req.url,
+        &req.method,
+        &req.body,
+    )
+    .await?;
+    Ok(Json(result))
+}
+
+// -----------------------------------------------------------------------------
+// Live Playwright Browser Agent API
+// -----------------------------------------------------------------------------
+#[derive(Deserialize, Default)]
+struct BrowserStateQuery {
+    #[serde(default)]
+    refresh: Option<u8>,
+}
+
+async fn get_browser_state(
+    State(st): State<AppState>,
+    AxumPath(id): AxumPath<i64>,
+    Query(q): Query<BrowserStateQuery>,
+) -> Result<Json<Value>, ApiError> {
+    let state = st.browser.state(id, q.refresh == Some(1)).await?;
+    Ok(Json(serde_json::to_value(state).unwrap_or(json!({}))))
+}
+
+#[derive(Deserialize)]
+struct BrowserNavReq {
+    url: String,
+}
+
+async fn browser_navigate_api(
+    State(st): State<AppState>,
+    AxumPath(id): AxumPath<i64>,
+    Json(req): Json<BrowserNavReq>,
+) -> Result<Json<Value>, ApiError> {
+    let res = st.browser.navigate_operator(id, &req.url).await?;
+    Ok(Json(res))
+}
+
+#[derive(Deserialize)]
+struct BrowserTakeoverReq {
+    takeover: bool,
+}
+
+async fn browser_takeover_api(
+    State(st): State<AppState>,
+    AxumPath(id): AxumPath<i64>,
+    Json(req): Json<BrowserTakeoverReq>,
+) -> Result<Json<Value>, ApiError> {
+    let res = st.browser.set_takeover(id, req.takeover).await?;
+    Ok(Json(res))
+}
+
+async fn browser_interact_api(
+    State(st): State<AppState>,
+    AxumPath(id): AxumPath<i64>,
+    Json(payload): Json<Value>,
+) -> Result<Json<Value>, ApiError> {
+    let res = st.browser.interact(id, payload).await?;
+    Ok(Json(res))
+}
+
+#[derive(Deserialize)]
+struct BrowserHeadedReq {
+    headed: bool,
+}
+
+async fn browser_headed_api(
+    State(st): State<AppState>,
+    AxumPath(id): AxumPath<i64>,
+    Json(req): Json<BrowserHeadedReq>,
+) -> Result<Json<Value>, ApiError> {
+    let res = st.browser.set_headed(id, req.headed).await?;
+    Ok(Json(res))
+}
+
+// -----------------------------------------------------------------------------
+// Remote Dev Server SSH & GitLab-Style Code Remediation Patches
+// -----------------------------------------------------------------------------
+async fn get_task_ssh(
+    State(st): State<AppState>,
+    AxumPath(id): AxumPath<i64>,
+) -> Result<Json<Value>, ApiError> {
+    let cfg = st.db.get_ssh_target(id)?;
+    Ok(Json(json!({ "ssh": cfg })))
+}
+
+#[derive(Deserialize)]
+struct UpsertSshReq {
+    host: String,
+    #[serde(default = "default_ssh_port")]
+    port: i32,
+    username: String,
+    #[serde(default = "default_ssh_auth")]
+    auth_type: String,
+    #[serde(default)]
+    secret: String,
+    app_root_path: String,
+    #[serde(default = "default_true")]
+    auto_git_branch: bool,
+}
+
+fn default_ssh_port() -> i32 {
+    22
+}
+
+fn default_ssh_auth() -> String {
+    "password".to_string()
+}
+
+async fn upsert_task_ssh(
+    State(st): State<AppState>,
+    AxumPath(id): AxumPath<i64>,
+    Json(req): Json<UpsertSshReq>,
+) -> Result<Json<Value>, ApiError> {
+    let cfg = st.db.upsert_ssh_target(
+        id,
+        &req.host,
+        req.port,
+        &req.username,
+        &req.auth_type,
+        &req.secret,
+        &req.app_root_path,
+        req.auto_git_branch,
+    )?;
+    Ok(Json(json!({ "ssh": cfg })))
+}
+
+async fn delete_task_ssh(
+    State(st): State<AppState>,
+    AxumPath(id): AxumPath<i64>,
+) -> Result<Json<Value>, ApiError> {
+    let _ = st.db.delete_ssh_target(id)?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+async fn test_task_ssh(
+    State(st): State<AppState>,
+    AxumPath(id): AxumPath<i64>,
+) -> Result<Json<Value>, ApiError> {
+    let cfg = st
+        .db
+        .get_ssh_target(id)?
+        .ok_or_else(|| ApiError::not_found("SSH config not set for this task"))?;
+    let info = ssh::test_connection(&cfg).await?;
+    Ok(Json(json!({ "ok": true, "message": info })))
+}
+
+async fn list_finding_patches(
+    State(st): State<AppState>,
+    AxumPath(id): AxumPath<i64>,
+) -> Result<Json<Value>, ApiError> {
+    let patches = st.db.list_finding_patches(id)?;
+    let enriched: Vec<Value> = patches
+        .into_iter()
+        .map(|p| {
+            let (_u, lines) = ssh::build_diff(&p.file_path, &p.original_code, &p.patched_code);
+            let mut v = serde_json::to_value(&p).unwrap_or(json!({}));
+            if let Some(m) = v.as_object_mut() {
+                m.insert("diff_lines".into(), serde_json::to_value(lines).unwrap_or(json!([])));
+            }
+            v
+        })
+        .collect();
+    Ok(Json(json!({ "patches": enriched })))
+}
+
+async fn generate_finding_patch(
+    State(st): State<AppState>,
+    AxumPath(id): AxumPath<i64>,
+) -> Result<Json<Value>, ApiError> {
+    let patch = generate_patch_for_finding(&st.db, &st.llm, id).await?;
+    let (_u, lines) = ssh::build_diff(&patch.file_path, &patch.original_code, &patch.patched_code);
+    let mut v = serde_json::to_value(&patch).unwrap_or(json!({}));
+    if let Some(m) = v.as_object_mut() {
+        m.insert("diff_lines".into(), serde_json::to_value(lines).unwrap_or(json!([])));
+    }
+    Ok(Json(json!({ "patch": v })))
+}
+
+async fn apply_finding_patch(
+    State(st): State<AppState>,
+    AxumPath(id): AxumPath<i64>,
+) -> Result<Json<Value>, ApiError> {
+    let patch = st
+        .db
+        .get_finding_patch(id)?
+        .ok_or_else(|| ApiError::not_found("patch not found"))?;
+    let ssh_cfg = st
+        .db
+        .get_ssh_target(patch.exploration_id)?
+        .ok_or_else(|| ApiError::not_found("SSH config not set for this task"))?;
+    let backup = ssh::apply_patch_with_backup(
+        &ssh_cfg,
+        &patch.file_path,
+        &patch.patched_code,
+        patch.finding_id,
+    )
+    .await?;
+    st.db
+        .update_patch_status(patch.id, "applied", Some(&backup), None)?;
+    Ok(Json(json!({ "ok": true, "status": "applied", "backup_path": backup })))
+}
+
+async fn retest_finding_patch(
+    State(st): State<AppState>,
+    AxumPath(id): AxumPath<i64>,
+) -> Result<Json<Value>, ApiError> {
+    let patch = st
+        .db
+        .get_finding_patch(id)?
+        .ok_or_else(|| ApiError::not_found("patch not found"))?;
+    let traffic_ids = st.db.list_finding_evidence_traffic_ids(patch.finding_id)?;
+    let summary = if let Some(tid) = traffic_ids.first() {
+        let orig = st.db.get_traffic_exchange(tid)?;
+        let replayed = st.traffic.replay(tid).await?;
+        let orig_status = orig.map(|o| o.status_code).unwrap_or(200);
+        let blocked_now = replayed.status_code >= 400 && orig_status < 400;
+        if blocked_now {
+            st.db.update_finding_status(patch.finding_id, "fixed", Some("verified"))?;
+            let msg = format!(
+                "FIXED & VERIFIED: Replay PoC kini diblokir HTTP {} (sebelumnya HTTP {})",
+                replayed.status_code, orig_status
+            );
+            st.db
+                .update_patch_status(patch.id, "verified_fixed", None, Some(&msg))?;
+            msg
+        } else {
+            let msg = format!(
+                "Replayed PoC → HTTP {} (sebelumnya HTTP {}). Periksa ulang di Traffic & Replay.",
+                replayed.status_code, orig_status
+            );
+            st.db
+                .update_patch_status(patch.id, "applied", None, Some(&msg))?;
+            msg
+        }
+    } else {
+        let msg = "Patch diterapkan. Tidak ada traffic_id terikat untuk auto-replay — verifikasi manual disarankan.".to_string();
+        st.db
+            .update_patch_status(patch.id, "applied", None, Some(&msg))?;
+        msg
+    };
+    Ok(Json(json!({ "ok": true, "retest_result": summary })))
+}
+
+async fn rollback_finding_patch(
+    State(st): State<AppState>,
+    AxumPath(id): AxumPath<i64>,
+) -> Result<Json<Value>, ApiError> {
+    let patch = st
+        .db
+        .get_finding_patch(id)?
+        .ok_or_else(|| ApiError::not_found("patch not found"))?;
+    if patch.backup_path.is_empty() {
+        return Err(ApiError::not_found("no backup_path recorded for rollback"));
+    }
+    let ssh_cfg = st
+        .db
+        .get_ssh_target(patch.exploration_id)?
+        .ok_or_else(|| ApiError::not_found("SSH config not set for this task"))?;
+    ssh::rollback_patch(&ssh_cfg, &patch.file_path, &patch.backup_path).await?;
+    st.db
+        .update_patch_status(patch.id, "rolled_back", None, Some("Rolled back from backup"))?;
+    Ok(Json(json!({ "ok": true, "status": "rolled_back" })))
 }
 
 async fn sse_events(

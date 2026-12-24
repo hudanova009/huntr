@@ -1,3 +1,4 @@
+use crate::browser::BrowserClient;
 use crate::db::{Database, NewAsset};
 use crate::egress::EgressGovernor;
 use crate::llm::ToolDefinition;
@@ -6,6 +7,7 @@ use crate::traffic::TrafficManager;
 use crate::wire::{run_race_http, send_raw_http, RaceHttpRequest, RawHeader, RawHttpRequest};
 use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
@@ -19,6 +21,7 @@ pub struct ToolContext {
     pub traffic: TrafficManager,
     pub egress: EgressGovernor,
     pub oob: OobStore,
+    pub browser: BrowserClient,
     pub exploration_id: i64,
     pub owner_node_id: Option<i64>,
     pub worker_name: String,
@@ -38,14 +41,24 @@ pub fn planner_tools() -> Vec<ToolDefinition> {
         def_add_hint(),
         def_list_assets(),
         def_list_findings(),
+        def_list_task_credentials(),
+        def_read_skill(),
         def_todo_write(),
     ]
 }
 
 pub fn worker_tools() -> Vec<ToolDefinition> {
     vec![
-        def_bash_exec(),
         def_web_fetch(),
+        def_browser_navigate(),
+        def_browser_snapshot(),
+        def_browser_click(),
+        def_browser_fill(),
+        def_list_task_credentials(),
+        def_auth_login(),
+        def_identity_diff(),
+        def_read_skill(),
+        def_bash_exec(),
         def_raw_http(),
         def_race_http(),
         def_oob_allocate(),
@@ -412,18 +425,20 @@ pub async fn execute_tool(ctx: &ToolContext, name: &str, args: &Value) -> Result
                 dur,
             )?;
 
-            let body_preview: String = String::from_utf8_lossy(&resp_bytes)
-                .chars()
-                .take(12_000)
-                .collect();
-            let result = json!({
+            let body_str = String::from_utf8_lossy(&resp_bytes);
+            let (body_preview, extracted) = smart_response_preview(url, &ct, &body_str, 3500);
+            let mut result_obj = json!({
                 "traffic_id": ex.id,
                 "status": status.as_u16(),
                 "content_type": ct,
-                "headers": resp_head,
+                "body_len": resp_bytes.len(),
+                "headers": resp_head.chars().take(1200).collect::<String>(),
                 "body": body_preview
-            })
-            .to_string();
+            });
+            if !extracted.is_null() {
+                result_obj["extracted"] = extracted;
+            }
+            let result = result_obj.to_string();
             if method_str == "GET" && status.is_success() {
                 ctx.egress.cache_put(cache_key, result.clone());
             }
@@ -508,17 +523,224 @@ pub async fn execute_tool(ctx: &ToolContext, name: &str, args: &Value) -> Result
                 .insert(ctx.exploration_id, items.clone());
             Ok(json!({"saved_todos": items.len()}).to_string())
         }
+        "read_skill" => {
+            let slug = args
+                .get("slug")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| anyhow!("missing 'slug'"))?;
+            let list = ctx.db.list_skills()?;
+            let found = list
+                .into_iter()
+                .find(|s| s.slug.eq_ignore_ascii_case(slug) || s.name.to_ascii_lowercase().contains(&slug.to_ascii_lowercase()))
+                .ok_or_else(|| anyhow!("skill '{}' not found", slug))?;
+            Ok(found.content)
+        }
+        "list_task_credentials" => {
+            let creds = ctx.db.list_task_credentials(ctx.exploration_id)?;
+            let safe: Vec<Value> = creds
+                .into_iter()
+                .map(|c| {
+                    json!({
+                        "id": c.id,
+                        "role_label": c.role_label,
+                        "username": c.username,
+                        "login_url": c.login_url,
+                        "has_password": c.has_password,
+                        "has_auth_header": c.has_auth_header,
+                        "has_cookies": c.has_cookies,
+                        "notes": c.notes
+                    })
+                })
+                .collect();
+            Ok(serde_json::to_string_pretty(&safe)?)
+        }
+        "auth_login" => {
+            let cred_id = args
+                .get("credential_id")
+                .and_then(|v| v.as_i64())
+                .ok_or_else(|| anyhow!("missing 'credential_id'"))?;
+            let cred = ctx
+                .db
+                .get_task_credential(cred_id)?
+                .ok_or_else(|| anyhow!("credential #{} not found", cred_id))?;
+            let url = args
+                .get("login_url")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or(cred.login_url.as_str());
+            if url.trim().is_empty() {
+                return Err(anyhow!("no login_url configured on credential or passed as argument"));
+            }
+            let u_field = args.get("username_field").and_then(|v| v.as_str()).unwrap_or("email");
+            let p_field = args.get("password_field").and_then(|v| v.as_str()).unwrap_or("password");
+            let format = args.get("format").and_then(|v| v.as_str()).unwrap_or("json");
+
+            ctx.egress.pace(url).await;
+            let client = reqwest::Client::builder()
+                .timeout(Duration::from_secs(25))
+                .redirect(reqwest::redirect::Policy::none())
+                .build()?;
+            let req = if format == "form" {
+                client
+                    .post(url)
+                    .form(&[(u_field, cred.username.as_str()), (p_field, cred.password.as_str())])
+            } else {
+                client.post(url).json(&json!({ u_field: cred.username, p_field: cred.password }))
+            };
+            let resp = req.send().await?;
+            let status = resp.status().as_u16();
+            let mut set_cookies = Vec::new();
+            for val in resp.headers().get_all("set-cookie") {
+                if let Ok(s) = val.to_str() {
+                    if let Some(kv) = s.split(';').next() {
+                        set_cookies.push(kv.trim().to_string());
+                    }
+                }
+            }
+            let cookie_str = set_cookies.join("; ");
+            let body_text = resp.text().await.unwrap_or_default();
+            let mut extracted_token = String::new();
+            if let Ok(jv) = serde_json::from_str::<Value>(&body_text) {
+                for ptr in ["/token", "/access_token", "/data/token", "/data/access_token", "/jwt"] {
+                    if let Some(t) = jv.pointer(ptr).and_then(|v| v.as_str()) {
+                        extracted_token = format!("Bearer {}", t);
+                        break;
+                    }
+                }
+            }
+            ctx.db.update_credential_session(
+                cred.id,
+                if extracted_token.is_empty() { None } else { Some(&extracted_token) },
+                if cookie_str.is_empty() { None } else { Some(&cookie_str) },
+            )?;
+            Ok(json!({
+                "credential_id": cred.id,
+                "role_label": cred.role_label,
+                "status": status,
+                "captured_cookies_count": set_cookies.len(),
+                "captured_bearer_token": !extracted_token.is_empty(),
+                "body_preview": body_text.chars().take(600).collect::<String>()
+            })
+            .to_string())
+        }
+        "identity_diff" => {
+            let url = args
+                .get("url")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| anyhow!("missing 'url'"))?;
+            let method = args.get("method").and_then(|v| v.as_str()).unwrap_or("GET");
+            let body = args.get("body").and_then(|v| v.as_str()).unwrap_or("");
+            let res = run_identity_diff_for_task(&ctx.db, &ctx.egress, &ctx.traffic, ctx.exploration_id, url, method, body).await?;
+            Ok(serde_json::to_string_pretty(&res)?)
+        }
+        "browser_navigate" => {
+            let url = args
+                .get("url")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| anyhow!("missing 'url'"))?;
+            let res = ctx.browser.navigate(ctx.exploration_id, url).await?;
+            // Auto-harvest discovered XHR/Fetch URLs into Asset Graph
+            if let Some(arr) = res.get("recent_network").and_then(|v| v.as_array()) {
+                for item in arr {
+                    if let (Some(u), Some(m)) = (
+                        item.get("url").and_then(|v| v.as_str()),
+                        item.get("method").and_then(|v| v.as_str()),
+                    ) {
+                        if u.contains("/api") || item.get("resource_type").and_then(|v| v.as_str()) != Some("document") {
+                            let _ = ctx.db.upsert_asset(
+                                &NewAsset {
+                                    asset_type: "endpoint".into(),
+                                    company_id: None,
+                                    domain: url::Url::parse(u).ok().and_then(|p| p.host_str().map(str::to_string)),
+                                    root_domain: None,
+                                    ip: None,
+                                    port: None,
+                                    url: Some(u.to_string()),
+                                    method: Some(m.to_string()),
+                                    service_name: Some("http".into()),
+                                    status_code: item.get("status").and_then(|v| v.as_i64()).map(|n| n as i32),
+                                    page_title: None,
+                                    technologies: vec![],
+                                    extra: json!({"discovered_by": "playwright"}),
+                                },
+                                ctx.owner_node_id,
+                            );
+                        }
+                    }
+                }
+            }
+            Ok(serde_json::to_string(&res)?)
+        }
+        "browser_snapshot" => {
+            let res = ctx.browser.snapshot(ctx.exploration_id).await?;
+            Ok(serde_json::to_string(&res)?)
+        }
+        "browser_click" => {
+            let r = args
+                .get("ref")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| anyhow!("missing 'ref'"))?;
+            let res = ctx.browser.click(ctx.exploration_id, r).await?;
+            Ok(serde_json::to_string(&res)?)
+        }
+        "browser_fill" => {
+            let r = args
+                .get("ref")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| anyhow!("missing 'ref'"))?;
+            let (val, is_secret) = if let Some(cid) = args.get("credential_id").and_then(|v| v.as_i64()) {
+                let cred = ctx
+                    .db
+                    .get_task_credential(cid)?
+                    .ok_or_else(|| anyhow!("credential #{} not found", cid))?;
+                let field = args.get("field").and_then(|v| v.as_str()).unwrap_or("username");
+                if field == "password" {
+                    (cred.password, true)
+                } else {
+                    (cred.username, false)
+                }
+            } else {
+                (
+                    args.get("value").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                    false,
+                )
+            };
+            let res = ctx.browser.fill(ctx.exploration_id, r, &val, is_secret).await?;
+            Ok(serde_json::to_string(&res)?)
+        }
         other => Err(anyhow!("unknown tool '{}'", other)),
     }
 }
 
 async fn run_shell_command(command: &str, timeout_secs: u64) -> Result<String> {
     #[cfg(windows)]
-    let child = Command::new("powershell")
-        .args(["-NoProfile", "-Command", command])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
+    let child = {
+        let git_bash_candidates = [
+            r"C:\Program Files\Git\bin\bash.exe",
+            r"C:\Program Files\Git\usr\bin\bash.exe",
+            r"C:\Program Files (x86)\Git\bin\bash.exe",
+        ];
+        if let Some(bash_path) = git_bash_candidates
+            .iter()
+            .find(|p| std::path::Path::new(p).exists())
+        {
+            Command::new(bash_path)
+                .args(["-c", command])
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()?
+        } else {
+            let wrapped = format!(
+                "Remove-Item Alias:curl -Force -ErrorAction SilentlyContinue; {}",
+                command
+            );
+            Command::new("powershell")
+                .args(["-NoProfile", "-Command", &wrapped])
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()?
+        }
+    };
 
     #[cfg(not(windows))]
     let child = Command::new("bash")
@@ -612,10 +834,10 @@ fn def_add_intent() -> ToolDefinition {
             "type": "object",
             "properties": {
                 "summary": {"type": "string"},
-                "instructions": {"type": "string"},
-                "priority": {"type": "integer"},
-                "asset_ids": {"type": "array", "items": {"type": "integer"}},
-                "parent_id": {"type": "integer"}
+                "instructions": {"type": ["string", "null"]},
+                "priority": {"type": ["integer", "null"]},
+                "asset_ids": {"type": ["array", "null"], "items": {"type": "integer"}},
+                "parent_id": {"type": ["integer", "null"]}
             },
             "required": ["summary"]
         }),
@@ -631,7 +853,7 @@ fn def_prove_goal() -> ToolDefinition {
             "properties": {
                 "goal_id": {"type": "integer"},
                 "reason": {"type": "string"},
-                "proof_node_id": {"type": "integer"}
+                "proof_node_id": {"type": ["integer", "null"]}
             },
             "required": ["goal_id", "reason"]
         }),
@@ -663,14 +885,14 @@ fn def_insert_assets() -> ToolDefinition {
                         "type": "object",
                         "properties": {
                             "type": {"type": "string", "enum": ["root_domain","subdomain","ip","service","app","endpoint"]},
-                            "domain": {"type": "string"},
-                            "ip": {"type": "string"},
-                            "port": {"type": "integer"},
-                            "url": {"type": "string"},
-                            "method": {"type": "string"},
-                            "status_code": {"type": "integer"},
-                            "page_title": {"type": "string"},
-                            "technologies": {"type": "array", "items": {"type": "string"}}
+                            "domain": {"type": ["string", "null"]},
+                            "ip": {"type": ["string", "null"]},
+                            "port": {"type": ["integer", "null"]},
+                            "url": {"type": ["string", "null"]},
+                            "method": {"type": ["string", "null"]},
+                            "status_code": {"type": ["integer", "null"]},
+                            "page_title": {"type": ["string", "null"]},
+                            "technologies": {"type": ["array", "null"], "items": {"type": "string"}}
                         },
                         "required": ["type"]
                     }
@@ -688,8 +910,8 @@ fn def_list_assets() -> ToolDefinition {
         input_schema: json!({
             "type": "object",
             "properties": {
-                "type": {"type": "string"},
-                "limit": {"type": "integer"}
+                "type": {"type": ["string", "null"]},
+                "limit": {"type": ["integer", "null"]}
             }
         }),
     }
@@ -704,7 +926,7 @@ fn def_record_fact() -> ToolDefinition {
             "properties": {
                 "summary": {"type": "string"},
                 "source": {"type": "string", "enum": ["target_response","tool_output","third_party_intel","operator_input","inference"]},
-                "detail": {"type": "string"}
+                "detail": {"type": ["string", "null"]}
             },
             "required": ["summary", "source"]
         }),
@@ -719,21 +941,21 @@ fn def_report_finding() -> ToolDefinition {
             "type": "object",
             "properties": {
                 "name": {"type": "string"},
-                "vuln_class": {"type": "string"},
+                "vuln_class": {"type": ["string", "null"]},
                 "severity": {"type": "string", "enum": ["Critical","High","Medium","Low"]},
-                "confidence": {"type": "string", "enum": ["high","medium","low"]},
-                "proof_basis": {"type": "string", "enum": ["executed-live","executed-lab","static-analysis-unexecuted"]},
+                "confidence": {"type": ["string", "null"], "enum": ["high","medium","low",null]},
+                "proof_basis": {"type": ["string", "null"], "enum": ["executed-live","executed-lab","static-analysis-unexecuted",null]},
                 "summary": {"type": "string"},
                 "poc": {"type": "string"},
-                "measured_impact": {"type": "string"},
-                "remediation": {"type": "string"},
+                "measured_impact": {"type": ["string", "null"]},
+                "remediation": {"type": ["string", "null"]},
                 "traffic_refs": {
-                    "type": "array",
+                    "type": ["array", "null"],
                     "items": {
                         "type": "object",
                         "properties": {
                             "traffic_id": {"type": "string"},
-                            "quote": {"type": "string"}
+                            "quote": {"type": ["string", "null"]}
                         },
                         "required": ["traffic_id"]
                     }
@@ -760,7 +982,7 @@ fn def_bash_exec() -> ToolDefinition {
             "type": "object",
             "properties": {
                 "command": {"type": "string"},
-                "timeout_secs": {"type": "integer"}
+                "timeout_secs": {"type": ["integer", "null"]}
             },
             "required": ["command"]
         }),
@@ -775,9 +997,9 @@ fn def_web_fetch() -> ToolDefinition {
             "type": "object",
             "properties": {
                 "url": {"type": "string"},
-                "method": {"type": "string"},
-                "headers": {"type": "object"},
-                "body": {"type": "string"}
+                "method": {"type": ["string", "null"]},
+                "headers": {"type": ["object", "null"]},
+                "body": {"type": ["string", "null"]}
             },
             "required": ["url"]
         }),
@@ -791,11 +1013,11 @@ fn def_raw_http() -> ToolDefinition {
         input_schema: json!({
             "type": "object",
             "properties": {
-                "method": {"type": "string"},
+                "method": {"type": ["string", "null"]},
                 "url": {"type": "string"},
-                "headers": {"type": "array", "items": {"type": "object", "properties": {"name": {"type": "string"}, "value": {"type": "string"}}}},
-                "body": {"type": "string"},
-                "raw_wire": {"type": "string"}
+                "headers": {"type": ["array", "null"], "items": {"type": "object", "properties": {"name": {"type": "string"}, "value": {"type": "string"}}}},
+                "body": {"type": ["string", "null"]},
+                "raw_wire": {"type": ["string", "null"]}
             },
             "required": ["url"]
         }),
@@ -809,9 +1031,9 @@ fn def_race_http() -> ToolDefinition {
         input_schema: json!({
             "type": "object",
             "properties": {
-                "single": {"type": "object"},
-                "count": {"type": "integer"},
-                "requests": {"type": "array"}
+                "single": {"type": ["object", "null"]},
+                "count": {"type": ["integer", "null"]},
+                "requests": {"type": ["array", "null"]}
             }
         }),
     }
@@ -823,7 +1045,7 @@ fn def_oob_allocate() -> ToolDefinition {
         description: "Allocate a task-scoped Out-of-Band HTTP callback URL for blind SSRF/XXE/RCE verification.".into(),
         input_schema: json!({
             "type": "object",
-            "properties": {"label": {"type": "string"}}
+            "properties": {"label": {"type": ["string", "null"]}}
         }),
     }
 }
@@ -834,7 +1056,7 @@ fn def_oob_poll() -> ToolDefinition {
         description: "Check received OOB callbacks for this task.".into(),
         input_schema: json!({
             "type": "object",
-            "properties": {"token": {"type": "string"}}
+            "properties": {"token": {"type": ["string", "null"]}}
         }),
     }
 }
@@ -846,9 +1068,9 @@ fn def_traffic_search() -> ToolDefinition {
         input_schema: json!({
             "type": "object",
             "properties": {
-                "host": {"type": "string"},
-                "query": {"type": "string"},
-                "limit": {"type": "integer"}
+                "host": {"type": ["string", "null"]},
+                "query": {"type": ["string", "null"]},
+                "limit": {"type": ["integer", "null"]}
             }
         }),
     }
@@ -878,5 +1100,337 @@ fn def_todo_write() -> ToolDefinition {
     }
 }
 
+fn def_read_skill() -> ToolDefinition {
+    ToolDefinition {
+        name: "read_skill".into(),
+        description: "Read the full OWASP/BSSN or custom security playbook checklist by slug.".into(),
+        input_schema: json!({
+            "type": "object",
+            "properties": {"slug": {"type": "string"}},
+            "required": ["slug"]
+        }),
+    }
+}
+
+fn def_list_task_credentials() -> ToolDefinition {
+    ToolDefinition {
+        name: "list_task_credentials".into(),
+        description: "List operator-supplied test accounts (roles, usernames, login URLs, session readiness) for authenticated & role-bypass testing.".into(),
+        input_schema: json!({"type": "object", "properties": {}}),
+    }
+}
+
+fn def_auth_login() -> ToolDefinition {
+    ToolDefinition {
+        name: "auth_login".into(),
+        description: "Authenticate using a stored task credential ID and save its session cookies/JWT for subsequent identity_diff & authenticated probes.".into(),
+        input_schema: json!({
+            "type": "object",
+            "properties": {
+                "credential_id": {"type": "integer"},
+                "login_url": {"type": ["string", "null"]},
+                "username_field": {"type": ["string", "null"]},
+                "password_field": {"type": ["string", "null"]},
+                "format": {"type": ["string", "null"]}
+            },
+            "required": ["credential_id"]
+        }),
+    }
+}
+
+fn def_identity_diff() -> ToolDefinition {
+    ToolDefinition {
+        name: "identity_diff".into(),
+        description: "Deterministically test one endpoint across ALL configured role sessions + Guest (unauthenticated) to detect IDOR / Role Bypass.".into(),
+        input_schema: json!({
+            "type": "object",
+            "properties": {
+                "url": {"type": "string"},
+                "method": {"type": ["string", "null"]},
+                "body": {"type": ["string", "null"]}
+            },
+            "required": ["url"]
+        }),
+    }
+}
+
+fn def_browser_navigate() -> ToolDefinition {
+    ToolDefinition {
+        name: "browser_navigate".into(),
+        description: "Open a URL in the real Chromium browser (Playwright), render SPA/JS, capture XHR APIs & cookies, and return interactive elements [e1..eN].".into(),
+        input_schema: json!({
+            "type": "object",
+            "properties": {"url": {"type": "string"}},
+            "required": ["url"]
+        }),
+    }
+}
+
+fn def_browser_snapshot() -> ToolDefinition {
+    ToolDefinition {
+        name: "browser_snapshot".into(),
+        description: "Inspect interactive elements [e1..eN] and visible text on the current Playwright browser page.".into(),
+        input_schema: json!({"type": "object", "properties": {}}),
+    }
+}
+
+fn def_browser_click() -> ToolDefinition {
+    ToolDefinition {
+        name: "browser_click".into(),
+        description: "Click an interactive element by its snapshot ref (e.g. 'e4') in the live Chromium browser.".into(),
+        input_schema: json!({
+            "type": "object",
+            "properties": {"ref": {"type": "string"}},
+            "required": ["ref"]
+        }),
+    }
+}
+
+fn def_browser_fill() -> ToolDefinition {
+    ToolDefinition {
+        name: "browser_fill".into(),
+        description: "Fill an input field by ref. Pass value OR pass credential_id + field ('username'|'password') to log in safely without exposing passwords.".into(),
+        input_schema: json!({
+            "type": "object",
+            "properties": {
+                "ref": {"type": "string"},
+                "value": {"type": ["string", "null"]},
+                "credential_id": {"type": ["integer", "null"]},
+                "field": {"type": ["string", "null"]}
+            },
+            "required": ["ref"]
+        }),
+    }
+}
+
+/// Deterministic multi-role access control comparison across Guest + all task credentials.
+pub async fn run_identity_diff_for_task(
+    db: &Database,
+    egress: &EgressGovernor,
+    traffic: &TrafficManager,
+    exploration_id: i64,
+    url: &str,
+    method: &str,
+    body: &str,
+) -> Result<Value> {
+    let creds = db.list_task_credentials(exploration_id)?;
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()?;
+    let req_method = reqwest::Method::from_bytes(method.trim().to_ascii_uppercase().as_bytes())
+        .unwrap_or(reqwest::Method::GET);
+
+    let mut roles: Vec<(String, String, String)> = vec![("Guest (Unauthenticated)".into(), String::new(), String::new())];
+    for c in creds {
+        if !c.auth_header.is_empty() || !c.cookies.is_empty() {
+            roles.push((format!("{} ({})", c.role_label, c.username), c.auth_header, c.cookies));
+        }
+    }
+
+    let mut matrix = Vec::new();
+    for (label, auth_hdr, cookie_hdr) in roles {
+        egress.pace(url).await;
+        let mut req = client.request(req_method.clone(), url);
+        let mut req_head = format!("{} {} HTTP/1.1\r\n", req_method, url);
+        if !auth_hdr.is_empty() {
+            req = req.header("authorization", &auth_hdr);
+            req_head.push_str("Authorization: [REDACTED]\r\n");
+        }
+        if !cookie_hdr.is_empty() {
+            req = req.header("cookie", &cookie_hdr);
+            req_head.push_str("Cookie: [REDACTED]\r\n");
+        }
+        if !body.is_empty() {
+            req = req.header("content-type", "application/json").body(body.to_string());
+        }
+        let t0 = Instant::now();
+        match req.send().await {
+            Ok(resp) => {
+                let status = resp.status().as_u16();
+                let bytes = resp.bytes().await.unwrap_or_default();
+                let mut h = Sha256::new();
+                h.update(&bytes);
+                let hash = hex::encode(h.finalize())[..12].to_string();
+                let ex = traffic.record_exchange(
+                    Some(exploration_id),
+                    req_method.as_str(),
+                    url,
+                    status as i32,
+                    "",
+                    &req_head,
+                    &format!("HTTP/1.1 {}\r\n", status),
+                    body.as_bytes(),
+                    &bytes,
+                    t0.elapsed().as_millis() as i64,
+                )?;
+                matrix.push(json!({
+                    "role": label,
+                    "status": status,
+                    "body_len": bytes.len(),
+                    "body_hash": hash,
+                    "traffic_id": ex.id,
+                    "preview": String::from_utf8_lossy(&bytes).chars().take(220).collect::<String>()
+                }));
+            }
+            Err(e) => {
+                matrix.push(json!({
+                    "role": label,
+                    "status": 0,
+                    "error": e.to_string()
+                }));
+            }
+        }
+    }
+
+    // Flag suspicious access when Guest or multiple roles receive identical 200 OK non-empty payload
+    let guest_200 = matrix
+        .first()
+        .and_then(|m| m.get("status").and_then(|s| s.as_u64()))
+        .map(|s| (200..300).contains(&s))
+        .unwrap_or(false);
+    let mut hash_counts: HashMap<String, usize> = HashMap::new();
+    for m in &matrix {
+        if let (Some(st), Some(bh)) = (
+            m.get("status").and_then(|s| s.as_u64()),
+            m.get("body_hash").and_then(|s| s.as_str()),
+        ) {
+            if (200..300).contains(&st) {
+                *hash_counts.entry(bh.to_string()).or_insert(0) += 1;
+            }
+        }
+    }
+    let identical_cross_role_200 = hash_counts.values().any(|&c| c >= 2);
+
+    Ok(json!({
+        "url": url,
+        "method": req_method.as_str(),
+        "guest_accessible": guest_200,
+        "identical_cross_role_200": identical_cross_role_200,
+        "matrix": matrix
+    }))
+}
+
 #[allow(dead_code)]
 fn _unused_raw_header(_: RawHeader) {}
+
+/// Compact HTTP response bodies for LLM consumption while keeping full raw bytes in TrafficStore.
+/// - HTML: strips bulky `<style>` and `<svg>` blocks (e.g. Angular Beasties inline CSS) and extracts
+///   `<script src>`, `<form action>`, and link paths so workers immediately see SPA bundles & forms.
+/// - JS: extracts `/api/...`, `/auth/...`, `/login`, and URL endpoints from minified SPA bundles.
+fn smart_response_preview(url: &str, content_type: &str, body: &str, max_chars: usize) -> (String, Value) {
+    let ct_low = content_type.to_ascii_lowercase();
+    let is_html = ct_low.contains("html") || body.trim_start().starts_with("<!") || body.trim_start().starts_with("<html");
+    let is_js = ct_low.contains("javascript") || ct_low.contains("ecmascript") || url.to_ascii_lowercase().ends_with(".js");
+
+    if is_html {
+        let scripts = extract_attr_values(body, r#"(?i)<script[^>]+src\s*=\s*["']([^"']+)["']"#);
+        let forms = extract_attr_values(body, r#"(?i)<form[^>]+action\s*=\s*["']([^"']+)["']"#);
+        let api_hints = extract_api_paths(body);
+
+        let cleaned = strip_tag_blocks(body, "style");
+        let cleaned = strip_tag_blocks(&cleaned, "svg");
+        let collapsed = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+        let preview: String = collapsed.chars().take(max_chars).collect();
+
+        let mut meta = serde_json::Map::new();
+        if !scripts.is_empty() {
+            meta.insert("scripts".into(), json!(scripts));
+        }
+        if !forms.is_empty() {
+            meta.insert("forms".into(), json!(forms));
+        }
+        if !api_hints.is_empty() {
+            meta.insert("api_paths".into(), json!(api_hints));
+        }
+        let extracted = if meta.is_empty() { Value::Null } else { Value::Object(meta) };
+        return (preview, extracted);
+    }
+
+    if is_js {
+        let api_paths = extract_api_paths(body);
+        let preview: String = body.chars().take(max_chars.min(2000)).collect();
+        let extracted = if api_paths.is_empty() {
+            Value::Null
+        } else {
+            json!({ "api_paths": api_paths })
+        };
+        return (preview, extracted);
+    }
+
+    (body.chars().take(max_chars).collect(), Value::Null)
+}
+
+fn strip_tag_blocks(input: &str, tag: &str) -> String {
+    let pattern = format!(r"(?is)<{tag}\b[^>]*>.*?</{tag}>", tag = tag);
+    if let Ok(re) = regex::Regex::new(&pattern) {
+        re.replace_all(input, "").into_owned()
+    } else {
+        input.to_string()
+    }
+}
+
+fn extract_attr_values(input: &str, pattern: &str) -> Vec<String> {
+    let Ok(re) = regex::Regex::new(pattern) else {
+        return vec![];
+    };
+    let mut out = Vec::new();
+    for caps in re.captures_iter(input) {
+        if let Some(m) = caps.get(1) {
+            let v = m.as_str().trim().to_string();
+            if !v.is_empty() && !out.contains(&v) {
+                out.push(v);
+                if out.len() >= 25 {
+                    break;
+                }
+            }
+        }
+    }
+    out
+}
+
+fn extract_api_paths(input: &str) -> Vec<String> {
+    let Ok(re) = regex::Regex::new(
+        r#"["'`]((?:/(?:api|auth|oauth|v[0-9]+|admin|login|logout|register|user|users|profile|reset|token|session|graphql)[a-zA-Z0-9_\-/{}:.?=&]*)|(?:https?://[a-zA-Z0-9.\-:]+/(?:api|auth|v[0-9]+)[a-zA-Z0-9_\-/{}:.?=&]*))["'`]"#,
+    ) else {
+        return vec![];
+    };
+    let mut out = Vec::new();
+    for caps in re.captures_iter(input) {
+        if let Some(m) = caps.get(1) {
+            let v = m.as_str().trim().to_string();
+            if v.len() >= 3 && v.len() <= 160 && !out.contains(&v) {
+                out.push(v);
+                if out.len() >= 40 {
+                    break;
+                }
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_smart_html_strips_style_and_extracts_scripts() {
+        let html = r#"<!doctype html><html><head><style>body{color:red; /* huge css */}</style><script src="main-ABC123.js"></script></head><body><h1>KANDA</h1><form action="/api/login"></form></body></html>"#;
+        let (preview, ext) = smart_response_preview("http://kandav2.test/", "text/html", html, 3500);
+        assert!(!preview.contains("huge css"));
+        assert!(preview.contains("KANDA"));
+        assert_eq!(ext["scripts"][0], "main-ABC123.js");
+        assert_eq!(ext["forms"][0], "/api/login");
+    }
+
+    #[test]
+    fn test_smart_js_extracts_api_endpoints() {
+        let js = r#"const a="/api/v1/auth/login",b="http://api.kandav2.test/api/users",c="/admin/roles";"#;
+        let (_preview, ext) = smart_response_preview("http://kandav2.test/main.js", "application/javascript", js, 3500);
+        let paths = ext["api_paths"].as_array().unwrap();
+        assert!(paths.iter().any(|v| v == "/api/v1/auth/login"));
+        assert!(paths.iter().any(|v| v == "http://api.kandav2.test/api/users"));
+        assert!(paths.iter().any(|v| v == "/admin/roles"));
+    }
+}

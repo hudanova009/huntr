@@ -1,5 +1,6 @@
 use crate::agent::prompts::{GOALS_PROMPT, PLANNER_PROMPT, WORKER_PROMPT};
 use crate::agent::tools::{execute_tool, goals_tools, planner_tools, worker_tools, ToolContext};
+use crate::browser::BrowserClient;
 use crate::config::AppConfig;
 use crate::db::Database;
 use crate::egress::EgressGovernor;
@@ -37,6 +38,7 @@ pub struct Engine {
     traffic: TrafficManager,
     egress: EgressGovernor,
     oob: OobStore,
+    browser: BrowserClient,
     events: broadcast::Sender<EngineEvent>,
     todos: Arc<Mutex<HashMap<i64, Vec<String>>>>,
     running: Arc<Mutex<HashMap<i64, RunningTask>>>,
@@ -57,6 +59,7 @@ impl Engine {
         traffic: TrafficManager,
         egress: EgressGovernor,
         oob: OobStore,
+        browser: BrowserClient,
     ) -> Self {
         let (events, _) = broadcast::channel(512);
         Self {
@@ -67,6 +70,7 @@ impl Engine {
             traffic,
             egress,
             oob,
+            browser,
             events,
             todos: Arc::new(Mutex::new(HashMap::new())),
             running: Arc::new(Mutex::new(HashMap::new())),
@@ -92,6 +96,12 @@ impl Engine {
         if map.contains_key(&exploration_id) {
             return Ok(());
         }
+        // Reset any orphaned `running` intents left from a prior process restart back to `open`
+        if let Ok(intents) = self.db.list_nodes(exploration_id, Some("intent")) {
+            for n in intents.into_iter().filter(|i| i.state == "running") {
+                let _ = self.db.update_node_state(n.id, "open", None);
+            }
+        }
         self.db.update_task_status(exploration_id, "running")?;
         let wake = Arc::new(Notify::new());
         let (cancel_tx, cancel_rx) = tokio::sync::watch::channel(false);
@@ -112,6 +122,19 @@ impl Engine {
         Ok(())
     }
 
+    /// Automatically resume any tasks left in `running` state after a daemon restart.
+    pub fn resume_running_tasks(&self) {
+        if let Ok(tasks) = self.db.list_tasks() {
+            for t in tasks.into_iter().filter(|t| t.status == "running") {
+                if let Err(e) = self.start_task(t.id) {
+                    tracing::warn!("Failed to auto-resume task #{}: {}", t.id, e);
+                } else {
+                    tracing::info!("Auto-resumed running task #{} ({})", t.id, t.title);
+                }
+            }
+        }
+    }
+
     pub fn wake_task(&self, exploration_id: i64) {
         if let Some(rt) = self.running.lock().unwrap().get(&exploration_id) {
             rt.wake.notify_one();
@@ -125,6 +148,14 @@ impl Engine {
         self.db.update_task_status(exploration_id, "paused")?;
         self.emit(exploration_id, "engine", "status", "Task paused");
         Ok(())
+    }
+
+    pub fn stop_task_for_delete(&self, exploration_id: i64) {
+        if let Some(rt) = self.running.lock().unwrap().remove(&exploration_id) {
+            let _ = rt.cancel_tx.send(true);
+        }
+        self.todos.lock().unwrap().remove(&exploration_id);
+        self.emit(exploration_id, "engine", "status", "Task deleted");
     }
 
     async fn run_task_loop(
@@ -245,6 +276,29 @@ impl Engine {
                 break;
             }
 
+            // ARTEX Quiet Mode: do not run redundant planning rounds while workers already
+            // have open or running intents in flight (saves ~70% LLM quota / avoids 429s).
+            if let Ok(intents) = self.db.list_nodes(exploration_id, Some("intent")) {
+                let in_flight = intents
+                    .iter()
+                    .any(|n| n.state == "open" || n.state == "running");
+                let has_unconsumed_hint = self
+                    .db
+                    .list_nodes(exploration_id, Some("hint"))
+                    .map(|hs| hs.iter().any(|h| h.state == "active"))
+                    .unwrap_or(false);
+                if in_flight && !has_unconsumed_hint {
+                    tokio::select! {
+                        _ = cancel_rx.changed() => break,
+                        _ = wake.notified() => {
+                            tokio::time::sleep(Duration::from_millis(750)).await;
+                        }
+                        _ = tokio::time::sleep(Duration::from_secs(15)) => {}
+                    }
+                    continue;
+                }
+            }
+
             let round_no = self.db.bump_round(exploration_id).unwrap_or(1);
             let overview = self
                 .db
@@ -261,10 +315,14 @@ impl Engine {
             let stagnation = detect_stagnation(&self.db, exploration_id);
 
             let env = DataEnvelope::new(self.cfg.untrusted_boundary);
+            let mut ov_text = serde_json::to_string(&overview).unwrap_or_default();
+            if ov_text.len() > 6000 {
+                ov_text = format!("{}...(truncated; call node_detail/list_assets for specifics)", ov_text.chars().take(6000).collect::<String>());
+            }
             let mut user_msg = format!(
                 "Planning Round #{}\n\n[Graph Overview]:\n{}\n",
                 round_no,
-                env.wrap("graph_overview", &serde_json::to_string_pretty(&overview).unwrap_or_default())
+                env.wrap("graph_overview", &ov_text)
             );
             if !stagnation.is_empty() {
                 user_msg.push_str(&format!(
@@ -323,13 +381,13 @@ impl Engine {
             // Wake workers in case planner dispatched new intents
             wake.notify_waiters();
 
-            // Wait for graph-change wake or heartbeat debounce (8s)
+            // Wait for graph-change wake (worker finished / hint added) or idle heartbeat (20s)
             tokio::select! {
                 _ = cancel_rx.changed() => break,
                 _ = wake.notified() => {
                     tokio::time::sleep(Duration::from_millis(750)).await;
                 }
-                _ = tokio::time::sleep(Duration::from_secs(8)) => {}
+                _ = tokio::time::sleep(Duration::from_secs(20)) => {}
             }
         }
 
@@ -433,9 +491,19 @@ impl Engine {
                 }
                 Err(e) => {
                     let reason = e.to_string();
-                    let _ = self
-                        .db
-                        .update_node_state(intent.id, "blocked", Some(&reason));
+                    let is_transient = reason.contains("429")
+                        || reason.contains("rate_limit")
+                        || reason.contains("503")
+                        || reason.contains("UNAVAILABLE")
+                        || reason.contains("timed out");
+                    if is_transient {
+                        // Return intent to open queue so it retries automatically instead of staying permanently blocked
+                        let _ = self.db.update_node_state(intent.id, "open", None);
+                    } else {
+                        let _ = self
+                            .db
+                            .update_node_state(intent.id, "blocked", Some(&reason));
+                    }
                     let _ = self.db.record_activity(
                         exploration_id,
                         Some(intent.id),
@@ -448,6 +516,9 @@ impl Engine {
                         0,
                         0,
                     );
+                    if is_transient {
+                        tokio::time::sleep(Duration::from_secs(8)).await;
+                    }
                 }
             }
             wake.notify_one();
@@ -468,7 +539,8 @@ impl Engine {
         ledger: &BudgetLedger,
     ) -> Result<String> {
         let envelope = DataEnvelope::new(self.cfg.untrusted_boundary);
-        let system_prompt = format!("{}{}", base_system_prompt, envelope.system_note());
+        let skills_note = self.db.active_skills_prompt_summary();
+        let system_prompt = format!("{}{}{}", base_system_prompt, skills_note, envelope.system_note());
         let mut messages = vec![ChatMessage {
             role: ChatRole::User,
             content: initial_user_msg.to_string(),
@@ -483,6 +555,7 @@ impl Engine {
             traffic: self.traffic.clone(),
             egress: self.egress.clone(),
             oob: self.oob.clone(),
+            browser: self.browser.clone(),
             exploration_id,
             owner_node_id,
             worker_name: role_name.to_string(),
@@ -494,6 +567,7 @@ impl Engine {
             if ledger.is_exhausted() {
                 break;
             }
+            compact_messages_for_tpm(&mut messages, 6_500);
             let resp = self
                 .llm
                 .complete(
@@ -605,7 +679,17 @@ impl Engine {
                 // Wrap external/target tool results inside nonce-tagged untrusted boundary
                 let content_for_llm = if matches!(
                     tc.name.as_str(),
-                    "bash_exec" | "web_fetch" | "raw_http" | "race_http" | "traffic_get" | "traffic_search" | "oob_poll"
+                    "bash_exec"
+                        | "web_fetch"
+                        | "raw_http"
+                        | "race_http"
+                        | "traffic_get"
+                        | "traffic_search"
+                        | "oob_poll"
+                        | "browser_navigate"
+                        | "browser_snapshot"
+                        | "browser_click"
+                        | "identity_diff"
                 ) {
                     envelope.wrap(&tc.name, &raw_output)
                 } else {
@@ -676,4 +760,36 @@ fn normalize_direction(s: &str) -> String {
         }
     }
     out
+}
+
+/// Compact older tool outputs so cumulative prompt size stays safely within
+/// free-tier TPM limits (e.g. Groq 8K TPM per request) without losing the initial
+/// goal/intent or the most recent tool observation.
+fn compact_messages_for_tpm(messages: &mut Vec<ChatMessage>, max_total_chars: usize) {
+    let total_chars = |msgs: &[ChatMessage]| -> usize {
+        msgs.iter()
+            .map(|m| m.content.len() + m.tool_calls.len() * 120)
+            .sum()
+    };
+    let mut cur_total = total_chars(messages);
+    if cur_total <= max_total_chars {
+        return;
+    }
+    // Truncate older Tool messages first (keep the last 2 messages intact)
+    let keep_tail = messages.len().saturating_sub(2);
+    for m in messages.iter_mut().take(keep_tail) {
+        if matches!(m.role, ChatRole::Tool) && m.content.len() > 400 {
+            let old_len = m.content.len();
+            let head: String = m.content.chars().take(350).collect();
+            m.content = format!("{}...[compacted older tool output]", head);
+            cur_total = cur_total.saturating_sub(old_len.saturating_sub(m.content.len()));
+        }
+        if cur_total <= max_total_chars {
+            return;
+        }
+    }
+    // If still too large, drop middle turns while keeping message 0 (initial goal/intent) and last 4
+    while messages.len() > 5 && total_chars(messages) > max_total_chars {
+        messages.remove(1);
+    }
 }

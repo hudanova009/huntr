@@ -261,6 +261,62 @@ CREATE TABLE IF NOT EXISTS settings (
     value      TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS skills (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    slug       TEXT NOT NULL UNIQUE,
+    name       TEXT NOT NULL,
+    category   TEXT NOT NULL DEFAULT 'General',
+    content    TEXT NOT NULL,
+    enabled    INTEGER NOT NULL DEFAULT 1,
+    is_builtin INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS task_credentials (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    exploration_id INTEGER NOT NULL REFERENCES explorations(id) ON DELETE CASCADE,
+    role_label     TEXT NOT NULL,
+    username       TEXT NOT NULL DEFAULT '',
+    password       TEXT NOT NULL DEFAULT '',
+    login_url      TEXT NOT NULL DEFAULT '',
+    auth_header    TEXT NOT NULL DEFAULT '',
+    cookies        TEXT NOT NULL DEFAULT '',
+    notes          TEXT NOT NULL DEFAULT '',
+    created_at     TEXT NOT NULL,
+    updated_at     TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_task_creds_exp ON task_credentials(exploration_id);
+
+CREATE TABLE IF NOT EXISTS task_ssh_targets (
+    exploration_id  INTEGER PRIMARY KEY REFERENCES explorations(id) ON DELETE CASCADE,
+    host            TEXT NOT NULL,
+    port            INTEGER NOT NULL DEFAULT 22,
+    username        TEXT NOT NULL,
+    auth_type       TEXT NOT NULL DEFAULT 'password' CHECK (auth_type IN ('password','private_key')),
+    secret          TEXT NOT NULL DEFAULT '',
+    app_root_path   TEXT NOT NULL,
+    auto_git_branch INTEGER NOT NULL DEFAULT 1,
+    updated_at      TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS finding_patches (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    finding_id     INTEGER NOT NULL REFERENCES findings(id) ON DELETE CASCADE,
+    exploration_id INTEGER NOT NULL REFERENCES explorations(id) ON DELETE CASCADE,
+    file_path      TEXT NOT NULL,
+    root_cause     TEXT NOT NULL DEFAULT '',
+    original_code  TEXT NOT NULL,
+    patched_code   TEXT NOT NULL,
+    unified_diff   TEXT NOT NULL,
+    status         TEXT NOT NULL DEFAULT 'proposed' CHECK (status IN ('proposed','applied','rolled_back','verified_fixed')),
+    backup_path    TEXT NOT NULL DEFAULT '',
+    retest_result  TEXT NOT NULL DEFAULT '',
+    created_at     TEXT NOT NULL,
+    updated_at     TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_finding_patches_finding ON finding_patches(finding_id);
 "#;
 
 #[derive(Clone)]
@@ -471,6 +527,84 @@ pub struct CoverageSummary {
     pub counts_by_type: BTreeMap<String, usize>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SkillRecord {
+    pub id: i64,
+    pub slug: String,
+    pub name: String,
+    pub category: String,
+    pub content: String,
+    pub enabled: bool,
+    pub is_builtin: bool,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TaskCredentialRecord {
+    pub id: i64,
+    pub exploration_id: i64,
+    pub role_label: String,
+    pub username: String,
+    #[serde(skip_serializing)]
+    pub password: String,
+    pub has_password: bool,
+    pub login_url: String,
+    #[serde(skip_serializing)]
+    pub auth_header: String,
+    pub has_auth_header: bool,
+    #[serde(skip_serializing)]
+    pub cookies: String,
+    pub has_cookies: bool,
+    pub notes: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SshTargetRecord {
+    pub exploration_id: i64,
+    pub host: String,
+    pub port: i32,
+    pub username: String,
+    pub auth_type: String,
+    #[serde(skip_serializing)]
+    pub secret: String,
+    pub has_secret: bool,
+    pub app_root_path: String,
+    pub auto_git_branch: bool,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FindingPatchRecord {
+    pub id: i64,
+    pub finding_id: i64,
+    pub exploration_id: i64,
+    pub file_path: String,
+    pub root_cause: String,
+    pub original_code: String,
+    pub patched_code: String,
+    pub unified_diff: String,
+    pub status: String,
+    pub backup_path: String,
+    pub retest_result: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TaskProgress {
+    pub percent: u8,
+    pub phase: String,
+    pub met_goals: usize,
+    pub total_goals: usize,
+    pub done_intents: usize,
+    pub total_intents: usize,
+    pub running_intents: usize,
+    pub facts_count: usize,
+    pub findings_count: usize,
+    pub assets_count: usize,
+}
+
 impl Database {
     pub fn open(path: &Path, secrets: SecretBox) -> Result<Self> {
         if let Some(parent) = path.parent() {
@@ -649,6 +783,66 @@ impl Database {
             params![status, now, id],
         )?;
         Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_task(
+        &self,
+        id: i64,
+        title: &str,
+        description: &str,
+        goal: &str,
+        scope_targets: Option<&[(String, String)]>,
+        target_gate: bool,
+        turbo_mode: bool,
+        llm_rotate: bool,
+    ) -> Result<TaskRecord> {
+        let now = Utc::now().to_rfc3339();
+        let conn = self.conn.lock().unwrap();
+        let changed = conn.execute(
+            "UPDATE explorations SET title=?1, description=?2, goal=?3, target_gate=?4, turbo_mode=?5, llm_rotate=?6, updated_at=?7 WHERE id=?8",
+            params![
+                title,
+                description,
+                goal,
+                target_gate as i32,
+                turbo_mode as i32,
+                llm_rotate as i32,
+                now,
+                id
+            ],
+        )?;
+        if changed == 0 {
+            return Err(anyhow!("task #{} not found", id));
+        }
+        if let Some(scopes) = scope_targets {
+            conn.execute("DELETE FROM task_scope WHERE exploration_id=?1", params![id])?;
+            for (kind, value) in scopes {
+                let v = value.trim();
+                if v.is_empty() {
+                    continue;
+                }
+                let k = if v.starts_with("http://") || v.starts_with("https://") {
+                    "url".to_string()
+                } else {
+                    kind.trim().to_ascii_lowercase()
+                };
+                let _ = conn.execute(
+                    "INSERT OR IGNORE INTO task_scope(exploration_id, kind, value, approved, created_at)
+                     VALUES (?1, ?2, ?3, 1, ?4)",
+                    params![id, k, v, now],
+                );
+            }
+        }
+        drop(conn);
+        self.get_task(id)?
+            .ok_or_else(|| anyhow!("task #{} missing after update", id))
+    }
+
+    pub fn delete_task(&self, id: i64) -> Result<bool> {
+        let conn = self.conn.lock().unwrap();
+        let deleted = conn.execute("DELETE FROM explorations WHERE id=?1", params![id])?;
+        Ok(deleted > 0)
     }
 
     pub fn update_task_flags(
@@ -1114,6 +1308,16 @@ impl Database {
             .collect::<std::result::Result<Vec<_>, _>>()?;
         rows.reverse();
         Ok(rows)
+    }
+
+    pub fn count_activity(&self, exploration_id: i64) -> Result<i64> {
+        let conn = self.conn.lock().unwrap();
+        let total: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM activity WHERE exploration_id=?1",
+            params![exploration_id],
+            |r| r.get(0),
+        )?;
+        Ok(total)
     }
 
     // -------------------------------------------------------------------------
@@ -1742,6 +1946,622 @@ impl Database {
             "coverage": coverage
         }))
     }
+
+    // -------------------------------------------------------------------------
+    // Real Scan Progress Computation (0% - 100%)
+    // -------------------------------------------------------------------------
+    pub fn compute_task_progress(&self, exploration_id: i64) -> Result<TaskProgress> {
+        let task = self.get_task(exploration_id)?;
+        let nodes = self.list_nodes(exploration_id, None)?;
+        let findings = self.list_findings(Some(exploration_id))?;
+        let traffic = self.search_traffic(Some(exploration_id), None, None, 200)?;
+        let coverage = self.coverage_summary(exploration_id)?;
+
+        let total_goals = nodes.iter().filter(|n| n.kind == "goal").count();
+        let met_goals = nodes
+            .iter()
+            .filter(|n| n.kind == "goal" && (n.state == "met" || n.state == "abandoned"))
+            .count();
+        let total_intents = nodes.iter().filter(|n| n.kind == "intent").count();
+        let done_intents = nodes
+            .iter()
+            .filter(|n| n.kind == "intent" && n.state == "done")
+            .count();
+        let running_intents = nodes
+            .iter()
+            .filter(|n| n.kind == "intent" && n.state == "running")
+            .count();
+        let facts_count = nodes.iter().filter(|n| n.kind == "fact").count();
+        let findings_count = findings.len();
+        let assets_count = coverage.total_assets;
+
+        let is_achieved = task.as_ref().map(|t| t.status == "achieved").unwrap_or(false);
+        let (percent, phase) = if is_achieved {
+            (100u8, "Selesai — Semua Goal Terbukti".to_string())
+        } else {
+            let mut p: f64 = 0.0;
+            // Stage 1: Goal decomposition (15%)
+            if total_goals > 0 {
+                p += 15.0;
+            }
+            // Stage 2: Surface discovery (15%)
+            if assets_count > 0 || !traffic.is_empty() {
+                p += 15.0;
+            }
+            // Stage 3: Intent execution (40%)
+            if total_intents > 0 {
+                let ratio = (done_intents as f64 + running_intents as f64 * 0.35) / (total_intents as f64).max(3.0);
+                p += ratio.min(1.0) * 40.0;
+            }
+            // Stage 4: Goal verification (30%)
+            if total_goals > 0 {
+                p += (met_goals as f64 / total_goals as f64) * 30.0;
+            }
+            let pct = (p.round() as u8).min(98);
+            let label = if total_goals == 0 {
+                "Memecah Tujuan (Goal Decomposition)".to_string()
+            } else if assets_count == 0 && traffic.is_empty() {
+                "Pemetaan Permukaan & Aset Awal".to_string()
+            } else if running_intents > 0 {
+                format!("Eksplorasi Aktif ({}/{} intent selesai)", done_intents, total_intents)
+            } else if met_goals > 0 {
+                format!("Verifikasi & Pembuktian ({}/{} goal)", met_goals, total_goals)
+            } else if total_intents > 0 {
+                format!("Perencanaan Ronde Berikutnya ({}/{} intent)", done_intents, total_intents)
+            } else {
+                "Siap Dijalankan".to_string()
+            };
+            (pct, label)
+        };
+
+        Ok(TaskProgress {
+            percent,
+            phase,
+            met_goals,
+            total_goals,
+            done_intents,
+            total_intents,
+            running_intents,
+            facts_count,
+            findings_count,
+            assets_count,
+        })
+    }
+
+    // -------------------------------------------------------------------------
+    // Skills / Playbooks Manager
+    // -------------------------------------------------------------------------
+    pub fn seed_skills_from_dir(&self, dir: &Path) -> Result<usize> {
+        if !dir.exists() {
+            return Ok(0);
+        }
+        let mut seeded = 0usize;
+        let mut entries: Vec<_> = std::fs::read_dir(dir)?
+            .filter_map(|e| e.ok())
+            .filter(|e| e.path().extension().and_then(|s| s.to_str()) == Some("md"))
+            .collect();
+        entries.sort_by_key(|e| e.file_name());
+
+        for entry in entries {
+            let path = entry.path();
+            let slug = path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("skill")
+                .to_string();
+            let content = std::fs::read_to_string(&path)?;
+            let first_line = content
+                .lines()
+                .next()
+                .unwrap_or(&slug)
+                .trim_start_matches('#')
+                .trim()
+                .to_string();
+            let category = if slug.contains("auth") {
+                "Auth & Session"
+            } else if slug.contains("access") || slug.contains("idor") {
+                "Access Control"
+            } else if slug.contains("injection") || slug.contains("xss") {
+                "Injection & XSS"
+            } else if slug.contains("api") {
+                "API Security"
+            } else if slug.contains("upload") {
+                "File & Path"
+            } else if slug.contains("logic") || slug.contains("race") {
+                "Business Logic"
+            } else if slug.contains("recon") || slug.contains("config") {
+                "Recon & Config"
+            } else {
+                "OWASP / BSSN"
+            };
+            let now = Utc::now().to_rfc3339();
+            let conn = self.conn.lock().unwrap();
+            let changed = conn.execute(
+                "INSERT OR IGNORE INTO skills(slug, name, category, content, enabled, is_builtin, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, 1, 1, ?5, ?5)",
+                params![slug, first_line, category, content, now],
+            )?;
+            if changed > 0 {
+                seeded += 1;
+            }
+        }
+        Ok(seeded)
+    }
+
+    pub fn list_skills(&self) -> Result<Vec<SkillRecord>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT id, slug, name, category, content, enabled, is_builtin, updated_at
+             FROM skills ORDER BY slug ASC",
+        )?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok(SkillRecord {
+                    id: r.get(0)?,
+                    slug: r.get(1)?,
+                    name: r.get(2)?,
+                    category: r.get(3)?,
+                    content: r.get(4)?,
+                    enabled: r.get::<_, i32>(5)? != 0,
+                    is_builtin: r.get::<_, i32>(6)? != 0,
+                    updated_at: r.get(7)?,
+                })
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    pub fn upsert_skill(
+        &self,
+        slug: &str,
+        name: &str,
+        category: &str,
+        content: &str,
+        enabled: bool,
+    ) -> Result<SkillRecord> {
+        let now = Utc::now().to_rfc3339();
+        let clean_slug: String = slug
+            .trim()
+            .to_ascii_lowercase()
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '-' })
+            .collect();
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO skills(slug, name, category, content, enabled, is_builtin, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6, ?6)
+             ON CONFLICT(slug) DO UPDATE SET
+               name=excluded.name,
+               category=excluded.category,
+               content=excluded.content,
+               enabled=excluded.enabled,
+               updated_at=excluded.updated_at",
+            params![clean_slug, name.trim(), category.trim(), content, enabled as i32, now],
+        )?;
+        drop(conn);
+        self.list_skills()?
+            .into_iter()
+            .find(|s| s.slug == clean_slug)
+            .ok_or_else(|| anyhow!("skill missing after upsert"))
+    }
+
+    pub fn update_skill_by_id(
+        &self,
+        id: i64,
+        name: &str,
+        category: &str,
+        content: &str,
+        enabled: bool,
+    ) -> Result<SkillRecord> {
+        let now = Utc::now().to_rfc3339();
+        let conn = self.conn.lock().unwrap();
+        let changed = conn.execute(
+            "UPDATE skills SET name=?1, category=?2, content=?3, enabled=?4, updated_at=?5 WHERE id=?6",
+            params![name.trim(), category.trim(), content, enabled as i32, now, id],
+        )?;
+        if changed == 0 {
+            return Err(anyhow!("skill #{} not found", id));
+        }
+        drop(conn);
+        self.list_skills()?
+            .into_iter()
+            .find(|s| s.id == id)
+            .ok_or_else(|| anyhow!("skill #{} missing after update", id))
+    }
+
+    pub fn delete_skill(&self, id: i64) -> Result<bool> {
+        let conn = self.conn.lock().unwrap();
+        let deleted = conn.execute("DELETE FROM skills WHERE id=?1", params![id])?;
+        Ok(deleted > 0)
+    }
+
+    pub fn active_skills_prompt_summary(&self) -> String {
+        let Ok(skills) = self.list_skills() else {
+            return String::new();
+        };
+        let active: Vec<SkillRecord> = skills.into_iter().filter(|s| s.enabled).collect();
+        if active.is_empty() {
+            return String::new();
+        }
+        let mut out = String::from("\n\n[Active Security Playbooks / Skills (follow systematically)]:\n");
+        for s in active {
+            out.push_str(&format!("- [{}] {}: {}\n", s.category, s.name, s.slug));
+        }
+        out.push_str("Use `read_skill(slug)` when you need the full detailed checklist for a playbook.");
+        out
+    }
+
+    // -------------------------------------------------------------------------
+    // Task Credentials Vault (AES-256-GCM Encrypted)
+    // -------------------------------------------------------------------------
+    #[allow(clippy::too_many_arguments)]
+    pub fn upsert_task_credential(
+        &self,
+        exploration_id: i64,
+        role_label: &str,
+        username: &str,
+        password: &str,
+        login_url: &str,
+        auth_header: &str,
+        cookies: &str,
+        notes: &str,
+    ) -> Result<TaskCredentialRecord> {
+        let now = Utc::now().to_rfc3339();
+        let enc_pass = self.secrets.seal("task_credentials.password", password)?;
+        let enc_hdr = self.secrets.seal("task_credentials.auth_header", auth_header)?;
+        let enc_ck = self.secrets.seal("task_credentials.cookies", cookies)?;
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO task_credentials(exploration_id, role_label, username, password, login_url, auth_header, cookies, notes, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9)",
+            params![
+                exploration_id,
+                role_label.trim(),
+                username.trim(),
+                enc_pass,
+                login_url.trim(),
+                enc_hdr,
+                enc_ck,
+                notes.trim(),
+                now
+            ],
+        )?;
+        let id = conn.last_insert_rowid();
+        drop(conn);
+        self.get_task_credential(id)?
+            .ok_or_else(|| anyhow!("credential missing after insert"))
+    }
+
+    pub fn update_credential_session(
+        &self,
+        id: i64,
+        auth_header: Option<&str>,
+        cookies: Option<&str>,
+    ) -> Result<()> {
+        let now = Utc::now().to_rfc3339();
+        let conn = self.conn.lock().unwrap();
+        if let Some(h) = auth_header {
+            let enc = self.secrets.seal("task_credentials.auth_header", h)?;
+            conn.execute(
+                "UPDATE task_credentials SET auth_header=?1, updated_at=?2 WHERE id=?3",
+                params![enc, now, id],
+            )?;
+        }
+        if let Some(c) = cookies {
+            let enc = self.secrets.seal("task_credentials.cookies", c)?;
+            conn.execute(
+                "UPDATE task_credentials SET cookies=?1, updated_at=?2 WHERE id=?3",
+                params![enc, now, id],
+            )?;
+        }
+        Ok(())
+    }
+
+    pub fn get_task_credential(&self, id: i64) -> Result<Option<TaskCredentialRecord>> {
+        let conn = self.conn.lock().unwrap();
+        let row = conn
+            .query_row(
+                "SELECT id, exploration_id, role_label, username, password, login_url, auth_header, cookies, notes, updated_at
+                 FROM task_credentials WHERE id=?1",
+                params![id],
+                |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, i64>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, String>(3)?,
+                        r.get::<_, String>(4)?,
+                        r.get::<_, String>(5)?,
+                        r.get::<_, String>(6)?,
+                        r.get::<_, String>(7)?,
+                        r.get::<_, String>(8)?,
+                        r.get::<_, String>(9)?,
+                    ))
+                },
+            )
+            .optional()?;
+        let Some((id, exploration_id, role_label, username, enc_p, login_url, enc_h, enc_c, notes, updated_at)) = row else {
+            return Ok(None);
+        };
+        let password = self.secrets.open("task_credentials.password", &enc_p)?;
+        let auth_header = self.secrets.open("task_credentials.auth_header", &enc_h)?;
+        let cookies = self.secrets.open("task_credentials.cookies", &enc_c)?;
+        Ok(Some(TaskCredentialRecord {
+            id,
+            exploration_id,
+            role_label,
+            username,
+            has_password: !password.is_empty(),
+            password,
+            login_url,
+            has_auth_header: !auth_header.is_empty(),
+            auth_header,
+            has_cookies: !cookies.is_empty(),
+            cookies,
+            notes,
+            updated_at,
+        }))
+    }
+
+    pub fn list_task_credentials(&self, exploration_id: i64) -> Result<Vec<TaskCredentialRecord>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT id, exploration_id, role_label, username, password, login_url, auth_header, cookies, notes, updated_at
+             FROM task_credentials WHERE exploration_id=?1 ORDER BY id ASC",
+        )?;
+        let rows = stmt
+            .query_map(params![exploration_id], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, String>(4)?,
+                    r.get::<_, String>(5)?,
+                    r.get::<_, String>(6)?,
+                    r.get::<_, String>(7)?,
+                    r.get::<_, String>(8)?,
+                    r.get::<_, String>(9)?,
+                ))
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        let mut out = Vec::with_capacity(rows.len());
+        for (id, exploration_id, role_label, username, enc_p, login_url, enc_h, enc_c, notes, updated_at) in rows {
+            let password = self.secrets.open("task_credentials.password", &enc_p)?;
+            let auth_header = self.secrets.open("task_credentials.auth_header", &enc_h)?;
+            let cookies = self.secrets.open("task_credentials.cookies", &enc_c)?;
+            out.push(TaskCredentialRecord {
+                id,
+                exploration_id,
+                role_label,
+                username,
+                has_password: !password.is_empty(),
+                password,
+                login_url,
+                has_auth_header: !auth_header.is_empty(),
+                auth_header,
+                has_cookies: !cookies.is_empty(),
+                cookies,
+                notes,
+                updated_at,
+            });
+        }
+        Ok(out)
+    }
+
+    pub fn delete_task_credential(&self, id: i64) -> Result<bool> {
+        let conn = self.conn.lock().unwrap();
+        let deleted = conn.execute("DELETE FROM task_credentials WHERE id=?1", params![id])?;
+        Ok(deleted > 0)
+    }
+
+    // -------------------------------------------------------------------------
+    // Remote Dev Server SSH Targets (AES-256-GCM Encrypted)
+    // -------------------------------------------------------------------------
+    #[allow(clippy::too_many_arguments)]
+    pub fn upsert_ssh_target(
+        &self,
+        exploration_id: i64,
+        host: &str,
+        port: i32,
+        username: &str,
+        auth_type: &str,
+        secret: &str,
+        app_root_path: &str,
+        auto_git_branch: bool,
+    ) -> Result<SshTargetRecord> {
+        let now = Utc::now().to_rfc3339();
+        let enc_secret = self.secrets.seal("task_ssh_targets.secret", secret)?;
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO task_ssh_targets(exploration_id, host, port, username, auth_type, secret, app_root_path, auto_git_branch, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+             ON CONFLICT(exploration_id) DO UPDATE SET
+               host=excluded.host,
+               port=excluded.port,
+               username=excluded.username,
+               auth_type=excluded.auth_type,
+               secret=CASE WHEN excluded.secret <> '' THEN excluded.secret ELSE task_ssh_targets.secret END,
+               app_root_path=excluded.app_root_path,
+               auto_git_branch=excluded.auto_git_branch,
+               updated_at=excluded.updated_at",
+            params![
+                exploration_id,
+                host.trim(),
+                port,
+                username.trim(),
+                auth_type,
+                enc_secret,
+                app_root_path.trim(),
+                auto_git_branch as i32,
+                now
+            ],
+        )?;
+        drop(conn);
+        self.get_ssh_target(exploration_id)?
+            .ok_or_else(|| anyhow!("ssh target missing after upsert"))
+    }
+
+    pub fn get_ssh_target(&self, exploration_id: i64) -> Result<Option<SshTargetRecord>> {
+        let conn = self.conn.lock().unwrap();
+        let row = conn
+            .query_row(
+                "SELECT exploration_id, host, port, username, auth_type, secret, app_root_path, auto_git_branch, updated_at
+                 FROM task_ssh_targets WHERE exploration_id=?1",
+                params![exploration_id],
+                |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, i32>(2)?,
+                        r.get::<_, String>(3)?,
+                        r.get::<_, String>(4)?,
+                        r.get::<_, String>(5)?,
+                        r.get::<_, String>(6)?,
+                        r.get::<_, i32>(7)? != 0,
+                        r.get::<_, String>(8)?,
+                    ))
+                },
+            )
+            .optional()?;
+        let Some((exploration_id, host, port, username, auth_type, enc_secret, app_root_path, auto_git_branch, updated_at)) = row else {
+            return Ok(None);
+        };
+        let secret = self.secrets.open("task_ssh_targets.secret", &enc_secret)?;
+        Ok(Some(SshTargetRecord {
+            exploration_id,
+            host,
+            port,
+            username,
+            auth_type,
+            has_secret: !secret.is_empty(),
+            secret,
+            app_root_path,
+            auto_git_branch,
+            updated_at,
+        }))
+    }
+
+    pub fn delete_ssh_target(&self, exploration_id: i64) -> Result<bool> {
+        let conn = self.conn.lock().unwrap();
+        let deleted = conn.execute(
+            "DELETE FROM task_ssh_targets WHERE exploration_id=?1",
+            params![exploration_id],
+        )?;
+        Ok(deleted > 0)
+    }
+
+    // -------------------------------------------------------------------------
+    // Finding Patches (GitLab-style Code Remediation & Auto-Retest)
+    // -------------------------------------------------------------------------
+    #[allow(clippy::too_many_arguments)]
+    pub fn create_finding_patch(
+        &self,
+        finding_id: i64,
+        exploration_id: i64,
+        file_path: &str,
+        root_cause: &str,
+        original_code: &str,
+        patched_code: &str,
+        unified_diff: &str,
+    ) -> Result<FindingPatchRecord> {
+        let now = Utc::now().to_rfc3339();
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO finding_patches(finding_id, exploration_id, file_path, root_cause, original_code, patched_code, unified_diff, status, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'proposed', ?8, ?8)",
+            params![
+                finding_id,
+                exploration_id,
+                file_path,
+                root_cause,
+                original_code,
+                patched_code,
+                unified_diff,
+                now
+            ],
+        )?;
+        let id = conn.last_insert_rowid();
+        drop(conn);
+        self.get_finding_patch(id)?
+            .ok_or_else(|| anyhow!("finding patch missing after insert"))
+    }
+
+    pub fn get_finding_patch(&self, id: i64) -> Result<Option<FindingPatchRecord>> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(
+            "SELECT id, finding_id, exploration_id, file_path, root_cause, original_code, patched_code, unified_diff, status, backup_path, retest_result, created_at, updated_at
+             FROM finding_patches WHERE id=?1",
+            params![id],
+            map_patch,
+        )
+        .optional()
+        .map_err(Into::into)
+    }
+
+    pub fn list_finding_patches(&self, finding_id: i64) -> Result<Vec<FindingPatchRecord>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT id, finding_id, exploration_id, file_path, root_cause, original_code, patched_code, unified_diff, status, backup_path, retest_result, created_at, updated_at
+             FROM finding_patches WHERE finding_id=?1 ORDER BY id DESC",
+        )?;
+        let rows = stmt
+            .query_map(params![finding_id], map_patch)?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    pub fn update_patch_status(
+        &self,
+        id: i64,
+        status: &str,
+        backup_path: Option<&str>,
+        retest_result: Option<&str>,
+    ) -> Result<()> {
+        let now = Utc::now().to_rfc3339();
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "UPDATE finding_patches SET
+               status=?1,
+               backup_path=COALESCE(?2, backup_path),
+               retest_result=COALESCE(?3, retest_result),
+               updated_at=?4
+             WHERE id=?5",
+            params![status, backup_path, retest_result, now, id],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_finding_evidence_traffic_ids(&self, finding_id: i64) -> Result<Vec<String>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT es.source_traffic_id FROM finding_evidence fe
+             JOIN evidence_snapshots es ON es.id = fe.snapshot_id
+             WHERE fe.finding_id=?1",
+        )?;
+        let rows = stmt
+            .query_map(params![finding_id], |r| r.get(0))?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+}
+
+fn map_patch(r: &rusqlite::Row<'_>) -> rusqlite::Result<FindingPatchRecord> {
+    Ok(FindingPatchRecord {
+        id: r.get(0)?,
+        finding_id: r.get(1)?,
+        exploration_id: r.get(2)?,
+        file_path: r.get(3)?,
+        root_cause: r.get(4)?,
+        original_code: r.get(5)?,
+        patched_code: r.get(6)?,
+        unified_diff: r.get(7)?,
+        status: r.get(8)?,
+        backup_path: r.get(9)?,
+        retest_result: r.get(10)?,
+        created_at: r.get(11)?,
+        updated_at: r.get(12)?,
+    })
 }
 
 fn map_node(r: &rusqlite::Row<'_>) -> rusqlite::Result<ExplorationNode> {

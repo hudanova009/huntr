@@ -15,19 +15,22 @@ export const routes: Routes = [
   },
   {
     path: 'traffic',
-    loadComponent: () => import('./pages/traffic/traffic').then((m) => m.Traffic),
+    redirectTo: 'findings?tab=traffic',
+    pathMatch: 'full',
   },
   {
     path: 'approvals',
-    loadComponent: () => import('./pages/approvals/approvals').then((m) => m.Approvals),
-  },
-  {
-    path: 'wire-lab',
-    loadComponent: () => import('./pages/wire-lab/wire-lab').then((m) => m.WireLab),
+    redirectTo: 'findings?tab=safety',
+    pathMatch: 'full',
   },
   {
     path: 'settings',
     loadComponent: () => import('./pages/settings/settings').then((m) => m.Settings),
+  },
+  {
+    path: 'wire-lab',
+    redirectTo: 'settings?tab=lab',
+    pathMatch: 'full',
   },
   { path: '**', redirectTo: '' },
 ];

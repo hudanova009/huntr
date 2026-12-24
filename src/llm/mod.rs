@@ -20,6 +20,9 @@ pub struct ToolCall {
     pub id: String,
     pub name: String,
     pub arguments: Value,
+    /// Preserves provider-specific tool call extensions (e.g. Gemini `extra_content.google.thought_signature`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extra_content: Option<Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -118,42 +121,78 @@ impl LlmPool {
         tools: &[ToolDefinition],
         rotate: bool,
     ) -> Result<LlmResponse> {
-        let candidates = self.select_candidates(rotate)?;
         let mut last_err = anyhow!("no llm candidates");
 
-        for profile in candidates {
-            match self
-                .call_profile(&profile, system_prompt, messages, tools)
-                .await
-            {
-                Ok(mut resp) => {
-                    resp.profile_name = profile.name.clone();
-                    resp.model = profile.model.clone();
-                    let _ = self.db.record_llm_usage(
-                        exploration_id,
-                        &profile.name,
-                        &profile.model,
-                        role_label,
-                        resp.input_tokens,
-                        resp.output_tokens,
-                        0,
-                    );
-                    return Ok(resp);
-                }
-                Err(e) => {
-                    tracing::warn!(
-                        "LLM profile '{}' ({}) failed: {} — failing over",
-                        profile.name,
-                        profile.format,
-                        e
-                    );
-                    self.cooldowns
-                        .lock()
-                        .unwrap()
-                        .insert(profile.id, Instant::now() + Duration::from_secs(60));
-                    last_err = e;
+        // Up to 2 full pool passes: if every profile hits transient 429/503,
+        // wait for the shortest advertised retryDelay (capped at 35s) and retry cleanly.
+        for pass in 0..2 {
+            let candidates = self.select_candidates(rotate)?;
+            let mut shortest_retry: Option<u64> = None;
+
+            for profile in candidates {
+                match self
+                    .call_profile(&profile, system_prompt, messages, tools)
+                    .await
+                {
+                    Ok(mut resp) => {
+                        resp.profile_name = profile.name.clone();
+                        resp.model = profile.model.clone();
+                        let _ = self.db.record_llm_usage(
+                            exploration_id,
+                            &profile.name,
+                            &profile.model,
+                            role_label,
+                            resp.input_tokens,
+                            resp.output_tokens,
+                            0,
+                        );
+                        return Ok(resp);
+                    }
+                    Err(e) => {
+                        let msg = e.to_string();
+                        let is_429 = msg.contains("HTTP 429");
+                        let is_503 = msg.contains("HTTP 503") || msg.contains("HTTP 502");
+                        let is_daily_exhausted = msg.contains("requests per day") || msg.contains("RPD");
+                        tracing::warn!(
+                            "LLM profile '{}' ({}) failed: {} — failing over",
+                            profile.name,
+                            profile.format,
+                            msg
+                        );
+                        let cooldown_secs = if is_daily_exhausted {
+                            600
+                        } else if is_429 {
+                            let d = parse_retry_delay_secs(&msg).unwrap_or(22).clamp(5, 60);
+                            shortest_retry = Some(shortest_retry.map(|cur| cur.min(d)).unwrap_or(d));
+                            d
+                        } else if is_503 {
+                            let d = 8u64;
+                            shortest_retry = Some(shortest_retry.map(|cur| cur.min(d)).unwrap_or(d));
+                            d
+                        } else {
+                            60
+                        };
+                        self.cooldowns.lock().unwrap().insert(
+                            profile.id,
+                            Instant::now() + Duration::from_secs(cooldown_secs),
+                        );
+                        last_err = e;
+                    }
                 }
             }
+
+            if pass == 0 {
+                if let Some(wait_s) = shortest_retry {
+                    let sleep_s = wait_s.clamp(3, 35);
+                    tracing::info!(
+                        "All LLM profiles transiently rate-limited; waiting {}s before retry",
+                        sleep_s
+                    );
+                    tokio::time::sleep(Duration::from_secs(sleep_s)).await;
+                    continue;
+                }
+            }
+            break;
         }
         Err(last_err)
     }
@@ -348,6 +387,7 @@ impl LlmPool {
                             id: block.get("id").and_then(|s| s.as_str()).unwrap_or("call_1").to_string(),
                             name: block.get("name").and_then(|s| s.as_str()).unwrap_or("").to_string(),
                             arguments: block.get("input").cloned().unwrap_or(json!({})),
+                            extra_content: None,
                         });
                     }
                     _ => {}
@@ -396,20 +436,28 @@ impl LlmPool {
                 ChatRole::System => {}
                 ChatRole::User => oai_msgs.push(json!({"role": "user", "content": m.content})),
                 ChatRole::Assistant => {
-                    let mut obj = json!({"role": "assistant", "content": m.content});
+                    let mut obj = if m.content.is_empty() && !m.tool_calls.is_empty() {
+                        json!({"role": "assistant", "content": Value::Null})
+                    } else {
+                        json!({"role": "assistant", "content": m.content})
+                    };
                     if !m.tool_calls.is_empty() {
                         let tcs: Vec<Value> = m
                             .tool_calls
                             .iter()
                             .map(|tc| {
-                                json!({
+                                let mut item = json!({
                                     "id": tc.id,
                                     "type": "function",
                                     "function": {
                                         "name": tc.name,
                                         "arguments": tc.arguments.to_string()
                                     }
-                                })
+                                });
+                                if let Some(ref ec) = tc.extra_content {
+                                    item["extra_content"] = ec.clone();
+                                }
+                                item
                             })
                             .collect();
                         obj["tool_calls"] = Value::Array(tcs);
@@ -417,11 +465,17 @@ impl LlmPool {
                     oai_msgs.push(obj);
                 }
                 ChatRole::Tool => {
-                    oai_msgs.push(json!({
+                    let mut obj = json!({
                         "role": "tool",
                         "tool_call_id": m.tool_call_id.clone().unwrap_or_default(),
                         "content": m.content
-                    }));
+                    });
+                    if let Some(ref name) = m.tool_name {
+                        if !name.is_empty() {
+                            obj["name"] = json!(name);
+                        }
+                    }
+                    oai_msgs.push(obj);
                 }
             }
         }
@@ -495,7 +549,13 @@ impl LlmPool {
                     .and_then(|s| s.as_str())
                     .unwrap_or("{}");
                 let arguments = serde_json::from_str(raw_args).unwrap_or(json!({}));
-                tool_calls.push(ToolCall { id, name, arguments });
+                let extra_content = tc.get("extra_content").cloned();
+                tool_calls.push(ToolCall {
+                    id,
+                    name,
+                    arguments,
+                    extra_content,
+                });
             }
         }
         let in_tok = v.pointer("/usage/prompt_tokens").and_then(|n| n.as_i64()).unwrap_or(0);
@@ -611,6 +671,7 @@ impl LlmPool {
                             id,
                             name,
                             arguments: serde_json::from_str(raw_args).unwrap_or(json!({})),
+                            extra_content: None,
                         });
                     }
                     _ => {}
@@ -628,4 +689,26 @@ impl LlmPool {
             ..Default::default()
         })
     }
+}
+
+fn parse_retry_delay_secs(msg: &str) -> Option<u64> {
+    if let Some(idx) = msg.find("retry in ") {
+        let tail = &msg[idx + 9..];
+        let num: String = tail.chars().take_while(|c| c.is_ascii_digit()).collect();
+        if let Ok(s) = num.parse::<u64>() {
+            return Some(s + 2);
+        }
+    }
+    if let Some(idx) = msg.find("\"retryDelay\"") {
+        let tail = &msg[idx..];
+        let digits: String = tail
+            .chars()
+            .skip_while(|c| !c.is_ascii_digit())
+            .take_while(|c| c.is_ascii_digit())
+            .collect();
+        if let Ok(s) = digits.parse::<u64>() {
+            return Some(s + 2);
+        }
+    }
+    None
 }

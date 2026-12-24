@@ -1,161 +1,750 @@
-<h1>Tasks &amp; Dual-Graph Explorer</h1>
-<p class="subtitle">
-  Launch autonomous Planner + Worker engagements, inspect exploration nodes, steer with hints, and export reports.
-</p>
-
-<div class="grid-2">
-  <div class="card">
-    <h2>New Penetration Test Task</h2>
-
-    <label>Goal Template (pilih preset siap pakai)</label>
-    <select [ngModel]="selectedTemplateId" (ngModelChange)="applyTemplate($event)">
-      <option value="">-- Pilih Template Goal Populer --</option>
-      @for (tpl of goalTemplates; track tpl.id) {
-        <option [value]="tpl.id">[{{ tpl.category }}] {{ tpl.label }}</option>
-      }
-    </select>
-
-    <label>Title</label>
-    <input [(ngModel)]="title" placeholder="e.g. Staging API Assessment" />
-
-    <label>Goal (Operator Goal Anchor)</label>
-    <textarea [(ngModel)]="goal" rows="3" placeholder="Pilih template di atas atau tulis target pengujian Anda secara spesifik..."></textarea>
-
-    <label>Authorized Scope (domains, URLs, or CIDRs — comma/newline separated)</label>
-    <input [(ngModel)]="scopeDomains" placeholder="example.com, api.example.com, 10.10.0.0/24" />
-
-    <label>Description / Notes</label>
-    <input [(ngModel)]="description" placeholder="Optional context or credentials reference" />
-
-    <div class="row" style="margin-bottom: 0.75rem">
-      <label style="display:flex;align-items:center;gap:0.4rem;margin:0">
-        <input type="checkbox" [(ngModel)]="targetGate" style="width:auto;margin:0" /> Target Scope Gate
-      </label>
-      <label style="display:flex;align-items:center;gap:0.4rem;margin:0">
-        <input type="checkbox" [(ngModel)]="turboMode" style="width:auto;margin:0" /> Turbo Mode
-      </label>
-      <label style="display:flex;align-items:center;gap:0.4rem;margin:0">
-        <input type="checkbox" [(ngModel)]="llmRotate" style="width:auto;margin:0" /> Multi-LLM Rotate
-      </label>
-      <label style="display:flex;align-items:center;gap:0.4rem;margin:0">
-        <input type="checkbox" [(ngModel)]="autoStart" style="width:auto;margin:0" /> Auto-Start
-      </label>
-    </div>
-
-    <button (click)="create()">Create Task</button>
-    @if (message()) {
-      <p class="subtitle" style="margin: 0.6rem 0 0">{{ message() }}</p>
-    }
+<div class="page-header">
+  <div>
+    <h1>Scans &amp; Browser Studio</h1>
+    <p class="subtitle" style="margin-bottom: 0">
+      Jalankan audit, pantau progres 0–100%, lihat Playwright Live Browser, uji akun multi-role, dan hubungkan SSH dev server.
+    </p>
   </div>
-
-  <div class="card">
-    <div class="row" style="justify-content: space-between; margin-bottom: 0.6rem">
-      <h2>All Tasks</h2>
-      <button class="secondary" (click)="loadTasks()">Refresh</button>
-    </div>
-    <table>
-      <thead>
-        <tr>
-          <th>ID</th>
-          <th>Title</th>
-          <th>Status</th>
-          <th>Actions</th>
-        </tr>
-      </thead>
-      <tbody>
-        @for (t of tasks(); track t.id) {
-          <tr>
-            <td>#{{ t.id }}</td>
-            <td>
-              <strong>{{ t.title }}</strong>
-              <div style="font-size:0.78rem;color:#94a3b8">{{ t.goal }}</div>
-            </td>
-            <td><span class="pill">{{ t.status }}</span> (R{{ t.round_no }})</td>
-            <td>
-              <div class="row">
-                <button class="secondary" (click)="select(t)">Inspect</button>
-                @if (t.status === 'running') {
-                  <button class="danger" (click)="pause(t)">Pause</button>
-                } @else {
-                  <button class="success" (click)="start(t)">Start</button>
-                }
-              </div>
-            </td>
-          </tr>
-        } @empty {
-          <tr><td colspan="4" style="color:#94a3b8">No tasks yet. Create one on the left.</td></tr>
-        }
-      </tbody>
-    </table>
+  <div class="row">
+    <button class="secondary" (click)="loadTasks()">↻ Refresh</button>
   </div>
 </div>
 
+@if (message()) {
+  <div class="toast">{{ message() }}</div>
+}
+
+<div class="grid-2">
+  <!-- Quick Scan Studio -->
+  <div class="card">
+    <div class="between" style="margin-bottom: 0.75rem">
+      <h2 style="margin: 0">
+        {{ editingTaskId() !== null ? '✏️ Edit Scan #' + editingTaskId() : '🚀 Mulai Scan Baru' }}
+      </h2>
+      @if (editingTaskId() !== null) {
+        <button class="secondary sm" (click)="cancelEdit()">Batal Edit</button>
+      }
+    </div>
+
+    <label>1. Pilih Jenis Pengujian (Template 1-Klik)</label>
+    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 0.55rem; margin-bottom: 0.9rem">
+      @for (tpl of goalTemplates; track tpl.id) {
+        <button
+          type="button"
+          class="select-card"
+          [class.selected]="selectedTemplateId === tpl.id"
+          (click)="applyTemplate(tpl)"
+        >
+          <div class="between" style="width: 100%">
+            <span style="font-size: 1.1rem">{{ tpl.icon }}</span>
+            <span class="pill">{{ tpl.category }}</span>
+          </div>
+          <strong style="font-size: 0.84rem; margin-top: 0.15rem; color: var(--text-strong)">{{ tpl.label }}</strong>
+          <span style="font-size: 0.72rem; color: var(--muted); font-weight: 400; line-height: 1.35">
+            {{ tpl.shortDesc }}
+          </span>
+        </button>
+      }
+    </div>
+
+    <label>2. URL / Domain Target yang Diizinkan (Authorized Scope)</label>
+    <input
+      [(ngModel)]="scopeDomains"
+      placeholder="Contoh: http://myapp.test/ atau staging.example.com"
+    />
+    <div class="hint-text">
+      AI hanya akan menguji target yang tertulis di sini (dilindungi oleh Scope Lock).
+    </div>
+
+    <div class="between" style="margin-bottom: 0.65rem">
+      <button type="button" class="secondary sm" (click)="showAdvanced.set(!showAdvanced())">
+        {{ showAdvanced() ? '▲ Sembunyikan Pengaturan Lanjutan' : '▼ Ubah Judul / Goal / Opsi Lanjutan' }}
+      </button>
+      <div class="row">
+        <label style="display:flex;align-items:center;gap:0.35rem;margin:0;font-weight:500">
+          <input type="checkbox" [(ngModel)]="targetGate" style="width:auto;margin:0" /> 🔒 Scope Lock
+        </label>
+        <label style="display:flex;align-items:center;gap:0.35rem;margin:0;font-weight:500">
+          <input type="checkbox" [(ngModel)]="turboMode" style="width:auto;margin:0" /> ⚡ Turbo
+        </label>
+      </div>
+    </div>
+
+    @if (showAdvanced()) {
+      <label>Nama Scan</label>
+      <input [(ngModel)]="title" />
+
+      <label>Goal Instruksi AI</label>
+      <textarea [(ngModel)]="goal" rows="3"></textarea>
+
+      <label>Catatan Tambahan</label>
+      <input [(ngModel)]="description" placeholder="Opsional" />
+
+      <div class="row" style="margin-bottom: 0.85rem">
+        <label style="display:flex;align-items:center;gap:0.35rem;margin:0;font-weight:500">
+          <input type="checkbox" [(ngModel)]="llmRotate" style="width:auto;margin:0" /> 🔄 Rotasi Multi-LLM
+        </label>
+        @if (editingTaskId() === null) {
+          <label style="display:flex;align-items:center;gap:0.35rem;margin:0;font-weight:500">
+            <input type="checkbox" [(ngModel)]="autoStart" style="width:auto;margin:0" /> ▶ Langsung Jalan
+          </label>
+        }
+      </div>
+    }
+
+    <button (click)="create()" style="width: 100%; padding: 0.68rem">
+      {{ editingTaskId() !== null ? '💾 Simpan Perubahan Scan' : '🚀 Buat & Jalankan Scan' }}
+    </button>
+  </div>
+
+  <!-- Task List with Real Progress Bar -->
+  <div class="card">
+    <div class="between" style="margin-bottom: 0.75rem">
+      <h2 style="margin: 0">Daftar Scan ({{ tasks().length }})</h2>
+      <label style="display:flex;align-items:center;gap:0.35rem;margin:0;font-size:0.78rem">
+        <input
+          type="checkbox"
+          [ngModel]="autoRefresh()"
+          (ngModelChange)="autoRefresh.set($event)"
+          style="width:auto;margin:0"
+        />
+        Auto-refresh (5d)
+      </label>
+    </div>
+
+    <div style="display: flex; flex-direction: column; gap: 0.65rem">
+      @for (t of tasks(); track t.id) {
+        <div
+          class="select-card"
+          [class.selected]="selectedTask()?.id === t.id"
+          (click)="select(t)"
+        >
+          <div class="between">
+            <div class="row">
+              <span class="pill accent">#{{ t.id }}</span>
+              <strong style="font-size: 0.92rem; color: var(--text-strong)">{{ t.title }}</strong>
+            </div>
+            <span
+              class="pill"
+              [class.ok]="t.status === 'running' || t.status === 'achieved'"
+            >
+              {{ t.status === 'running' ? '● Berjalan' : t.status }} · R{{ t.round_no }}
+            </span>
+          </div>
+
+          <!-- Real Scan Progress % Bar -->
+          <div style="margin: 0.4rem 0 0.35rem">
+            <div class="between" style="font-size: 0.75rem; margin-bottom: 0.22rem">
+              <span style="color: var(--muted)">{{ t.progress?.phase || 'Menyiapkan Scan' }}</span>
+              <strong style="color: var(--accent)">{{ t.progress?.percent ?? 0 }}%</strong>
+            </div>
+            <div class="progress-track">
+              <div class="progress-fill" [style.width.%]="t.progress?.percent ?? 0"></div>
+            </div>
+          </div>
+
+          <div class="row" style="margin-top: 0.25rem" (click)="$event.stopPropagation()">
+            <button class="secondary sm" (click)="select(t)">🔍 Buka Detail</button>
+            @if (t.status === 'running') {
+              <button class="danger sm" (click)="pause(t)">⏸ Pause</button>
+            } @else {
+              <button class="success sm" (click)="start(t)">▶ Start</button>
+            }
+            <button class="secondary sm" (click)="editTask(t)">✏️ Edit</button>
+            <button class="danger sm" (click)="deleteTask(t)">🗑 Hapus</button>
+          </div>
+        </div>
+      } @empty {
+        <div style="text-align: center; padding: 2rem; color: var(--muted)">
+          Belum ada scan. Pilih template di sebelah kiri lalu klik <strong>Buat &amp; Jalankan Scan</strong>!
+        </div>
+      }
+    </div>
+  </div>
+</div>
+
+<!-- SELECTED SCAN WORKSPACE (5 Clean Sub-Tabs) -->
 @if (selectedTask(); as task) {
   <div class="card">
-    <div class="row" style="justify-content: space-between; margin-bottom: 0.8rem">
+    <div class="between" style="margin-bottom: 0.85rem">
       <div>
-        <h2>Task #{{ task.id }} — {{ task.title }}</h2>
+        <div class="row" style="margin-bottom: 0.35rem">
+          <span class="pill accent">Scan #{{ task.id }}</span>
+          <h2 style="margin: 0">{{ task.title }}</h2>
+          <span class="pill" [class.ok]="task.status === 'running' || task.status === 'achieved'">
+            {{ task.status }}
+          </span>
+        </div>
         <div class="row">
-          <button class="secondary" (click)="toggleFlag(task, 'target_gate')">
-            Target Gate: {{ task.target_gate ? 'ON' : 'OFF' }}
+          <button class="secondary sm" (click)="toggleFlag(task, 'target_gate')">
+            🔒 Scope Lock: {{ task.target_gate ? 'ON' : 'OFF' }}
           </button>
-          <button class="secondary" (click)="toggleFlag(task, 'turbo_mode')">
-            Turbo: {{ task.turbo_mode ? 'ON' : 'OFF' }}
+          <button class="secondary sm" (click)="toggleFlag(task, 'turbo_mode')">
+            ⚡ Turbo: {{ task.turbo_mode ? 'ON' : 'OFF' }}
           </button>
-          <button class="secondary" (click)="toggleFlag(task, 'llm_rotate')">
-            LLM Rotate: {{ task.llm_rotate ? 'ON' : 'OFF' }}
+          <button class="secondary sm" (click)="toggleFlag(task, 'llm_rotate')">
+            🔄 Multi-LLM: {{ task.llm_rotate ? 'ON' : 'OFF' }}
           </button>
         </div>
       </div>
+
       <div class="row">
-        <a class="btn secondary" [href]="api.reportUrl(task.id, 'md')" target="_blank">Export Markdown</a>
-        <a class="btn secondary" [href]="api.reportUrl(task.id, 'csv')" target="_blank">Export CSV</a>
-        <a class="btn secondary" [href]="api.reportUrl(task.id, 'json')" target="_blank">Export JSON</a>
+        <a class="btn secondary sm" [href]="api.reportUrl(task.id, 'md')" target="_blank">📄 Report MD</a>
+        <a class="btn secondary sm" [href]="api.reportUrl(task.id, 'csv')" target="_blank">📊 CSV</a>
+        <a class="btn secondary sm" [href]="api.reportUrl(task.id, 'json')" target="_blank">📦 JSON</a>
       </div>
     </div>
 
-    <div class="row" style="margin-bottom: 1rem">
-      <input
-        [(ngModel)]="hintText"
-        placeholder="Inject strategic human hint to wake and steer the planner…"
-        style="flex: 1; margin: 0"
-      />
-      <button (click)="sendHint()">Send Hint</button>
+    <!-- Real Scan Progress Banner -->
+    <div style="padding: 0.85rem 1rem; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-sub); margin-bottom: 1rem">
+      <div class="between" style="margin-bottom: 0.35rem">
+        <div class="row">
+          <strong style="font-size: 0.9rem; color: var(--text-strong)">
+            Progres Scan: {{ selectedProgress()?.phase || task.progress?.phase || 'Menyiapkan' }}
+          </strong>
+          @if (selectedProgress(); as pr) {
+            <span style="font-size: 0.78rem; color: var(--muted)">
+              Goals {{ pr.met_goals }}/{{ pr.total_goals }} · Intents {{ pr.done_intents }}/{{ pr.total_intents }} ·
+              Assets {{ pr.assets_count }} · Facts {{ pr.facts_count }} · Findings {{ pr.findings_count }}
+            </span>
+          }
+        </div>
+        <strong style="font-size: 1.05rem; color: var(--accent)">
+          {{ selectedProgress()?.percent ?? task.progress?.percent ?? 0 }}%
+        </strong>
+      </div>
+      <div class="progress-track">
+        <div
+          class="progress-fill"
+          [style.width.%]="selectedProgress()?.percent ?? task.progress?.percent ?? 0"
+        ></div>
+      </div>
     </div>
 
-    <div class="grid-2">
-      <div>
-        <h2>Exploration Graph Nodes ({{ nodes().length }})</h2>
-        @for (n of nodes(); track n.id) {
-          <div style="padding: 0.55rem; border: 1px solid #1e293b; border-radius: 8px; margin-bottom: 0.5rem">
-            <div class="row" style="justify-content: space-between">
-              <div>
+    <!-- 5 Clean Sub-Tabs -->
+    <div class="tabs">
+      <button class="tab-btn" [class.active]="detailTab() === 'graph'" (click)="switchDetailTab('graph')">
+        🗺️ Visual Graph
+      </button>
+      <button class="tab-btn" [class.active]="detailTab() === 'browser'" (click)="switchDetailTab('browser')">
+        🖥️ Live Browser
+      </button>
+      <button class="tab-btn" [class.active]="detailTab() === 'accounts'" (click)="switchDetailTab('accounts')">
+        🔑 Test Accounts ({{ credentials().length }})
+      </button>
+      <button class="tab-btn" [class.active]="detailTab() === 'ssh'" (click)="switchDetailTab('ssh')">
+        🔌 Dev Server SSH {{ sshConfig() ? '✓' : '' }}
+      </button>
+      <button class="tab-btn" [class.active]="detailTab() === 'activity'" (click)="switchDetailTab('activity')">
+        📜 Live Activity ({{ activityTotal() }})
+      </button>
+    </div>
+
+    <!-- SUB-TAB 1: VISUAL GRAPH -->
+    @if (detailTab() === 'graph') {
+      <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(235px, 1fr)); gap: 0.85rem; margin-bottom: 1rem">
+        <!-- Goals -->
+        <div style="background: var(--surface-sub); border: 1px solid rgba(99,102,241,0.28); border-radius: 12px; padding: 0.85rem">
+          <strong style="font-size: 0.85rem; color: var(--accent); display: block; margin-bottom: 0.6rem">
+            🎯 1. Goals ({{ goalNodes().length }})
+          </strong>
+          @for (n of goalNodes(); track n.id) {
+            <div
+              class="select-card"
+              [class.selected]="selectedNode()?.id === n.id"
+              (click)="selectedNode.set(n)"
+              style="padding: 0.6rem 0.7rem; margin-bottom: 0.45rem; border-left: 3px solid"
+              [style.border-left-color]="stateColor(n.state)"
+            >
+              <div class="between">
                 <span class="pill">#{{ n.id }}</span>
-                <span class="pill">{{ n.kind }}</span>
-                <span class="pill ok">{{ n.state }}</span>
+                <span class="pill" [class.ok]="n.state === 'met'">{{ n.state }}</span>
               </div>
-              <span style="font-size:0.75rem;color:#94a3b8">{{ n.owner || n.origin || '' }}</span>
+              <div style="font-size: 0.8rem; margin-top: 0.3rem; line-height: 1.35">{{ nodeLabel(n) }}</div>
             </div>
-            <pre>{{ n.payload | json }}</pre>
+          } @empty {
+            <div style="font-size: 0.78rem; color: var(--muted)">Menunggu AI memecah tujuan…</div>
+          }
+        </div>
+
+        <!-- Intents -->
+        <div style="background: var(--surface-sub); border: 1px solid rgba(6,182,212,0.28); border-radius: 12px; padding: 0.85rem">
+          <strong style="font-size: 0.85rem; color: #0891b2; display: block; margin-bottom: 0.6rem">
+            ⚡ 2. Worker Intents ({{ intentNodes().length }})
+          </strong>
+          <div style="max-height: 320px; overflow-y: auto">
+            @for (n of intentNodes(); track n.id) {
+              <div
+                class="select-card"
+                [class.selected]="selectedNode()?.id === n.id"
+                (click)="selectedNode.set(n)"
+                style="padding: 0.6rem 0.7rem; margin-bottom: 0.45rem; border-left: 3px solid"
+                [style.border-left-color]="stateColor(n.state)"
+              >
+                <div class="between">
+                  <span class="pill">#{{ n.id }} · {{ n.owner || 'queue' }}</span>
+                  <span class="pill" [class.ok]="n.state === 'done'" [class.critical]="n.state === 'blocked'">
+                    {{ n.state }}
+                  </span>
+                </div>
+                <div style="font-size: 0.8rem; margin-top: 0.3rem; line-height: 1.35">{{ nodeLabel(n) }}</div>
+              </div>
+            } @empty {
+              <div style="font-size: 0.78rem; color: var(--muted)">Belum ada tugas worker.</div>
+            }
           </div>
-        }
+        </div>
+
+        <!-- Facts -->
+        <div style="background: var(--surface-sub); border: 1px solid rgba(234,179,8,0.3); border-radius: 12px; padding: 0.85rem">
+          <strong style="font-size: 0.85rem; color: #ca8a04; display: block; margin-bottom: 0.6rem">
+            📌 3. Facts ({{ factNodes().length }})
+          </strong>
+          <div style="max-height: 320px; overflow-y: auto">
+            @for (n of factNodes(); track n.id) {
+              <div
+                class="select-card"
+                [class.selected]="selectedNode()?.id === n.id"
+                (click)="selectedNode.set(n)"
+                style="padding: 0.6rem 0.7rem; margin-bottom: 0.45rem; border-left: 3px solid #eab308"
+              >
+                <div class="between">
+                  <span class="pill">#{{ n.id }}</span>
+                  <span class="pill">{{ n.payload['source'] || 'fact' }}</span>
+                </div>
+                <div style="font-size: 0.8rem; margin-top: 0.3rem; line-height: 1.35">{{ nodeLabel(n) }}</div>
+              </div>
+            } @empty {
+              <div style="font-size: 0.78rem; color: var(--muted)">Fakta hasil observasi worker muncul di sini.</div>
+            }
+          </div>
+        </div>
+
+        <!-- Findings -->
+        <div style="background: var(--surface-sub); border: 1px solid rgba(239,68,68,0.3); border-radius: 12px; padding: 0.85rem">
+          <strong style="font-size: 0.85rem; color: #dc2626; display: block; margin-bottom: 0.6rem">
+            🚨 4. Findings ({{ findingNodes().length }})
+          </strong>
+          <div style="max-height: 320px; overflow-y: auto">
+            @for (n of findingNodes(); track n.id) {
+              <div
+                class="select-card"
+                [class.selected]="selectedNode()?.id === n.id"
+                (click)="selectedNode.set(n)"
+                style="padding: 0.6rem 0.7rem; margin-bottom: 0.45rem; border-left: 3px solid #ef4444"
+              >
+                <div class="between">
+                  <span class="pill critical">{{ n.payload['severity'] || 'Vuln' }}</span>
+                  <span class="pill">#{{ n.id }}</span>
+                </div>
+                <div style="font-size: 0.82rem; font-weight: 600; margin-top: 0.3rem">{{ nodeLabel(n) }}</div>
+              </div>
+            } @empty {
+              <div style="font-size: 0.78rem; color: var(--muted)">Kerentanan yang terbukti akan muncul di sini.</div>
+            }
+          </div>
+        </div>
       </div>
 
-      <div>
-        <h2>Activity Trace ({{ activity().length }})</h2>
-        @for (a of activity(); track a.id) {
-          <div style="padding: 0.5rem; border-bottom: 1px solid #1e293b; font-size: 0.82rem">
-            <span class="pill">{{ a.worker || 'engine' }}</span>
-            <span class="pill" [class.critical]="a.is_error">{{ a.kind }}</span>
-            @if (a.tool) {
-              <span class="pill">{{ a.tool }}</span>
+      @if (selectedNode(); as sn) {
+        <div style="background: rgba(99,102,241,0.08); border: 1px solid rgba(99,102,241,0.35); border-radius: 10px; padding: 0.85rem; margin-bottom: 1rem">
+          <div class="between">
+            <strong>Detail Node #{{ sn.id }} ({{ sn.kind }} · {{ sn.state }})</strong>
+            <button class="secondary sm" (click)="selectedNode.set(null)">Tutup ✕</button>
+          </div>
+          <pre>{{ sn.payload | json }}</pre>
+        </div>
+      }
+
+      <div class="row">
+        <input
+          [(ngModel)]="hintText"
+          placeholder="💡 Beri arahan tambahan ke AI (misal: Login dengan akun User A lalu cek menu /api/admin)…"
+          style="flex: 1; margin: 0"
+        />
+        <button (click)="sendHint()">Kirim Arahan</button>
+      </div>
+    }
+
+    <!-- SUB-TAB 2: AUTONOMOUS PLAYWRIGHT LIVE BROWSER (INTERACTIVE) -->
+    @if (detailTab() === 'browser') {
+      <div class="row" style="margin-bottom: 0.7rem">
+        <button class="secondary sm" title="Back" (click)="browserNavAction('back')" [disabled]="browserBusy()">←</button>
+        <button class="secondary sm" title="Forward" (click)="browserNavAction('forward')" [disabled]="browserBusy()">→</button>
+        <button class="secondary sm" title="Reload" (click)="browserNavAction('reload')" [disabled]="browserBusy()">↻</button>
+        <input
+          [(ngModel)]="browserUrl"
+          (keydown.enter)="navigateBrowser()"
+          placeholder="http://kandav2.test/login"
+          style="flex: 1; margin: 0"
+        />
+        <button (click)="navigateBrowser()" [disabled]="browserBusy()">
+          {{ browserBusy() ? '⏳…' : '🌐 Buka' }}
+        </button>
+        <button
+          [class.danger]="!browserState()?.takeover"
+          [class.success]="browserState()?.takeover"
+          (click)="toggleTakeover()"
+          [disabled]="browserBusy()"
+        >
+          {{ browserState()?.takeover ? '▶ Resume AI Control' : '✋ Pause AI / Take-Over' }}
+        </button>
+        <button
+          class="secondary"
+          (click)="toggleHeadedWindow()"
+          [disabled]="browserBusy()"
+        >
+          {{ browserState()?.headed ? '🗕 Kembali Headless' : '🪟 Buka Jendela Chrome Asli' }}
+        </button>
+      </div>
+
+      <div class="grid-2">
+        <div>
+          <div class="between" style="margin-bottom: 0.4rem; font-size: 0.82rem">
+            <div class="row">
+              <strong>🖥️ Interactive Chromium Live (Klik &amp; Scroll langsung di layar!)</strong>
+              @if (browserState()?.takeover) {
+                <span class="pill ok">✋ Mode Kontrol Manusia</span>
+              }
+              @if (browserState()?.headed) {
+                <span class="pill accent">🪟 Jendela Desktop Aktif</span>
+              }
+            </div>
+            @if (browserState(); as bs) {
+              <span class="pill" [class.ok]="bs.active">{{ bs.title || bs.url || 'Siap' }}</span>
             }
-            <div style="margin-top: 0.3rem; color: #e2e8f0">{{ a.summary }}</div>
+          </div>
+
+          <!-- Interactive Live Viewport -->
+          <div
+            tabindex="0"
+            (keydown)="onBrowserKeyDown($event)"
+            style="position: relative; border: 2px solid; border-radius: 12px; overflow: hidden; background: var(--pre-bg); min-height: 300px; display: grid; place-items: center; outline: none"
+            [style.border-color]="browserState()?.takeover ? '#22c55e' : 'var(--border)'"
+          >
+            @if (browserState()?.screenshot_b64; as img) {
+              <img
+                [src]="'data:image/png;base64,' + img"
+                alt="Playwright Live Browser View"
+                (click)="onBrowserScreenClick($event)"
+                (wheel)="onBrowserWheel($event)"
+                style="width: 100%; height: auto; display: block; cursor: crosshair; user-select: none"
+                draggable="false"
+              />
+              @if (lastClickMarker(); as mk) {
+                <span
+                  style="position: absolute; width: 22px; height: 22px; border-radius: 999px; border: 3px solid #22c55e; background: rgba(34,197,94,0.3); transform: translate(-50%, -50%); pointer-events: none"
+                  [style.left.%]="mk.pctX"
+                  [style.top.%]="mk.pctY"
+                ></span>
+              }
+            } @else {
+              <div style="text-align: center; padding: 2rem; color: #94a3b8; font-size: 0.85rem">
+                🖥️ Browser belum dibuka untuk scan ini.<br />
+                Masukkan URL target di atas lalu klik <strong>🌐 Buka</strong> atau <strong>🪟 Buka Jendela Chrome Asli</strong>!
+              </div>
+            }
+          </div>
+
+          <!-- Keyboard & Quick Action Bar -->
+          <div class="row" style="margin-top: 0.6rem">
+            <input
+              [(ngModel)]="browserTypeText"
+              (keydown.enter)="sendBrowserText()"
+              placeholder="⌨️ Klik input di layar Chromium lalu ketik teks di sini & tekan Enter…"
+              style="flex: 1; margin: 0"
+            />
+            <button class="sm" (click)="sendBrowserText()" [disabled]="browserBusy()">⌨️ Ketik</button>
+            <button class="secondary sm" (click)="sendBrowserKey('Enter')" [disabled]="browserBusy()">↵ Enter</button>
+            <button class="secondary sm" (click)="sendBrowserKey('Tab')" [disabled]="browserBusy()">⇥ Tab</button>
+            <button class="secondary sm" (click)="sendBrowserKey('Backspace')" [disabled]="browserBusy()">⌫</button>
+            <button class="secondary sm" (click)="loadBrowserState(task.id, true)" [disabled]="browserBusy()">↻ Frame</button>
+          </div>
+          <div class="hint-text" style="margin-top: 0.3rem">
+            Tips: Klik langsung pada tombol/kolom di gambar Chromium untuk berinteraksi, scroll mouse untuk menggulir, atau klik <strong>🪟 Buka Jendela Chrome Asli</strong> jika ingin login di jendela Chrome Windows sungguhan (cookie otomatis tersinkron ke AI!).
+          </div>
+        </div>
+
+        <div style="display: flex; flex-direction: column; gap: 0.85rem">
+          <div style="border: 1px solid var(--border); border-radius: 12px; padding: 0.85rem; background: var(--surface-sub)">
+            <strong style="font-size: 0.85rem; display: block; margin-bottom: 0.5rem">
+              🖱️ Riwayat Aksi Browser ({{ browserState()?.actions?.length ?? 0 }})
+            </strong>
+            <div style="max-height: 170px; overflow-y: auto; font-size: 0.79rem">
+              @for (act of browserState()?.actions ?? []; track $index) {
+                <div style="padding: 0.3rem 0; border-bottom: 1px solid var(--border)">
+                  <span class="pill accent">{{ act.action }}</span> {{ act.detail }}
+                </div>
+              } @empty {
+                <span style="color: var(--muted)">Belum ada interaksi browser.</span>
+              }
+            </div>
+          </div>
+
+          <div style="border: 1px solid var(--border); border-radius: 12px; padding: 0.85rem; background: var(--surface-sub)">
+            <strong style="font-size: 0.85rem; display: block; margin-bottom: 0.5rem">
+              📡 Auto-Harvested XHR / Fetch API ({{ browserState()?.network?.length ?? 0 }})
+            </strong>
+            <div style="max-height: 200px; overflow-y: auto; font-size: 0.78rem">
+              @for (req of browserState()?.network ?? []; track $index) {
+                <div style="padding: 0.3rem 0; border-bottom: 1px solid var(--border); word-break: break-all">
+                  <span class="pill">{{ req.method }}</span>
+                  <span class="pill" [class.ok]="req.status >= 200 && req.status < 300" [class.critical]="req.status >= 400">
+                    {{ req.status }}
+                  </span>
+                  {{ req.url }}
+                </div>
+              } @empty {
+                <span style="color: var(--muted)">Endpoint API yang dipanggil SPA (Angular/React/Vue) otomatis tertangkap di sini.</span>
+              }
+            </div>
+          </div>
+        </div>
+      </div>
+    }
+
+    <!-- SUB-TAB 3: TEST ACCOUNTS (MULTI-ROLE) & ACCESS MATRIX -->
+    @if (detailTab() === 'accounts') {
+      <div class="grid-2">
+        <div style="border: 1px solid var(--border); border-radius: 12px; padding: 1rem; background: var(--surface-sub)">
+          <h3>➕ Tambah Akun Testing (Terenkripsi AES-256-GCM)</h3>
+          <p class="subtitle" style="margin-bottom: 0.8rem">
+            Masukkan akun uji (seperti saat audit BSSN: Admin, Operator, User A, User B) agar AI bisa menguji IDOR &amp; Role Bypass secara nyata.
+          </p>
+
+          <div class="row">
+            <div style="flex: 1">
+              <label>Label Role</label>
+              <input [(ngModel)]="credRole" placeholder="Admin / Operator / User A" />
+            </div>
+            <div style="flex: 1">
+              <label>Username / Email</label>
+              <input [(ngModel)]="credUsername" placeholder="user_test@example.com" />
+            </div>
+          </div>
+
+          <div class="row">
+            <div style="flex: 1">
+              <label>Password</label>
+              <input type="password" [(ngModel)]="credPassword" placeholder="••••••••" />
+            </div>
+            <div style="flex: 1">
+              <label>Login URL (Opsional)</label>
+              <input [(ngModel)]="credLoginUrl" placeholder="http://myapp.test/api/login" />
+            </div>
+          </div>
+
+          <label>Authorization Header (Opsional, misal: Bearer eyJhbG...)</label>
+          <input [(ngModel)]="credAuthHeader" placeholder="Bearer ..." />
+
+          <label>Session Cookies (Opsional, misal: laravel_session=...)</label>
+          <input [(ngModel)]="credCookies" placeholder="session_id=..." />
+
+          <button (click)="addCredential()">🔐 Simpan Akun Uji</button>
+        </div>
+
+        <div style="display: flex; flex-direction: column; gap: 0.9rem">
+          <div style="border: 1px solid var(--border); border-radius: 12px; padding: 1rem; background: var(--surface-sub)">
+            <h3>🔑 Akun Uji Terdaftar ({{ credentials().length }})</h3>
+            @for (c of credentials(); track c.id) {
+              <div class="between" style="padding: 0.5rem 0; border-bottom: 1px solid var(--border)">
+                <div>
+                  <strong>{{ c.role_label }}</strong>
+                  <span style="font-size: 0.8rem; color: var(--muted)"> · {{ c.username || '(token/cookie only)' }}</span>
+                  <div class="row" style="margin-top: 0.2rem">
+                    @if (c.has_password) { <span class="pill">Password ✓</span> }
+                    @if (c.has_auth_header) { <span class="pill ok">Bearer Token ✓</span> }
+                    @if (c.has_cookies) { <span class="pill ok">Cookies ✓</span> }
+                  </div>
+                </div>
+                <button class="danger sm" (click)="deleteCredential(c)">🗑</button>
+              </div>
+            } @empty {
+              <p style="font-size: 0.82rem; color: var(--muted); margin: 0">
+                Belum ada akun uji. Tambahkan minimal 2 role (misal Admin &amp; User) untuk uji Access Control!
+              </p>
+            }
+          </div>
+
+          <!-- Deterministic Identity Diff Access Matrix -->
+          <div style="border: 1px solid var(--border); border-radius: 12px; padding: 1rem; background: var(--surface-sub)">
+            <h3>⚖️ Uji Access Control Matrix (Identity Diff)</h3>
+            <p class="subtitle" style="margin-bottom: 0.65rem">
+              Kirim 1 endpoint sekaligus sebagai <strong>Guest</strong> + semua <strong>Role Terdaftar</strong> untuk mendeteksi kebocoran hak akses (BOLA/IDOR/BFLA).
+            </p>
+            <div class="row" style="margin-bottom: 0.65rem">
+              <select [(ngModel)]="diffMethod" style="width: 96px; margin: 0">
+                <option value="GET">GET</option>
+                <option value="POST">POST</option>
+                <option value="PUT">PUT</option>
+                <option value="DELETE">DELETE</option>
+              </select>
+              <input [(ngModel)]="diffUrl" placeholder="http://myapp.test/api/admin/users" style="flex: 1; margin: 0" />
+              <button (click)="runIdentityDiff()" [disabled]="diffLoading()">
+                {{ diffLoading() ? '⏳ Menguji…' : '⚡ Uji Matrix' }}
+              </button>
+            </div>
+
+            @if (diffResult(); as dr) {
+              <div class="row" style="margin-bottom: 0.6rem">
+                @if (dr.guest_accessible) {
+                  <span class="pill critical">🚨 Guest Dapat Akses (HTTP 200 tanpa login!)</span>
+                }
+                @if (dr.identical_cross_role_200) {
+                  <span class="pill high">⚠️ Respon Identik Antar Role — Cek IDOR/Role Bypass!</span>
+                }
+                @if (!dr.guest_accessible && !dr.identical_cross_role_200) {
+                  <span class="pill ok">✓ Respon Berbeda Antar Role / Terproteksi</span>
+                }
+              </div>
+              <table>
+                <thead>
+                  <tr>
+                    <th>Role</th>
+                    <th>HTTP Status</th>
+                    <th>Size</th>
+                    <th>Hash</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  @for (m of dr.matrix; track m.role) {
+                    <tr>
+                      <td><strong>{{ m.role }}</strong></td>
+                      <td>
+                        <span
+                          class="pill"
+                          [class.ok]="m.status === 401 || m.status === 403"
+                          [class.critical]="m.role === 'guest (unauthenticated)' && m.status >= 200 && m.status < 300"
+                          [class.accent]="m.role !== 'guest (unauthenticated)' && m.status >= 200 && m.status < 300"
+                        >
+                          {{ m.status || 'ERR' }}
+                        </span>
+                      </td>
+                      <td>{{ m.body_len ?? 0 }} B</td>
+                      <td><code>{{ m.body_hash || m.error }}</code></td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            }
+          </div>
+        </div>
+      </div>
+    }
+
+    <!-- SUB-TAB 4: DEV SERVER SSH (GREYBOX REMEDIATION) -->
+    @if (detailTab() === 'ssh') {
+      <div class="grid-2">
+        <div style="border: 1px solid var(--border); border-radius: 12px; padding: 1rem; background: var(--surface-sub)">
+          <h3>🔌 Koneksi SSH Dev Server (Untuk AI Code Fix &amp; Diff)</h3>
+          <p class="subtitle" style="margin-bottom: 0.85rem">
+            AptiScan mengunci akses SSH hanya di dalam <code>app_root_path</code> (Path Jail), otomatis membuat backup <code>.aptiscan.bak</code>, dan <strong>tidak pernah mengubah kode tanpa klik Accept Anda</strong>.
+          </p>
+
+          @if (sshMsg()) {
+            <div class="toast">{{ sshMsg() }}</div>
+          }
+
+          <div class="row">
+            <div style="flex: 2">
+              <label>Host / IP Server Dev</label>
+              <input [(ngModel)]="sshHost" placeholder="192.168.1.50 atau dev.bondowosokab.go.id" />
+            </div>
+            <div style="width: 100px">
+              <label>Port</label>
+              <input type="number" [(ngModel)]="sshPort" />
+            </div>
+          </div>
+
+          <div class="row">
+            <div style="flex: 1">
+              <label>SSH Username</label>
+              <input [(ngModel)]="sshUsername" placeholder="ubuntu / deploy / root" />
+            </div>
+            <div style="flex: 1">
+              <label>Metode Auth</label>
+              <select [(ngModel)]="sshAuthType">
+                <option value="password">Password</option>
+                <option value="private_key">Private Key (OpenSSH PEM)</option>
+              </select>
+            </div>
+          </div>
+
+          <label>
+            {{ sshAuthType === 'password' ? 'SSH Password' : 'OpenSSH Private Key' }}
+            {{ sshConfig()?.has_secret ? '(kosongkan untuk pakai yang tersimpan)' : '' }}
+          </label>
+          @if (sshAuthType === 'password') {
+            <input type="password" [(ngModel)]="sshSecret" placeholder="••••••••" />
+          } @else {
+            <textarea [(ngModel)]="sshSecret" rows="4" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"></textarea>
+          }
+
+          <label>Folder Root Aplikasi di Server (Path Jail)</label>
+          <input [(ngModel)]="sshRootPath" placeholder="/var/www/kandav2" />
+
+          <label style="display:flex;align-items:center;gap:0.45rem;margin-bottom:0.85rem">
+            <input type="checkbox" [(ngModel)]="sshAutoBranch" style="width:auto;margin:0" />
+            Otomatis buat Git branch baru (<code>aptiscan/fix-*</code>) sebelum Apply Patch
+          </label>
+
+          <div class="row">
+            <button (click)="saveSsh()" [disabled]="sshBusy()">💾 Simpan Konfigurasi SSH</button>
+            @if (sshConfig()) {
+              <button class="success" (click)="testSsh()" [disabled]="sshBusy()">🧪 Tes Koneksi SSH</button>
+              <button class="danger" (click)="deleteSsh()">🗑 Hapus</button>
+            }
+          </div>
+        </div>
+
+        <div style="border: 1px solid var(--border); border-radius: 12px; padding: 1rem; background: var(--surface-sub)">
+          <h3>🛡️ Keamanan &amp; Alur Kerja Patch Kode</h3>
+          <ol style="font-size: 0.84rem; color: var(--text); line-height: 1.7; padding-left: 1.2rem; margin: 0">
+            <li><strong>Kredensial Terenkripsi</strong>: Password / SSH Key disimpan dengan enkripsi <strong>AES-256-GCM</strong> di SQLite lokal.</li>
+            <li><strong>Read-Only saat Analisis</strong>: Saat Anda klik <em>"Analisis Kode &amp; Buat Patch"</em> di menu <strong>Results &amp; Patches</strong>, AI hanya membaca file kode dalam <code>app_root_path</code>.</li>
+            <li><strong>Preview GitLab-Style Diff</strong>: Anda melihat baris lama (merah) dan baris perbaikan (hijau) lengkap dengan nomor baris.</li>
+            <li><strong>1-Klik Accept + Backup + Rollback</strong>: File asli dibackup otomatis ke <code>*.aptiscan.bak</code> (dan opsional git branch) sebelum ditulis, lalu bisa di-<strong>Auto-Retest</strong> dan <strong>Rollback</strong> kapan saja!</li>
+          </ol>
+        </div>
+      </div>
+    }
+
+    <!-- SUB-TAB 5: LIVE ACTIVITY -->
+    @if (detailTab() === 'activity') {
+      <div class="between" style="margin-bottom: 0.6rem">
+        <h3 style="margin: 0">
+          Riwayat Aktivitas Agent ({{ activityTotal() }} total · menampilkan {{ activity().length }} terbaru)
+        </h3>
+        <button class="secondary sm" (click)="showRawActivity.set(!showRawActivity())">
+          {{ showRawActivity() ? 'Mode Ringkas' : 'Tampilkan Raw Detail' }}
+        </button>
+      </div>
+
+      <div style="max-height: 440px; overflow-y: auto; border: 1px solid var(--border); border-radius: 10px; padding: 0.4rem 0.75rem; background: var(--surface-sub)">
+        @for (a of activity().slice().reverse().slice(0, 100); track a.id) {
+          <div style="padding: 0.5rem 0; border-bottom: 1px solid var(--border); font-size: 0.82rem">
+            <div class="between">
+              <div class="row">
+                <span>{{ activityIcon(a) }}</span>
+                <span class="pill">#{{ a.id }}</span>
+                <span class="pill">{{ a.worker || 'engine' }}</span>
+                @if (a.tool) {
+                  <span class="pill accent">{{ a.tool }}</span>
+                }
+                <span class="pill" [class.critical]="a.is_error">{{ a.kind }}</span>
+              </div>
+              <span style="font-size: 0.74rem; color: var(--muted); font-family: ui-monospace, monospace">
+                {{ formatActivityTime(a.created_at) }}
+              </span>
+            </div>
+            <div style="margin-top: 0.25rem; color: var(--text); word-break: break-word">
+              {{ showRawActivity() ? (a.detail || a.summary) : a.summary }}
+            </div>
           </div>
         } @empty {
-          <p class="subtitle">No activity recorded yet.</p>
+          <p class="subtitle" style="margin: 0.75rem 0">Belum ada aktivitas tercatat.</p>
         }
       </div>
-    </div>
+    }
   </div>
 }
