@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
+use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
 use tokio::sync::Mutex;
 
@@ -58,6 +59,17 @@ impl BrowserClient {
                 script.display()
             ));
         }
+        // Most common setup failure: dependencies never installed. Catch it before
+        // spawning node so the error names the cause and the fix instead of a vague
+        // "did not become ready" after a 7-second timeout.
+        if !self.sidecar_dir.join("node_modules").exists() {
+            return Err(anyhow!(
+                "Browser sidecar dependencies are not installed in {}. \
+                 Run `npm install` there (e.g. `npm install --prefix {}`), then retry.",
+                self.sidecar_dir.display(),
+                self.sidecar_dir.display()
+            ));
+        }
         tracing::info!(
             "Spawning Playwright browser-agent sidecar from {} on port {}",
             self.sidecar_dir.display(),
@@ -68,20 +80,41 @@ impl BrowserClient {
             .current_dir(&self.sidecar_dir)
             .env("APTISCAN_BROWSER_PORT", self.port.to_string())
             .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        let _child = cmd
+            .stderr(Stdio::piped());
+        let mut child = cmd
             .spawn()
             .map_err(|e| anyhow!("failed to spawn node browser-agent: {}", e))?;
+
+        // Forward the sidecar's stderr to our log so startup crashes (missing
+        // browser, module load errors, …) are visible instead of swallowed.
+        if let Some(stderr) = child.stderr.take() {
+            tokio::spawn(async move {
+                let mut lines = BufReader::new(stderr).lines();
+                while let Ok(Some(line)) = lines.next_line().await {
+                    tracing::warn!("[browser-agent] {}", line);
+                }
+            });
+        }
 
         for _ in 0..30 {
             if self.is_healthy().await {
                 tracing::info!("Playwright browser-agent ready on {}", self.base_url);
                 return Ok(());
             }
+            // If the process already exited, stop waiting and say so.
+            if let Ok(Some(status)) = child.try_wait() {
+                return Err(anyhow!(
+                    "Browser agent sidecar exited early ({}) before becoming ready on {}. \
+                     Check the [browser-agent] lines in the log for the cause.",
+                    status,
+                    self.base_url
+                ));
+            }
             tokio::time::sleep(Duration::from_millis(250)).await;
         }
         Err(anyhow!(
-            "Browser agent sidecar did not become ready on {}",
+            "Browser agent sidecar did not become ready on {} within timeout. \
+             Check the [browser-agent] lines in the log for the cause.",
             self.base_url
         ))
     }
@@ -185,5 +218,32 @@ impl BrowserClient {
             .await?;
         let st: BrowserState = resp.json().await.unwrap_or_default();
         Ok(st)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn ensure_running_reports_missing_dependencies() {
+        // sidecar_dir has server.mjs but no node_modules → the error must name
+        // the missing dependencies and how to fix, not just "did not become ready".
+        let dir = std::env::temp_dir().join(format!("aptiscan-browser-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("server.mjs"), "// stub").unwrap();
+        // Make sure there is no node_modules.
+        let _ = std::fs::remove_dir_all(dir.join("node_modules"));
+
+        // Port nothing is listening on, so is_healthy() is false and we reach the checks.
+        let client = BrowserClient::new(8793, dir.clone()).unwrap();
+        let err = client.ensure_running().await.expect_err("should fail without deps");
+        let msg = err.to_string().to_lowercase();
+        assert!(
+            msg.contains("npm install") && msg.contains("depend"),
+            "error should explain missing deps + fix, got: {msg}"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
