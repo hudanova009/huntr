@@ -1,5 +1,5 @@
 use crate::browser::BrowserClient;
-use crate::db::{Database, NewAsset};
+use crate::db::{Database, NewAsset, NewFindingVerification};
 use crate::egress::EgressGovernor;
 use crate::llm::ToolDefinition;
 use crate::oob::OobStore;
@@ -44,6 +44,21 @@ pub fn planner_tools() -> Vec<ToolDefinition> {
         def_list_task_credentials(),
         def_read_skill(),
         def_todo_write(),
+    ]
+}
+
+pub fn verify_tools() -> Vec<ToolDefinition> {
+    vec![
+        def_list_task_credentials(),
+        def_auth_login(),
+        def_browser_navigate(),
+        def_browser_snapshot(),
+        def_browser_click(),
+        def_browser_fill(),
+        def_identity_diff(),
+        def_list_findings(),
+        def_traffic_get(),
+        def_verify_finding(),
     ]
 }
 
@@ -708,6 +723,38 @@ pub async fn execute_tool(ctx: &ToolContext, name: &str, args: &Value) -> Result
             let res = ctx.browser.fill(ctx.exploration_id, r, &val, is_secret).await?;
             Ok(serde_json::to_string(&res)?)
         }
+        "verify_finding" => {
+            let finding_id = args
+                .get("finding_id")
+                .and_then(|v| v.as_i64())
+                .ok_or_else(|| anyhow!("missing 'finding_id'"))?;
+            let outcome = args.get("outcome").and_then(|v| v.as_str()).unwrap_or("");
+            if !matches!(outcome, "verified" | "not_reproduced" | "skipped" | "blocked") {
+                return Err(anyhow!(
+                    "invalid outcome '{}' (expected verified|not_reproduced|skipped|blocked)",
+                    outcome
+                ));
+            }
+            let belongs = ctx
+                .db
+                .list_findings(Some(ctx.exploration_id))?
+                .into_iter()
+                .any(|f| f.id == finding_id);
+            if !belongs {
+                return Err(anyhow!("finding #{} not found in this task", finding_id));
+            }
+            let id = ctx.db.record_finding_verification(&NewFindingVerification {
+                finding_id,
+                task_id: ctx.exploration_id,
+                role_label: args.get("role_label").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                outcome: outcome.to_string(),
+                notes: args.get("notes").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                evidence_url: args.get("evidence_url").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                traffic_id: args.get("traffic_id").and_then(|v| v.as_str()).map(str::to_string),
+                screenshot_b64: String::new(),
+            })?;
+            Ok(json!({"verification_id": id, "finding_id": finding_id, "outcome": outcome}).to_string())
+        }
         other => Err(anyhow!("unknown tool '{}'", other)),
     }
 }
@@ -1186,6 +1233,25 @@ fn def_browser_click() -> ToolDefinition {
     }
 }
 
+fn def_verify_finding() -> ToolDefinition {
+    ToolDefinition {
+        name: "verify_finding".into(),
+        description: "Record the browser-verification outcome of a finding after re-confirming it with a real logged-in session. Set outcome to verified only with concrete executed evidence.".into(),
+        input_schema: json!({
+            "type": "object",
+            "properties": {
+                "finding_id": {"type": "integer"},
+                "outcome": {"type": "string", "enum": ["verified", "not_reproduced", "skipped", "blocked"]},
+                "role_label": {"type": ["string", "null"]},
+                "notes": {"type": ["string", "null"]},
+                "evidence_url": {"type": ["string", "null"]},
+                "traffic_id": {"type": ["string", "null"]}
+            },
+            "required": ["finding_id", "outcome"]
+        }),
+    }
+}
+
 fn def_browser_fill() -> ToolDefinition {
     ToolDefinition {
         name: "browser_fill".into(),
@@ -1432,5 +1498,71 @@ mod tests {
         assert!(paths.iter().any(|v| v == "/api/v1/auth/login"));
         assert!(paths.iter().any(|v| v == "http://api.kandav2.test/api/users"));
         assert!(paths.iter().any(|v| v == "/admin/roles"));
+    }
+
+    fn mem_tool_ctx() -> ToolContext {
+        let db = Database::open_in_memory(crate::crypto::SecretBox::from_bytes([3u8; 32])).unwrap();
+        let tmp = std::env::temp_dir().join(format!("aptiscan-vtest-{}-{}", std::process::id(), rand_suffix()));
+        let traffic = TrafficManager::new(db.clone(), tmp.join("blob"), tmp.join("ev")).unwrap();
+        let egress = EgressGovernor::new(crate::egress::NoiseProfile::by_name("quiet", None));
+        let oob = OobStore::new(None);
+        let browser = BrowserClient::new(8789, std::path::PathBuf::from("browser-agent")).unwrap();
+        let task = db
+            .create_task("vt", "", "g", &[("domain".into(), "example.com".into())], true, false, false)
+            .unwrap();
+        ToolContext {
+            db,
+            traffic,
+            egress,
+            oob,
+            browser,
+            exploration_id: task.id,
+            owner_node_id: None,
+            worker_name: "verifier".into(),
+            todos: std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+        }
+    }
+
+    fn rand_suffix() -> u64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos() as u64
+    }
+
+    fn seed_one_finding(ctx: &ToolContext) -> i64 {
+        ctx.db
+            .create_finding(ctx.exploration_id, None, "XSS", "xss", "High", "high", "executed-live", "s", "poc", "", "")
+            .unwrap()
+            .id
+    }
+
+    #[test]
+    fn test_verify_tools_includes_verify_finding() {
+        assert!(verify_tools().iter().any(|t| t.name == "verify_finding"));
+    }
+
+    #[tokio::test]
+    async fn test_verify_finding_writes_record() {
+        let ctx = mem_tool_ctx();
+        let fid = seed_one_finding(&ctx);
+        let out = execute_tool(
+            &ctx,
+            "verify_finding",
+            &json!({"finding_id": fid, "outcome": "verified", "role_label": "Admin", "notes": "re-login ok"}),
+        )
+        .await
+        .unwrap();
+        assert!(out.contains("verified"));
+        assert_eq!(ctx.db.list_finding_verifications(ctx.exploration_id).unwrap().len(), 1);
+        assert_eq!(ctx.db.list_findings(Some(ctx.exploration_id)).unwrap()[0].verification_status, "verified");
+    }
+
+    #[tokio::test]
+    async fn test_verify_finding_rejects_bad_outcome() {
+        let ctx = mem_tool_ctx();
+        let fid = seed_one_finding(&ctx);
+        let res = execute_tool(&ctx, "verify_finding", &json!({"finding_id": fid, "outcome": "maybe"})).await;
+        assert!(res.is_err());
     }
 }

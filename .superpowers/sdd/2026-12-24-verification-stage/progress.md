@@ -7,3 +7,5 @@ Pre-flight: shared interfaces checked below.
 - T4→T7: EnvBudgetConfig.verification_tokens/turns — consumed by verification ledger.
 - T1→T5,T8: ExplorationRecord.verification_status/summary/verified_at — consumed by progress & REST.
 
+Task 1: Ruling: plan named ExplorationRecord/add_finding; real API is TaskRecord/create_finding(scope) — renamed in impl, no behavior change — low cost.
+Task 1: complete (commit 537af88, tests: cargo test -> exit 0 — 19 passed; 0 failed (log: task-1-tests.log))
