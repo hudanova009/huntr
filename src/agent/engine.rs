@@ -793,3 +793,54 @@ fn compact_messages_for_tpm(messages: &mut Vec<ChatMessage>, max_total_chars: us
         messages.remove(1);
     }
 }
+
+/// What the mandatory verification stage should do for a finished scan.
+#[derive(Debug, Clone, PartialEq)]
+pub enum VerifyPlan {
+    /// Nothing to verify (with a human-readable reason).
+    Skip(String),
+    /// No findings but credentials exist: log in per role and sanity-check.
+    SmokeTest,
+    /// Re-confirm this many findings in a real browser session.
+    VerifyFindings(usize),
+}
+
+/// Pure decision for the verification stage. Deterministic so the stage's
+/// "always runs" guarantee does not depend on the LLM.
+pub fn decide_verify_plan(has_llm: bool, finding_count: usize, cred_count: usize) -> VerifyPlan {
+    if !has_llm {
+        return VerifyPlan::Skip("no LLM profile configured".into());
+    }
+    if finding_count > 0 {
+        return VerifyPlan::VerifyFindings(finding_count);
+    }
+    if cred_count > 0 {
+        return VerifyPlan::SmokeTest;
+    }
+    VerifyPlan::Skip("no findings and no credentials to verify".into())
+}
+
+/// True when a browser tool output signals an operator Take-Over hold (HTTP 423),
+/// which the verifier records as `blocked` rather than treating as a fatal error.
+pub fn classify_browser_blocked(tool_output: &str) -> bool {
+    tool_output.contains("423") || tool_output.contains("Take-Over")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_decide_verify_plan() {
+        assert!(matches!(decide_verify_plan(false, 3, 2), VerifyPlan::Skip(_)));
+        assert!(matches!(decide_verify_plan(true, 3, 2), VerifyPlan::VerifyFindings(3)));
+        assert!(matches!(decide_verify_plan(true, 0, 2), VerifyPlan::SmokeTest));
+        assert!(matches!(decide_verify_plan(true, 0, 0), VerifyPlan::Skip(_)));
+    }
+
+    #[test]
+    fn test_classify_browser_blocked() {
+        assert!(classify_browser_blocked("Browser HTTP 423: operator Take-Over hold"));
+        assert!(!classify_browser_blocked("Browser HTTP 500: boom"));
+    }
+}
