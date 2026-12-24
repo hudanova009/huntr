@@ -11,3 +11,4 @@ Task 1: Ruling: plan named ExplorationRecord/add_finding; real API is TaskRecord
 Task 1: complete (commit 537af88, tests: cargo test -> exit 0 — 19 passed; 0 failed (log: task-1-tests.log))
 Task 2: complete (commit 303f69b, tests: cargo test -> exit 0 — 22 passed; 0 failed (log: task-2-tests.log))
 Task 3: complete (commit fed2795, tests: cargo test -> exit 0 — 23 passed; 0 failed (log: task-3-tests.log))
+Task 4: complete (commit 395b375, tests: cargo test -> exit 0 — 24 passed; 0 failed (log: task-4-tests.log))

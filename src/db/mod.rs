@@ -2143,8 +2143,14 @@ impl Database {
         let assets_count = coverage.total_assets;
 
         let is_achieved = task.as_ref().map(|t| t.status == "achieved").unwrap_or(false);
+        let is_verifying = task
+            .as_ref()
+            .map(|t| t.verification_status == "running")
+            .unwrap_or(false);
         let (percent, phase) = if is_achieved {
             (100u8, "Selesai — Semua Goal Terbukti".to_string())
+        } else if is_verifying {
+            (99u8, "Verifikasi Tambahan via Browser".to_string())
         } else {
             let mut p: f64 = 0.0;
             // Stage 1: Goal decomposition (15%)
@@ -2945,6 +2951,18 @@ mod tests {
         let t = db.get_task(task.id).unwrap().unwrap();
         assert_eq!(t.verification_status, "done");
         assert!(t.verified_at.is_some());
+    }
+
+    #[test]
+    fn test_progress_verifying_phase() {
+        let db = Database::open_in_memory(SecretBox::from_bytes([5u8; 32])).unwrap();
+        let task = db
+            .create_task("vp", "", "g", &[("domain".into(), "example.com".into())], true, false, false)
+            .unwrap();
+        db.set_task_verification(task.id, "running", None).unwrap();
+        let p = db.compute_task_progress(task.id).unwrap();
+        assert!(p.phase.contains("Verifikasi"), "phase was {}", p.phase);
+        assert!(p.percent < 100);
     }
 
     #[test]
