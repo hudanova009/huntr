@@ -14,3 +14,5 @@ Task 3: complete (commit fed2795, tests: cargo test -> exit 0 — 23 passed; 0 f
 Task 4: complete (commit 395b375, tests: cargo test -> exit 0 — 24 passed; 0 failed (log: task-4-tests.log))
 Task 5: complete (commit 6fa3440, tests: cargo test -> exit 0 — 25 passed; 0 failed (log: task-5-tests.log))
 Task 6: complete (commit 43d87ff, tests: cargo test -> exit 0 — 27 passed; 0 failed (log: task-6-tests.log))
+Task 7: Ruling: hook fires only on status=achieved (not on paused/failed/budget-exhausted) — a partial/aborted scan has nothing meaningful to verify and must not block shutdown — cost if wrong: a budget-capped scan skips verification until re-run.
+Task 7: complete (commit 01d7247, tests: cargo test -> exit 0 — 28 passed; 0 failed (log: task-7-tests.log))

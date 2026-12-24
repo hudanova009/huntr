@@ -251,6 +251,7 @@ async fn get_task(
     let progress = st.db.compute_task_progress(id)?;
     let credentials = st.db.list_task_credentials(id)?;
     let ssh_target = st.db.get_ssh_target(id)?;
+    let verifications = st.db.list_finding_verifications(id)?;
     let (tokens, turns, cost_micros) = st.db.task_usage_totals(id)?;
     Ok(Json(json!({
         "task": task,
@@ -260,6 +261,7 @@ async fn get_task(
         "coverage": coverage,
         "credentials": credentials,
         "ssh": ssh_target,
+        "verifications": verifications,
         "usage": { "tokens": tokens, "turns": turns, "cost_micros": cost_micros }
     })))
 }
@@ -464,7 +466,34 @@ async fn list_findings(
     Query(q): Query<FindingQuery>,
 ) -> Result<Json<Value>, ApiError> {
     let findings = st.db.list_findings(q.task_id)?;
-    Ok(Json(json!({ "findings": findings })))
+    let verifications = match q.task_id {
+        Some(tid) => st.db.list_finding_verifications(tid)?,
+        None => Vec::new(),
+    };
+    let enriched: Vec<Value> = findings
+        .iter()
+        .map(|f| {
+            let recs: Vec<Value> = verifications
+                .iter()
+                .filter(|v| v.finding_id == f.id)
+                .map(|v| {
+                    json!({
+                        "outcome": v.outcome,
+                        "role_label": v.role_label,
+                        "notes": v.notes,
+                        "evidence_url": v.evidence_url,
+                        "created_at": v.created_at
+                    })
+                })
+                .collect();
+            let mut obj = serde_json::to_value(f).unwrap_or_else(|_| json!({}));
+            if let Some(m) = obj.as_object_mut() {
+                m.insert("verifications".into(), json!(recs));
+            }
+            obj
+        })
+        .collect();
+    Ok(Json(json!({ "findings": enriched })))
 }
 
 #[derive(Deserialize)]
