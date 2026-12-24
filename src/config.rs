@@ -44,7 +44,7 @@ pub struct EnvLlmConfig {
     pub proxy: Option<String>,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EnvBudgetConfig {
     pub task_tokens: i64,
     pub task_turns: i64,
@@ -52,6 +52,25 @@ pub struct EnvBudgetConfig {
     pub intent_tokens: i64,
     pub intent_turns: i64,
     pub intent_cost_usd: Option<String>,
+    /// Separate budget for the mandatory browser verification stage, so it still
+    /// runs when the main task budget is exhausted.
+    pub verification_tokens: i64,
+    pub verification_turns: i64,
+}
+
+impl Default for EnvBudgetConfig {
+    fn default() -> Self {
+        Self {
+            task_tokens: 0,
+            task_turns: 0,
+            task_cost_usd: None,
+            intent_tokens: 0,
+            intent_turns: 0,
+            intent_cost_usd: None,
+            verification_tokens: 150_000,
+            verification_turns: 8,
+        }
+    }
 }
 
 fn default_listen_addr() -> String {
@@ -238,6 +257,16 @@ impl AppConfig {
         ]) {
             cfg.budgets.intent_cost_usd = Some(v);
         }
+        if let Some(v) = env_any(&["APTISCAN_BUDGET_VERIFICATION_TOKENS", "ARTEX_BUDGET_VERIFICATION_TOKENS"]) {
+            if let Ok(n) = v.parse() {
+                cfg.budgets.verification_tokens = n;
+            }
+        }
+        if let Some(v) = env_any(&["APTISCAN_BUDGET_VERIFICATION_TURNS", "ARTEX_BUDGET_VERIFICATION_TURNS"]) {
+            if let Ok(n) = v.parse() {
+                cfg.budgets.verification_turns = n;
+            }
+        }
 
         Ok(cfg)
     }
@@ -398,5 +427,12 @@ mod tests {
             redact_dsn("host=localhost user=artex password='my secret' dbname=artex"),
             "host=localhost user=artex password=**** dbname=artex"
         );
+    }
+
+    #[test]
+    fn test_verification_budget_defaults_positive() {
+        let b = EnvBudgetConfig::default();
+        assert!(b.verification_turns > 0, "verification_turns must be positive");
+        assert!(b.verification_tokens > 0, "verification_tokens must be positive");
     }
 }
