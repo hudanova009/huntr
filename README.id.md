@@ -1,0 +1,232 @@
+<div align="center">
+
+<img src="assets/haven-logo.svg" alt="HAVEN" width="128" height="128" />
+
+# HAVEN
+
+**Uji penetrasi otonom yang selalu menyimpan buktinya.**
+
+*<strong>H</strong>udanova <strong>A</strong>utonomous <strong>V</strong>ulnerability <strong>EN</strong>gine*
+
+Keamanan ofensif multi-agen, self-hosted — ditulis dengan Rust. Perencana (planner) memecah sebuah tujuan menjadi intent, worker menjalankan tool HTTP dan browser sungguhan, dan setiap temuan ditautkan ke request dan response yang membuktikannya.
+
+[![Release](https://img.shields.io/badge/release-v0.1.0-6C4BF5)](https://github.com/hudanova014/haven/releases)
+[![License](https://img.shields.io/badge/license-AGPL--3.0-6C4BF5)](LICENSE)
+[![Rust](https://img.shields.io/badge/Rust-stable-6C4BF5?logo=rust&logoColor=white)](https://www.rust-lang.org/)
+[![Angular](https://img.shields.io/badge/Angular-22-6C4BF5?logo=angular&logoColor=white)](https://angular.dev/)
+[![SQLite](https://img.shields.io/badge/SQLite-WAL-6C4BF5?logo=sqlite&logoColor=white)](https://www.sqlite.org/)
+[![Playwright](https://img.shields.io/badge/Playwright-sidecar-6C4BF5?logo=playwright&logoColor=white)](https://playwright.dev/)
+
+[English](README.md) · **Bahasa Indonesia**
+
+[Mulai cepat](#mulai-cepat) · [Tangkapan layar](#tangkapan-layar) · [Cara kerja](#cara-kerja) · [Fitur](#fitur) · [Instalasi](#instalasi) · [Konfigurasi](#konfigurasi) · [Keamanan](#keamanan--penafian)
+
+</div>
+
+---
+
+HAVEN adalah platform uji penetrasi berbasis LLM yang self-hosted. Ini **bukan sekadar pembungkus chat di atas sebuah scanner**. Perencana memecah tujuan yang diizinkan menjadi intent; worker otonom menjalankan tool sungguhan — raw HTTP, recording proxy, dan browser Playwright langsung — terhadap target yang Anda miliki; lalu tahap verifikasi yang wajib membuka kembali setiap temuan, masuk ulang sebagai tiap akun uji, sebelum temuan itu sampai ke laporan.
+
+- **Menjelajah, bukan sekadar mengobrol.** Worker mengendalikan browser dan HTTP sungguhan, memanen aset dan endpoint, lalu menelusuri attack surface yang ditemukan.
+- **Dua graf, satu jejak audit.** *Asset graph* berisi apa yang ada dan *exploration graph* berisi apa yang sudah dicoba — sehingga cakupan dan bukti tak pernah menebak-nebak.
+- **Temuan disertai bukti.** Tiap temuan ditautkan ke request/response tertangkap yang mereproduksinya. Tanpa bukti, bukan temuan.
+- **Verifikasi itu wajib.** Setelah scan, agen masuk ulang sebagai tiap akun uji dan memeriksa kembali tiap temuan; yang tak bisa dibuktikan ditandai, bukan dikirim.
+- **Netral-model dan tahan banting.** Kolam multi-LLM berotasi antar Groq, Gemini, OpenRouter, atau Ollama lokal dengan circuit breaker, jadi satu penyedia tumbang tak menghentikan scan.
+
+---
+
+## Tangkapan layar
+
+|  |  |
+| :---: | :---: |
+| **Dasbor operator** | **Mulai sebuah scan** |
+| ![Dasbor operator](screenshots/dashboard.jpg) | ![Mulai scan](screenshots/scans.jpg) |
+| **Tahap verifikasi wajib** | **Mesin AI netral-model** |
+| ![Verifikasi](screenshots/verification.jpg) | ![Mesin AI](screenshots/ai-engine.jpg) |
+
+<details>
+<summary>Tangkapan layar lain (modul skill OWASP)</summary>
+
+|  |
+| :---: |
+| **11 modul skill OWASP WSTG, bisa diaktif/nonaktifkan** |
+| ![Skill](screenshots/skills.jpg) |
+
+</details>
+
+---
+
+## Mulai cepat
+
+Build satu binary Rust dan UI Angular, lalu jalankan daemon-nya:
+
+```bash
+# 1. Build UI operator Angular
+cd web && npm install && npm run build && cd ..
+
+# 2. Build binary rilis (SQLite sudah menyatu)
+cargo build --release
+
+# 3. Pasang dependensi browser sidecar (memakai Chrome/Edge sistem Anda)
+cd browser-agent && npm install && cd ..
+
+# 4. Buat config awal, lalu jalankan
+./target/release/haven init-config
+./target/release/haven serve
+```
+
+Buka **http://127.0.0.1:8787**, tambahkan penyedia AI di **Pengaturan → AI Engine** (key gratis Groq atau Gemini sudah cukup), lalu mulai scan pertama Anda.
+
+> **Izin dulu.** Arahkan HAVEN hanya ke sistem yang Anda miliki atau yang secara eksplisit Anda diizinkan untuk menguji. Lihat [Keamanan & penafian](#keamanan--penafian).
+
+---
+
+## Cara kerja
+
+### Arsitektur dua-graf: asset graph + exploration graph
+
+HAVEN menyimpan dua graf terpisah agar *apa yang ada* dan *apa yang sudah dicoba* tak pernah bercampur. Perencana membaca keduanya untuk menentukan intent berikutnya, dan laporan dibangun dari edge terverifikasi pada exploration graph.
+
+```mermaid
+flowchart LR
+    G[Tujuan + scope yang diizinkan] --> P[Planner]
+    P -->|intent| W[Worker]
+    W -->|raw HTTP · proxy · Playwright| T[(Target)]
+    W --> AG[Asset graph<br/>endpoint · parameter · akun]
+    W --> EG[Exploration graph<br/>percobaan · bukti]
+    AG --> P
+    EG --> P
+    EG --> V[Tahap verifikasi]
+    V -->|login ulang per akun,<br/>buka ulang tiap temuan| R[Laporan MD · CSV · JSON]
+```
+
+### Loop mesin
+
+```mermaid
+sequenceDiagram
+    participant Planner
+    participant Worker
+    participant Interceptor
+    participant Target
+    participant DB as SQLite (WAL)
+    Planner->>Worker: kirim intent
+    Worker->>Interceptor: aksi yang diajukan (panggilan tool)
+    Interceptor-->>Worker: izinkan / tanya / tolak (scope + budget)
+    Worker->>Target: raw_http / browser_navigate / bash_exec
+    Target-->>Worker: response (ditangkap sebagai bukti)
+    Worker->>DB: simpan fakta, aset, temuan
+    Worker-->>Planner: hasil → intent berikutnya
+```
+
+### Tahan lama secara bawaan
+
+Status tersimpan di **database SQLite mode WAL** tertanam — task, graf ganda, trafik tertangkap, brankas kredensial, dan temuan. Jika daemon restart di tengah scan, task yang berjalan dan verifikasi yang terputus akan **auto-resume** saat boot.
+
+---
+
+## Fitur
+
+### Bukti, bukan log obrolan
+
+- **Temuan terikat trafik.** Tiap temuan merujuk request dan response persis yang ditangkap recording proxy atau tool raw-HTTP.
+- **Browser langsung, terekam.** Sidecar Playwright mengendalikan Chrome/Edge sungguhan; operator bisa menonton langsung, mengambil alih sesi, atau membiarkan agen berjalan.
+- **Laporan tiga format.** Ekspor task apa pun sebagai Markdown, CSV, atau JSON — langsung dari UI atau `haven report`.
+
+### Kendali tanpa memperlambat
+
+- **Scope lock.** Worker hanya boleh menyentuh alamat di dalam scope yang diizinkan; selebihnya ditolak di interceptor.
+- **Persetujuan + Turbo.** Aksi berisiko berhenti untuk persetujuan secara bawaan; Turbo menyetujui otomatis aturan *tanya* yang dalam scope, sementara aturan *tolak* tetap memblokir.
+- **Budget + circuit breaker.** Budget per-task dan circuit breaker multi-LLM menjaga sebuah run agar tak membengkak biaya atau macet pada penyedia yang mati.
+
+### Aset dan cakupan
+
+- **Asset graph.** Endpoint, parameter, teknologi, dan akun uji yang ditemukan, semuanya kelas satu.
+- **11 modul skill OWASP WSTG.** Playbook recon, konfigurasi, auth/session, kontrol akses, injection/XSS, file/path, API, dan business-logic — masing-masing bisa diaktif/nonaktifkan.
+- **Sadar akun uji.** Agen mengelola kredensial ujinya sendiri dan memakainya kembali untuk tahap verifikasi.
+
+### Platform
+
+- **Satu binary Rust.** API Axum 0.8, UI Angular 22 yang disajikan dari disk, recording proxy, dan browser sidecar — satu daemon.
+- **Brankas rahasia terenkripsi.** API key dan kredensial tertangkap disegel dengan **AES-256-GCM**; sesi panel ditandatangani JWT.
+- **Remediasi via SSH.** Tambal dev server melalui SSH dan tinjau perubahan sebagai diff merah/hijau ala GitLab sebelum diterapkan.
+- **Pro Lab.** Perakitan raw-HTTP dan harness race-condition / last-byte-sync untuk bug logika.
+
+---
+
+## Instalasi
+
+> **Prasyarat:** toolchain Rust stabil terbaru, Node.js 18+ dan npm, serta Chrome atau Edge terpasang di sistem untuk browser sidecar. Tak perlu database terpisah atau unduhan Chromium — SQLite sudah menyatu dan sidecar memakai browser yang sudah terpasang.
+
+### Build dari sumber
+
+```bash
+git clone https://github.com/hudanova014/haven.git
+cd haven
+
+# UI Angular → web/dist/web/browser
+cd web && npm install && npm run build && cd ..
+
+# Daemon Rust → target/release/haven
+cargo build --release
+
+# Dependensi browser sidecar
+cd browser-agent && npm install && cd ..
+```
+
+### Menjalankan
+
+```bash
+./target/release/haven init-config          # menulis haven.json
+./target/release/haven serve                # API+UI :8787, proxy :8788, sidecar :8789
+```
+
+### CLI
+
+| Perintah | Kegunaan |
+| --- | --- |
+| `haven serve` | Menjalankan API, UI operator, recording proxy, dan browser sidecar |
+| `haven init-config` | Membuat `haven.json` awal |
+| `haven new-task --title … --goal … --domain example.com` | Membuat task otonom dari CLI |
+| `haven add-llm --name … --format … --model …` | Menambah profil penyedia LLM |
+| `haven report --task-id 1 --format md` | Mengekspor laporan task (md · json · csv) |
+
+---
+
+## Konfigurasi
+
+**Port.** Daemon mengikat tiga port loopback secara bawaan: `8787` (panel + API, menyajikan UI Angular), `8788` (recording HTTP proxy), dan `8789` (browser sidecar Playwright). Ganti dua yang pertama dengan `--addr` / `--proxy-addr`, atau matikan proxy dengan `--no-proxy`.
+
+**Penyedia LLM.** Tambahkan penyedia di UI (**Pengaturan → AI Engine**) atau dari CLI. Format yang didukung: `openai` (kompatibel OpenAI, mis. Groq / OpenRouter), `anthropic`, `openai-responses`, dan `ollama` (lokal, tanpa key). Tambahkan dua profil atau lebih untuk **failover** otomatis — jika satu penyedia error, kolam berotasi ke berikutnya menurut prioritas.
+
+```bash
+# Contoh: profil Groq sebagai mesin default
+./target/release/haven add-llm \
+  --name groq-free \
+  --format openai \
+  --model openai/gpt-oss-120b \
+  --base-url https://api.groq.com/openai/v1 \
+  --api-key "$GROQ_API_KEY" \
+  --default
+```
+
+**Database.** Berkas SQLite tertanam (mode WAL) dibuat saat pertama dijalankan; path diatur di `haven.json`. Rahasia dienkripsi saat disimpan dengan kunci yang dibuat ke direktori key yang dikonfigurasi.
+
+**Skill.** 11 playbook OWASP WSTG di-seed dari direktori `skills/` saat boot dan dapat diedit, dinonaktifkan, atau diperluas dari UI.
+
+---
+
+## Keamanan & penafian
+
+HAVEN adalah **alat keamanan ofensif untuk pengujian yang berizin saja.**
+
+- Gunakan hanya terhadap sistem yang Anda miliki atau yang **izin tertulisnya** jelas. Pemindaian atau eksploitasi tanpa izin melanggar hukum di sebagian besar yurisdiksi.
+- Scope lock, persetujuan, dan aturan tolak adalah kendali keselamatan — bukan lisensi untuk mengarahkan alat ke sistem pihak ketiga.
+- Seluruh pemrosesan bersifat **self-hosted**; target dan trafik tertangkap tetap di infrastruktur Anda. Tinjau kebijakan data penyedia LLM pilihan Anda sebelum mengirim bukti request/response ke model hosted, atau pakai Ollama lokal agar semuanya offline.
+
+Penulis tidak bertanggung jawab atas penyalahgunaan. Anda bertanggung jawab untuk beroperasi dalam hukum dan izin Anda.
+
+---
+
+## Lisensi
+
+Dilisensikan di bawah **GNU Affero General Public License v3.0 atau setelahnya** (AGPL-3.0-or-later). Lihat [LICENSE](LICENSE).

@@ -17,6 +17,8 @@ Self-hosted, multi-agent offensive security — written in Rust. A planner break
 [![SQLite](https://img.shields.io/badge/SQLite-WAL-6C4BF5?logo=sqlite&logoColor=white)](https://www.sqlite.org/)
 [![Playwright](https://img.shields.io/badge/Playwright-sidecar-6C4BF5?logo=playwright&logoColor=white)](https://playwright.dev/)
 
+**English** · [Bahasa Indonesia](README.id.md)
+
 [Quick start](#quick-start) · [Screenshots](#screenshots) · [How it works](#how-it-works) · [Features](#features) · [Installation](#installation) · [Configuration](#configuration) · [Security](#security--disclaimer)
 
 </div>
