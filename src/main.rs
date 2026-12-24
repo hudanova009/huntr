@@ -280,6 +280,11 @@ async fn main() -> Result<()> {
             }
             let state = bootstrap_runtime(&cfg)?;
             state.engine.resume_running_tasks();
+            {
+                // Finish any mandatory verification interrupted by a previous shutdown.
+                let eng = state.engine.clone();
+                tokio::spawn(async move { eng.resume_interrupted_verifications().await });
+            }
 
             if !no_proxy {
                 let proxy_mgr = state.traffic.clone();

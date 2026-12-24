@@ -137,6 +137,25 @@ impl Engine {
         }
     }
 
+    /// Finish any mandatory verification interrupted by a daemon restart. The stage
+    /// runs after a task is already `achieved`, so `resume_running_tasks` (which only
+    /// picks up `running` tasks) would otherwise leave it stuck forever.
+    pub async fn resume_interrupted_verifications(&self) {
+        let Ok(tasks) = self.db.list_tasks() else {
+            return;
+        };
+        for t in tasks {
+            if t.status == "achieved" && matches!(t.verification_status.as_str(), "pending" | "running") {
+                if t.verification_status == "running" {
+                    // Re-arm an interrupted run so run_verification_stage will execute it.
+                    let _ = self.db.set_task_verification(t.id, "pending", None);
+                }
+                tracing::info!("Resuming interrupted verification for task #{}", t.id);
+                self.run_verification_stage(t.id).await;
+            }
+        }
+    }
+
     pub fn wake_task(&self, exploration_id: i64) {
         if let Some(rt) = self.running.lock().unwrap().get(&exploration_id) {
             rt.wake.notify_one();
@@ -253,10 +272,6 @@ impl Engine {
                 break;
             };
             if matches!(task.status.as_str(), "achieved" | "failed" | "cancelled" | "paused") {
-                // Mandatory browser verification runs once when a scan completes.
-                if task.status == "achieved" && task.verification_status == "pending" {
-                    self.run_verification_stage(exploration_id).await;
-                }
                 break;
             }
             if !self.llm.has_configured_profile() {
@@ -400,6 +415,15 @@ impl Engine {
         for h in worker_handles {
             h.abort();
         }
+
+        // Workers are stopped — the verifier now exclusively owns the shared browser
+        // session. Mandatory verification runs once when a scan completed successfully.
+        if let Ok(Some(t)) = self.db.get_task(exploration_id) {
+            if t.status == "achieved" && t.verification_status == "pending" {
+                self.run_verification_stage(exploration_id).await;
+            }
+        }
+
         self.running.lock().unwrap().remove(&exploration_id);
         self.emit(exploration_id, "engine", "status", "Task loop stopped");
     }
@@ -981,6 +1005,20 @@ mod tests {
             .unwrap();
         // No LLM profile, no findings, no credentials -> deterministically skipped, never hangs.
         eng.run_verification_stage(task.id).await;
+        assert_eq!(db.get_task(task.id).unwrap().unwrap().verification_status, "skipped");
+    }
+
+    #[tokio::test]
+    async fn test_interrupted_verification_rearmed_on_resume() {
+        let (eng, db) = test_engine();
+        let task = db
+            .create_task("iv", "", "g", &[("domain".into(), "example.com".into())], true, false, false)
+            .unwrap();
+        db.update_task_status(task.id, "achieved").unwrap();
+        // Simulate a daemon crash mid-verification: status achieved, verification stuck "running".
+        db.set_task_verification(task.id, "running", None).unwrap();
+        eng.resume_interrupted_verifications().await;
+        // Must re-arm and drive it to a terminal state, never leave it stuck at "running".
         assert_eq!(db.get_task(task.id).unwrap().unwrap().verification_status, "skipped");
     }
 }
