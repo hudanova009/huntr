@@ -1,5 +1,5 @@
 use anyhow::{anyhow, Result};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -13,23 +13,26 @@ const MAX_READ_BYTES: usize = 4 * 1024 * 1024;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RawHeader {
+    #[serde(deserialize_with = "null_default")]
     pub name: String,
+    #[serde(default, deserialize_with = "null_default")]
     pub value: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RawHttpRequest {
-    #[serde(default = "default_method")]
+    #[serde(default = "default_method", deserialize_with = "null_method")]
     pub method: String,
+    #[serde(deserialize_with = "null_default")]
     pub url: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub headers: Vec<RawHeader>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub body: String,
     /// When set, sent verbatim on the wire (for HTTP request smuggling / ambiguous framing tests).
     #[serde(default)]
     pub raw_wire: Option<String>,
-    #[serde(default = "default_timeout_ms")]
+    #[serde(default = "default_timeout_ms", deserialize_with = "null_timeout_ms")]
     pub timeout_ms: u64,
 }
 
@@ -39,6 +42,33 @@ fn default_method() -> String {
 
 fn default_timeout_ms() -> u64 {
     10_000
+}
+
+/// Deserialize a value that may be JSON `null`, falling back to `T::default()`.
+/// LLM tool calls sometimes emit explicit nulls for optional fields; without this
+/// serde rejects them with "invalid type: null, expected a string".
+fn null_default<'de, D, T>(d: D) -> Result<T, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Default + Deserialize<'de>,
+{
+    Ok(Option::<T>::deserialize(d)?.unwrap_or_default())
+}
+
+/// Like `null_default` but a null/absent method falls back to "GET".
+fn null_method<'de, D>(d: D) -> Result<String, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Ok(Option::<String>::deserialize(d)?.unwrap_or_else(default_method))
+}
+
+/// Like `null_default` but a null timeout falls back to the standard timeout.
+fn null_timeout_ms<'de, D>(d: D) -> Result<u64, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Ok(Option::<u64>::deserialize(d)?.unwrap_or_else(default_timeout_ms))
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -359,4 +389,41 @@ pub async fn run_race_http(req: &RaceHttpRequest) -> Result<RaceHttpResult> {
         time_window_ms: burst_start.elapsed().as_millis() as u64,
         attempts,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn raw_http_request_tolerates_null_string_fields() {
+        // The LLM sometimes emits explicit nulls for optional fields. These must
+        // fall back to defaults instead of failing deserialization.
+        let v = json!({
+            "url": "http://example.test/",
+            "method": null,
+            "body": null,
+            "headers": null,
+            "timeout_ms": null,
+            "raw_wire": null
+        });
+        let req: RawHttpRequest = serde_json::from_value(v).expect("null fields should deserialize");
+        assert_eq!(req.method, "GET");
+        assert_eq!(req.body, "");
+        assert!(req.headers.is_empty());
+        assert_eq!(req.timeout_ms, 10_000);
+        assert!(req.raw_wire.is_none());
+    }
+
+    #[test]
+    fn raw_http_request_tolerates_null_header_value() {
+        let v = json!({
+            "url": "http://example.test/",
+            "headers": [{ "name": "X-Test", "value": null }]
+        });
+        let req: RawHttpRequest = serde_json::from_value(v).expect("null header value should deserialize");
+        assert_eq!(req.headers[0].name, "X-Test");
+        assert_eq!(req.headers[0].value, "");
+    }
 }
