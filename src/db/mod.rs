@@ -2946,4 +2946,15 @@ mod tests {
         assert_eq!(t.verification_status, "done");
         assert!(t.verified_at.is_some());
     }
+
+    #[test]
+    fn test_skill_11_seeds() {
+        let db = Database::open_in_memory(SecretBox::from_bytes([4u8; 32])).unwrap();
+        let n = db.seed_skills_from_dir(std::path::Path::new("skills")).unwrap();
+        assert!(n >= 11, "expected >=11 skills seeded, got {}", n);
+        let skills = db.list_skills().unwrap();
+        assert!(skills
+            .iter()
+            .any(|s| s.slug.contains("11") || s.name.to_lowercase().contains("verifikasi")));
+    }
 }
