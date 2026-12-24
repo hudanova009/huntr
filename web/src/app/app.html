@@ -105,3 +105,14 @@
     <router-outlet />
   </main>
 </div>
+
+<!-- Global toast host: shows HTTP errors (401/500/…) on any page -->
+<div class="toast-host">
+  @for (t of toastSvc.toasts(); track t.id) {
+    <div class="toast-item" [class.error]="t.kind === 'error'" [class.success]="t.kind === 'success'">
+      <span class="toast-ico">{{ t.kind === 'error' ? '⚠️' : t.kind === 'success' ? '✓' : 'ℹ️' }}</span>
+      <span class="toast-text">{{ t.text }}</span>
+      <button type="button" class="toast-close" (click)="toastSvc.dismiss(t.id)" aria-label="Tutup">×</button>
+    </div>
+  }
+</div>

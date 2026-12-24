@@ -251,7 +251,21 @@ export class Settings implements OnInit {
       this.model = 'gemma4:e2b-it-qat';
       this.apiKey = '';
     }
+    // When adding a NEW profile, keep the name unique so a second profile of
+    // the same provider (for failover) does not overwrite the first.
+    if (this.editingId() === null) {
+      this.name = this.uniqueProfileName(this.name);
+    }
     this.availableModels.set([]);
+  }
+
+  /** Returns `base` if unused, else `base-2`, `base-3`, … among existing profiles. */
+  private uniqueProfileName(base: string): string {
+    const taken = new Set(this.profiles().map((p) => p.name));
+    if (!taken.has(base)) return base;
+    let n = 2;
+    while (taken.has(`${base}-${n}`)) n++;
+    return `${base}-${n}`;
   }
 
   protected fetchModels(): void {
@@ -318,8 +332,20 @@ export class Settings implements OnInit {
   }
 
   protected saveLlm(): void {
+    const editId = this.editingId();
+    // For a NEW profile, never reuse an existing name — that would overwrite
+    // the other profile instead of adding one. Auto-suffix and tell the user.
+    let finalName = this.name.trim();
+    if (editId === null) {
+      const unique = this.uniqueProfileName(finalName);
+      if (unique !== finalName) {
+        this.statusMsg.set(`Nama '${finalName}' sudah dipakai — disimpan sebagai '${unique}'.`);
+        finalName = unique;
+        this.name = unique;
+      }
+    }
     const payload = {
-      name: this.name.trim(),
+      name: finalName,
       format: this.format,
       base_url: this.baseUrl.trim(),
       model: this.model.trim(),
@@ -327,7 +353,6 @@ export class Settings implements OnInit {
       priority: this.priority,
       is_default: this.isDefault,
     };
-    const editId = this.editingId();
     const req$ =
       editId !== null
         ? this.api.updateLlmProfile(editId, payload)

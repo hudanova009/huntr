@@ -1,6 +1,7 @@
 import { Component, OnInit, inject, signal } from '@angular/core';
 import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { AptiScanApi, HealthResponse } from './api/aptiscan-api';
+import { ToastService } from './core/toast.service';
 
 @Component({
   selector: 'app-root',
@@ -10,6 +11,7 @@ import { AptiScanApi, HealthResponse } from './api/aptiscan-api';
 })
 export class App implements OnInit {
   private readonly api = inject(AptiScanApi);
+  protected readonly toastSvc = inject(ToastService);
   protected readonly health = signal<HealthResponse | null>(null);
   protected readonly theme = signal<'dark' | 'light'>('dark');
 
