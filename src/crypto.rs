@@ -23,9 +23,9 @@ pub struct SecretBox {
 }
 
 impl SecretBox {
-    /// Load or initialize `secret.key` (env `APTISCAN_SECRET_KEY` / `ARTEX_SECRET_KEY` > `<key_dir>/secret.key` > generate new).
+    /// Load or initialize `secret.key` (env `HAVEN_SECRET_KEY` / `ARTEX_SECRET_KEY` > `<key_dir>/secret.key` > generate new).
     pub fn init(key_dir: &Path) -> Result<Self> {
-        if let Ok(raw) = env::var("APTISCAN_SECRET_KEY").or_else(|_| env::var("ARTEX_SECRET_KEY")) {
+        if let Ok(raw) = env::var("HAVEN_SECRET_KEY").or_else(|_| env::var("ARTEX_SECRET_KEY")) {
             if !raw.trim().is_empty() {
                 let key = parse_key32(&raw)?;
                 return Ok(Self { key });

@@ -988,7 +988,7 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let tmp = std::env::temp_dir().join(format!("aptiscan-eng-{}", nanos));
+        let tmp = std::env::temp_dir().join(format!("haven-eng-{}", nanos));
         let traffic = TrafficManager::new(db.clone(), tmp.join("blob"), tmp.join("ev")).unwrap();
         let egress = EgressGovernor::new(crate::egress::NoiseProfile::by_name("quiet", None));
         let oob = OobStore::new(None);

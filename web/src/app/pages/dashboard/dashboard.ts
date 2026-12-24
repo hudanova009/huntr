@@ -1,12 +1,12 @@
 import { Component, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import {
-  AptiScanApi,
+  HavenApi,
   EngineEvent,
   FindingRecord,
   HealthResponse,
   TaskRecord,
-} from '../../api/aptiscan-api';
+} from '../../api/haven-api';
 
 @Component({
   selector: 'app-dashboard',
@@ -14,7 +14,7 @@ import {
   templateUrl: './dashboard.html',
 })
 export class Dashboard implements OnInit, OnDestroy {
-  private readonly api = inject(AptiScanApi);
+  private readonly api = inject(HavenApi);
   protected readonly health = signal<HealthResponse | null>(null);
   protected readonly tasks = signal<TaskRecord[]>([]);
   protected readonly findings = signal<FindingRecord[]>([]);

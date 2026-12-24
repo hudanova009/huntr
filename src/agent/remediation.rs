@@ -4,7 +4,7 @@ use crate::ssh;
 use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
 
-const REMEDIATION_PROMPT: &str = r#"You are AptiScan's Senior Security Code Remediation Engineer.
+const REMEDIATION_PROMPT: &str = r#"You are HAVEN's Senior Security Code Remediation Engineer.
 A confirmed vulnerability was discovered on the target application. You have READ-ONLY SSH/SFTP access to the dev server's source code inside `app_root_path`.
 
 Your mission (complete in 2-5 turns):

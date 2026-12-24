@@ -1,0 +1,230 @@
+<div align="center">
+
+<img src="assets/haven-logo.svg" alt="HAVEN" width="128" height="128" />
+
+# HAVEN
+
+**Autonomous penetration testing that keeps its receipts.**
+
+*<strong>H</strong>udanova <strong>A</strong>utonomous <strong>V</strong>ulnerability <strong>EN</strong>gine*
+
+Self-hosted, multi-agent offensive security — written in Rust. A planner breaks a goal into intents, workers run real HTTP and browser tools, and every finding is pinned to the request and response that proves it.
+
+[![Release](https://img.shields.io/badge/release-v0.1.0-6C4BF5)](https://github.com/hudanova014/haven/releases)
+[![License](https://img.shields.io/badge/license-AGPL--3.0-6C4BF5)](LICENSE)
+[![Rust](https://img.shields.io/badge/Rust-stable-6C4BF5?logo=rust&logoColor=white)](https://www.rust-lang.org/)
+[![Angular](https://img.shields.io/badge/Angular-22-6C4BF5?logo=angular&logoColor=white)](https://angular.dev/)
+[![SQLite](https://img.shields.io/badge/SQLite-WAL-6C4BF5?logo=sqlite&logoColor=white)](https://www.sqlite.org/)
+[![Playwright](https://img.shields.io/badge/Playwright-sidecar-6C4BF5?logo=playwright&logoColor=white)](https://playwright.dev/)
+
+[Quick start](#quick-start) · [Screenshots](#screenshots) · [How it works](#how-it-works) · [Features](#features) · [Installation](#installation) · [Configuration](#configuration) · [Security](#security--disclaimer)
+
+</div>
+
+---
+
+HAVEN is a self-hosted, LLM-driven penetration testing platform. It is **not a chat wrapper around a scanner**. A planner decomposes an authorized goal into intents; autonomous workers execute real tools — raw HTTP, a recording proxy, and a live Playwright browser — against a target you own; and a mandatory verification stage re-opens every finding, logged back in as each test account, before it reaches the report.
+
+- **It explores, it doesn't chat.** Workers drive a real browser and real HTTP, harvest assets and endpoints, and follow the attack surface they discover.
+- **Two graphs, one audit trail.** An *asset graph* of what exists and an *exploration graph* of what was tried — so coverage and evidence are never guesswork.
+- **Findings with evidence.** Each finding is bound to the captured request/response that reproduces it. No proof, no finding.
+- **Verification is mandatory.** After the scan, the agent re-authenticates as every test account and re-checks each finding; unverifiable ones are flagged, not shipped.
+- **Model-agnostic and resilient.** A multi-LLM pool rotates across Groq, Gemini, OpenRouter, or local Ollama with a circuit breaker, so one provider going down doesn't stop the scan.
+
+---
+
+## Screenshots
+
+|  |  |
+| :---: | :---: |
+| **Operator dashboard** | **Start a scan** |
+| ![Operator dashboard](screenshots/dashboard.jpg) | ![Start a scan](screenshots/scans.jpg) |
+| **Mandatory verification stage** | **Model-agnostic AI engine** |
+| ![Verification](screenshots/verification.jpg) | ![AI engine](screenshots/ai-engine.jpg) |
+
+<details>
+<summary>More screenshots (OWASP skill modules)</summary>
+
+|  |
+| :---: |
+| **11 OWASP WSTG skill modules, toggleable** |
+| ![Skills](screenshots/skills.jpg) |
+
+</details>
+
+---
+
+## Quick start
+
+Build the single Rust binary and the Angular UI, then run the daemon:
+
+```bash
+# 1. Build the Angular operator UI
+cd web && npm install && npm run build && cd ..
+
+# 2. Build the release binary (bundles SQLite)
+cargo build --release
+
+# 3. Install the browser sidecar dependencies (uses your system Chrome/Edge)
+cd browser-agent && npm install && cd ..
+
+# 4. Generate a starter config, then serve
+./target/release/haven init-config
+./target/release/haven serve
+```
+
+Open **http://127.0.0.1:8787** and add an AI provider under **Pengaturan → AI Engine** (a free Groq or Gemini key works), then start your first scan.
+
+> **Authorization first.** Only ever point HAVEN at systems you own or are explicitly authorized to test. See [Security & disclaimer](#security--disclaimer).
+
+---
+
+## How it works
+
+### Dual-graph architecture: asset graph + exploration graph
+
+HAVEN keeps two separate graphs so that *what exists* and *what was tried* never blur together. The planner reads both to decide the next intent, and the report is built from the exploration graph's verified edges.
+
+```mermaid
+flowchart LR
+    G[Goal + authorized scope] --> P[Planner]
+    P -->|intents| W[Workers]
+    W -->|raw HTTP · proxy · Playwright| T[(Target)]
+    W --> AG[Asset graph<br/>endpoints · params · accounts]
+    W --> EG[Exploration graph<br/>attempts · evidence]
+    AG --> P
+    EG --> P
+    EG --> V[Verification stage]
+    V -->|re-login per account,<br/>re-open each finding| R[Report MD · CSV · JSON]
+```
+
+### The engine loop
+
+```mermaid
+sequenceDiagram
+    participant Planner
+    participant Worker
+    participant Interceptor
+    participant Target
+    participant DB as SQLite (WAL)
+    Planner->>Worker: dispatch intent
+    Worker->>Interceptor: proposed action (tool call)
+    Interceptor-->>Worker: allow / ask / deny (scope + budget)
+    Worker->>Target: raw_http / browser_navigate / bash_exec
+    Target-->>Worker: response (captured as evidence)
+    Worker->>DB: persist facts, assets, findings
+    Worker-->>Planner: outcome → next intent
+```
+
+### Durable by default
+
+State lives in an embedded **SQLite database in WAL mode** — tasks, the dual graph, captured traffic, the credential vault, and findings. If the daemon restarts mid-scan, running tasks and interrupted verifications **auto-resume** on boot.
+
+---
+
+## Features
+
+### Evidence, not chat logs
+
+- **Traffic-bound findings.** Every finding references the exact request and response captured by the recording proxy or the raw-HTTP tool.
+- **Live browser, recorded.** A Playwright sidecar drives real Chrome/Edge; the operator can watch it live, take over the session, or let the agent run.
+- **Reports in three formats.** Export any task as Markdown, CSV, or JSON — straight from the UI or `haven report`.
+
+### Control without slowing down
+
+- **Scope lock.** Workers may only touch addresses inside the authorized scope; everything else is denied at the interceptor.
+- **Approvals + Turbo.** Risky actions pause for approval by default; Turbo auto-approves in-scope *ask* rules while *deny* rules still block.
+- **Budgets + circuit breaker.** Per-task budgets and a multi-LLM circuit breaker keep a run from spiralling in cost or stalling on a dead provider.
+
+### Assets and coverage
+
+- **Asset graph.** Discovered endpoints, parameters, technologies, and test accounts, all first-class.
+- **11 OWASP WSTG skill modules.** Recon, config, auth/session, access control, injection/XSS, file/path, API, and business-logic playbooks — each toggleable.
+- **Test-account aware.** The agent manages its own test credentials and re-uses them for the verification pass.
+
+### Platform
+
+- **Single Rust binary.** Axum 0.8 API, Angular 22 UI served from disk, recording proxy, and the browser sidecar — one daemon.
+- **Encrypted secret vault.** API keys and captured credentials are sealed with **AES-256-GCM**; JWT-signed sessions for the panel.
+- **SSH remediation.** Patch a dev server over SSH and review the change as a GitLab-style red/green diff before applying.
+- **Pro Lab.** Raw-HTTP crafting and a race-condition / last-byte-sync harness for logic bugs.
+
+---
+
+## Installation
+
+> **Requirements:** a recent stable Rust toolchain, Node.js 18+ and npm, and a system Chrome or Edge install for the browser sidecar. No separate database or Chromium download is needed — SQLite is bundled and the sidecar reuses your installed browser.
+
+### Build from source
+
+```bash
+git clone https://github.com/hudanova014/haven.git
+cd haven
+
+# Angular UI → web/dist/web/browser
+cd web && npm install && npm run build && cd ..
+
+# Rust daemon → target/release/haven
+cargo build --release
+
+# Browser sidecar deps
+cd browser-agent && npm install && cd ..
+```
+
+### Run
+
+```bash
+./target/release/haven init-config          # writes haven.json
+./target/release/haven serve                # API+UI :8787, proxy :8788, sidecar :8789
+```
+
+### CLI
+
+| Command | Purpose |
+| --- | --- |
+| `haven serve` | Start the API, operator UI, recording proxy, and browser sidecar |
+| `haven init-config` | Generate a starter `haven.json` |
+| `haven new-task --title … --goal … --domain example.com` | Create an autonomous task from the CLI |
+| `haven add-llm --name … --format … --model …` | Add an LLM provider profile |
+| `haven report --task-id 1 --format md` | Export a task report (md · json · csv) |
+
+---
+
+## Configuration
+
+**Ports.** The daemon binds three loopback ports by default: `8787` (panel + API, serves the Angular UI), `8788` (recording HTTP proxy), and `8789` (Playwright browser sidecar). Override the first two with `--addr` / `--proxy-addr`, or disable the proxy with `--no-proxy`.
+
+**LLM providers.** Add providers in the UI (**Pengaturan → AI Engine**) or from the CLI. Supported formats: `openai` (OpenAI-compatible, e.g. Groq / OpenRouter), `anthropic`, `openai-responses`, and `ollama` (local, keyless). Add two or more profiles to get automatic **failover** — if one provider errors, the pool rotates to the next by priority.
+
+```bash
+# Example: a Groq profile as the default engine
+./target/release/haven add-llm \
+  --name groq-free \
+  --format openai \
+  --model openai/gpt-oss-120b \
+  --base-url https://api.groq.com/openai/v1 \
+  --api-key "$GROQ_API_KEY" \
+  --default
+```
+
+**Database.** An embedded SQLite file (WAL mode) created on first run; path is set in `haven.json`. Secrets are encrypted at rest with a key generated into the configured key directory.
+
+**Skills.** The 11 OWASP WSTG playbooks are seeded from the `skills/` directory on boot and can be edited, disabled, or extended from the UI.
+
+---
+
+## Security & disclaimer
+
+HAVEN is an **offensive security tool for authorized testing only.**
+
+- Use it exclusively against systems you own or have **explicit, written permission** to test. Unauthorized scanning or exploitation is illegal in most jurisdictions.
+- Scope lock, approvals, and deny rules are safety controls — not a licence to point the tool at third-party systems.
+- All processing is **self-hosted**; targets and captured traffic stay on your infrastructure. Review your chosen LLM provider's data policy before sending request/response evidence to a hosted model, or use local Ollama to keep everything offline.
+
+The authors accept no liability for misuse. You are responsible for operating within the law and your authorization.
+
+---
+
+## License
+
+Licensed under the **GNU Affero General Public License v3.0 or later** (AGPL-3.0-or-later). See [LICENSE](LICENSE).

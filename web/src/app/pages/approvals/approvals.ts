@@ -1,6 +1,6 @@
 import { Component, OnInit, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { AptiScanApi, InterceptRule, PendingApproval } from '../../api/aptiscan-api';
+import { HavenApi, InterceptRule, PendingApproval } from '../../api/haven-api';
 
 @Component({
   selector: 'app-approvals',
@@ -8,7 +8,7 @@ import { AptiScanApi, InterceptRule, PendingApproval } from '../../api/aptiscan-
   templateUrl: './approvals.html',
 })
 export class Approvals implements OnInit {
-  private readonly api = inject(AptiScanApi);
+  private readonly api = inject(HavenApi);
   protected readonly pending = signal<PendingApproval[]>([]);
   protected readonly rules = signal<InterceptRule[]>([]);
   protected readonly statusMsg = signal('');

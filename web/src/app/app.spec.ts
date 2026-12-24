@@ -17,10 +17,10 @@ describe('App', () => {
     expect(app).toBeTruthy();
   });
 
-  it('should render AptiScan brand title', async () => {
+  it('should render HAVEN brand title', async () => {
     const fixture = TestBed.createComponent(App);
     await fixture.whenStable();
     const compiled = fixture.nativeElement as HTMLElement;
-    expect(compiled.querySelector('.brand-title')?.textContent).toContain('AptiScan');
+    expect(compiled.querySelector('.brand-title')?.textContent).toContain('HAVEN');
   });
 });

@@ -121,7 +121,7 @@ impl Default for AppConfig {
 }
 
 impl AppConfig {
-    /// Resolve configuration: file (`APTISCAN_CONFIG` or `./aptiscan.json`) overridden by `APTISCAN_*` / `ARTEX_*` env vars.
+    /// Resolve configuration: file (`HAVEN_CONFIG` or `./haven.json`) overridden by `HAVEN_*` / `ARTEX_*` env vars.
     pub fn load(config_path: Option<&Path>) -> Result<Self> {
         let mut cfg = if let Some(p) = config_path {
             if p.exists() {
@@ -133,11 +133,11 @@ impl AppConfig {
                 AppConfig::default()
             }
         } else {
-            let env_path = env::var("APTISCAN_CONFIG")
+            let env_path = env::var("HAVEN_CONFIG")
                 .or_else(|_| env::var("ARTEX_CONFIG"))
                 .ok()
                 .map(PathBuf::from)
-                .unwrap_or_else(|| PathBuf::from("aptiscan.json"));
+                .unwrap_or_else(|| PathBuf::from("haven.json"));
             if env_path.exists() {
                 let raw = fs::read_to_string(&env_path)
                     .with_context(|| format!("failed to read config file {}", env_path.display()))?;
@@ -148,56 +148,56 @@ impl AppConfig {
             }
         };
 
-        // Environment overrides (supports both APTISCAN_* and ARTEX_* for drop-in compatibility)
-        if let Some(v) = env_any(&["APTISCAN_ADDR", "ARTEX_ADDR"]) {
+        // Environment overrides (supports both HAVEN_* and ARTEX_* for drop-in compatibility)
+        if let Some(v) = env_any(&["HAVEN_ADDR", "ARTEX_ADDR"]) {
             cfg.listen_addr = v;
         }
-        if let Some(v) = env_any(&["APTISCAN_PROXY_ADDR", "ARTEX_PROXY_ADDR"]) {
+        if let Some(v) = env_any(&["HAVEN_PROXY_ADDR", "ARTEX_PROXY_ADDR"]) {
             cfg.proxy_addr = v;
         }
-        if let Some(v) = env_any(&["APTISCAN_DATA_DIR", "ARTEX_DATA_DIR"]) {
+        if let Some(v) = env_any(&["HAVEN_DATA_DIR", "ARTEX_DATA_DIR"]) {
             cfg.data_dir = v;
         }
-        if let Some(v) = env_any(&["APTISCAN_KEY_DIR", "ARTEX_JWT_KEY_DIR"]) {
+        if let Some(v) = env_any(&["HAVEN_KEY_DIR", "ARTEX_JWT_KEY_DIR"]) {
             cfg.key_dir = v;
         }
-        if let Some(v) = env_any(&["APTISCAN_WORKERS", "ARTEX_WORKERS"]) {
+        if let Some(v) = env_any(&["HAVEN_WORKERS", "ARTEX_WORKERS"]) {
             if let Ok(n) = v.parse::<usize>() {
                 if n > 0 {
                     cfg.worker_concurrency = n;
                 }
             }
         }
-        if let Some(v) = env_any(&["APTISCAN_NOISE_PROFILE", "ARTEX_NOISE_PROFILE"]) {
+        if let Some(v) = env_any(&["HAVEN_NOISE_PROFILE", "ARTEX_NOISE_PROFILE"]) {
             cfg.noise_profile = v;
         }
-        if let Some(v) = env_any(&["APTISCAN_UNTRUSTED_BOUNDARY", "ARTEX_UNTRUSTED_BOUNDARY"]) {
+        if let Some(v) = env_any(&["HAVEN_UNTRUSTED_BOUNDARY", "ARTEX_UNTRUSTED_BOUNDARY"]) {
             cfg.untrusted_boundary = !matches!(
                 v.to_lowercase().as_str(),
                 "0" | "false" | "off" | "no"
             );
         }
-        if let Some(v) = env_any(&["APTISCAN_OOB_HTTP_ADDR", "ARTEX_OOB_HTTP_ADDR"]) {
+        if let Some(v) = env_any(&["HAVEN_OOB_HTTP_ADDR", "ARTEX_OOB_HTTP_ADDR"]) {
             cfg.oob_addr = Some(v);
         }
-        if let Some(v) = env_any(&["APTISCAN_OOB_PUBLIC_BASE_URL", "ARTEX_OOB_PUBLIC_BASE_URL"]) {
+        if let Some(v) = env_any(&["HAVEN_OOB_PUBLIC_BASE_URL", "ARTEX_OOB_PUBLIC_BASE_URL"]) {
             cfg.oob_public_url = Some(v);
         }
-        if let Some(v) = env_any(&["APTISCAN_TARGET_USER_AGENT", "ARTEX_TARGET_USER_AGENT"]) {
+        if let Some(v) = env_any(&["HAVEN_TARGET_USER_AGENT", "ARTEX_TARGET_USER_AGENT"]) {
             cfg.target_user_agent = Some(v);
         }
 
         // LLM overrides
-        if let Some(v) = env_any(&["APTISCAN_LLM_PROVIDER", "ARTEX_LLM_PROVIDER"]) {
+        if let Some(v) = env_any(&["HAVEN_LLM_PROVIDER", "ARTEX_LLM_PROVIDER"]) {
             cfg.llm.provider = Some(v);
         }
-        if let Some(v) = env_any(&["APTISCAN_LLM_MODEL", "ARTEX_LLM_MODEL"]) {
+        if let Some(v) = env_any(&["HAVEN_LLM_MODEL", "ARTEX_LLM_MODEL"]) {
             cfg.llm.model = Some(v);
         }
-        if let Some(v) = env_any(&["APTISCAN_LLM_BASE_URL", "ARTEX_LLM_BASE_URL"]) {
+        if let Some(v) = env_any(&["HAVEN_LLM_BASE_URL", "ARTEX_LLM_BASE_URL"]) {
             cfg.llm.base_url = Some(v);
         }
-        if let Some(v) = env_any(&["APTISCAN_LLM_API_KEY", "ARTEX_LLM_API_KEY"]) {
+        if let Some(v) = env_any(&["HAVEN_LLM_API_KEY", "ARTEX_LLM_API_KEY"]) {
             cfg.llm.api_key = Some(v);
         } else if cfg.llm.api_key.is_none() {
             if let Ok(k) = env::var("ANTHROPIC_API_KEY") {
@@ -216,53 +216,53 @@ impl AppConfig {
                 }
             }
         }
-        if let Some(v) = env_any(&["APTISCAN_LLM_PROXY", "ARTEX_LLM_PROXY"]) {
+        if let Some(v) = env_any(&["HAVEN_LLM_PROXY", "ARTEX_LLM_PROXY"]) {
             cfg.llm.proxy = Some(v);
         }
 
         // Budgets
-        if let Some(v) = env_any(&["APTISCAN_TASK_BUDGET_TOKENS", "ARTEX_TASK_BUDGET_TOKENS"]) {
+        if let Some(v) = env_any(&["HAVEN_TASK_BUDGET_TOKENS", "ARTEX_TASK_BUDGET_TOKENS"]) {
             if let Ok(n) = v.parse() {
                 cfg.budgets.task_tokens = n;
             }
         }
-        if let Some(v) = env_any(&["APTISCAN_TASK_BUDGET_TURNS", "ARTEX_TASK_BUDGET_TURNS"]) {
+        if let Some(v) = env_any(&["HAVEN_TASK_BUDGET_TURNS", "ARTEX_TASK_BUDGET_TURNS"]) {
             if let Ok(n) = v.parse() {
                 cfg.budgets.task_turns = n;
             }
         }
         if let Some(v) = env_any(&[
-            "APTISCAN_TASK_BUDGET_COST",
+            "HAVEN_TASK_BUDGET_COST",
             "ARTEX_TASK_BUDGET_COST",
-            "APTISCAN_TASK_BUDGET_USD",
+            "HAVEN_TASK_BUDGET_USD",
             "ARTEX_TASK_BUDGET_USD",
         ]) {
             cfg.budgets.task_cost_usd = Some(v);
         }
-        if let Some(v) = env_any(&["APTISCAN_INTENT_BUDGET_TOKENS", "ARTEX_INTENT_BUDGET_TOKENS"]) {
+        if let Some(v) = env_any(&["HAVEN_INTENT_BUDGET_TOKENS", "ARTEX_INTENT_BUDGET_TOKENS"]) {
             if let Ok(n) = v.parse() {
                 cfg.budgets.intent_tokens = n;
             }
         }
-        if let Some(v) = env_any(&["APTISCAN_INTENT_BUDGET_TURNS", "ARTEX_INTENT_BUDGET_TURNS"]) {
+        if let Some(v) = env_any(&["HAVEN_INTENT_BUDGET_TURNS", "ARTEX_INTENT_BUDGET_TURNS"]) {
             if let Ok(n) = v.parse() {
                 cfg.budgets.intent_turns = n;
             }
         }
         if let Some(v) = env_any(&[
-            "APTISCAN_INTENT_BUDGET_COST",
+            "HAVEN_INTENT_BUDGET_COST",
             "ARTEX_INTENT_BUDGET_COST",
-            "APTISCAN_INTENT_BUDGET_USD",
+            "HAVEN_INTENT_BUDGET_USD",
             "ARTEX_INTENT_BUDGET_USD",
         ]) {
             cfg.budgets.intent_cost_usd = Some(v);
         }
-        if let Some(v) = env_any(&["APTISCAN_BUDGET_VERIFICATION_TOKENS", "ARTEX_BUDGET_VERIFICATION_TOKENS"]) {
+        if let Some(v) = env_any(&["HAVEN_BUDGET_VERIFICATION_TOKENS", "ARTEX_BUDGET_VERIFICATION_TOKENS"]) {
             if let Ok(n) = v.parse() {
                 cfg.budgets.verification_tokens = n;
             }
         }
-        if let Some(v) = env_any(&["APTISCAN_BUDGET_VERIFICATION_TURNS", "ARTEX_BUDGET_VERIFICATION_TURNS"]) {
+        if let Some(v) = env_any(&["HAVEN_BUDGET_VERIFICATION_TURNS", "ARTEX_BUDGET_VERIFICATION_TURNS"]) {
             if let Ok(n) = v.parse() {
                 cfg.budgets.verification_turns = n;
             }
@@ -272,7 +272,7 @@ impl AppConfig {
     }
 
     pub fn db_path(&self) -> PathBuf {
-        PathBuf::from(&self.data_dir).join("aptiscan.db")
+        PathBuf::from(&self.data_dir).join("haven.db")
     }
 
     pub fn traffic_blob_dir(&self) -> PathBuf {

@@ -3,7 +3,7 @@ import { Component, OnDestroy, OnInit, computed, inject, signal } from '@angular
 import { FormsModule } from '@angular/forms';
 import {
   ActivityRecord,
-  AptiScanApi,
+  HavenApi,
   BrowserState,
   ExplorationNode,
   FindingVerification,
@@ -12,7 +12,7 @@ import {
   TaskCredential,
   TaskProgress,
   TaskRecord,
-} from '../../api/aptiscan-api';
+} from '../../api/haven-api';
 
 export interface GoalTemplate {
   id: string;
@@ -96,7 +96,7 @@ const GOAL_TEMPLATES: GoalTemplate[] = [
   templateUrl: './tasks.html',
 })
 export class Tasks implements OnInit, OnDestroy {
-  protected readonly api = inject(AptiScanApi);
+  protected readonly api = inject(HavenApi);
   protected readonly goalTemplates = GOAL_TEMPLATES;
   protected selectedTemplateId = 'web-owasp';
 

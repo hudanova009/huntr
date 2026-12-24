@@ -254,7 +254,7 @@ export interface EngineEvent {
 }
 
 @Injectable({ providedIn: 'root' })
-export class AptiScanApi {
+export class HavenApi {
   private readonly http = inject(HttpClient);
   private readonly baseUrl =
     typeof window !== 'undefined' && window.location.port === '4200'

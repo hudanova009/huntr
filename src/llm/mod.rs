@@ -67,7 +67,7 @@ pub struct LlmPool {
 impl LlmPool {
     pub fn new(db: Database) -> Result<Self> {
         let client = Client::builder()
-            .user_agent("AptiScan/0.1")
+            .user_agent("HAVEN/0.1")
             .timeout(Duration::from_secs(120))
             .build()?;
         Ok(Self {

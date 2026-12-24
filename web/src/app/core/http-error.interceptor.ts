@@ -31,7 +31,7 @@ export const httpErrorInterceptor: HttpInterceptorFn = (req, next) => {
   return next(req).pipe(
     catchError((err: HttpErrorResponse) => {
       if (err.status === 0) {
-        toast.error('Tidak dapat terhubung ke server AptiScan.');
+        toast.error('Tidak dapat terhubung ke server HAVEN.');
       } else {
         toast.error(`HTTP ${err.status}: ${extractMessage(err)}`);
       }

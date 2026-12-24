@@ -34,12 +34,12 @@ use tracing_subscriber::EnvFilter;
 
 #[derive(Parser)]
 #[command(
-    name = "aptiscan",
+    name = "haven",
     version,
-    about = "AptiScan — Autonomous multi-agent penetration testing platform written in Rust (ARTEX alternative)"
+    about = "HAVEN — Autonomous multi-agent penetration testing platform written in Rust (ARTEX alternative)"
 )]
 struct Cli {
-    /// Optional path to JSON config file (default: ./aptiscan.json)
+    /// Optional path to JSON config file (default: ./haven.json)
     #[arg(short, long, global = true)]
     config: Option<PathBuf>,
 
@@ -49,7 +49,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
-    /// Start the AptiScan web API, Angular UI server, recording proxy, and optional OOB listener
+    /// Start the HAVEN web API, Angular UI server, recording proxy, and optional OOB listener
     Serve {
         /// Override HTTP listen address (default 127.0.0.1:8787)
         #[arg(long)]
@@ -64,9 +64,9 @@ enum Commands {
         #[arg(long)]
         ui_dir: Option<PathBuf>,
     },
-    /// Generate a starter aptiscan.json configuration file
+    /// Generate a starter haven.json configuration file
     InitConfig {
-        #[arg(long, default_value = "aptiscan.json")]
+        #[arg(long, default_value = "haven.json")]
         output: PathBuf,
     },
     /// Create a new autonomous pentest task from the CLI
@@ -316,7 +316,7 @@ async fn main() -> Result<()> {
             });
 
             tracing::info!(
-                "AptiScan ready — Panel/API: http://{} | Proxy: http://{} | Boundary: {} | Noise: {}",
+                "HAVEN ready — Panel/API: http://{} | Proxy: http://{} | Boundary: {} | Noise: {}",
                 cfg.listen_addr,
                 cfg.proxy_addr,
                 cfg.untrusted_boundary,

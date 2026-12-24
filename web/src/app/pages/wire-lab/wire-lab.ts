@@ -1,7 +1,7 @@
 import { JsonPipe } from '@angular/common';
 import { Component, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { AptiScanApi } from '../../api/aptiscan-api';
+import { HavenApi } from '../../api/haven-api';
 
 @Component({
   selector: 'app-wire-lab',
@@ -9,10 +9,10 @@ import { AptiScanApi } from '../../api/aptiscan-api';
   templateUrl: './wire-lab.html',
 })
 export class WireLab {
-  private readonly api = inject(AptiScanApi);
+  private readonly api = inject(HavenApi);
   protected method = 'GET';
   protected url = 'http://example.com/';
-  protected headersText = 'User-Agent: AptiScan-WireLab/0.1';
+  protected headersText = 'User-Agent: HAVEN-WireLab/0.1';
   protected body = '';
   protected rawWire = '';
   protected raceCount = 5;

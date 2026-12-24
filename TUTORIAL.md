@@ -1,9 +1,9 @@
-# Tutorial Lengkap & Bedah Arsitektur: ARTEX (Go) → AptiScan (Rust + Angular 22)
+# Tutorial Lengkap & Bedah Arsitektur: ARTEX (Go) → HAVEN (Rust + Angular 22)
 
 Dokumen ini berisi:
 1. **Bedah Mendalam Arsitektur `baarai/artex`** (hasil analisis langsung dari repositori `artex/`).
-2. **Perbandingan ARTEX (Go + Next.js) vs AptiScan (Rust + Angular 22)**.
-3. **Panduan Instalasi, Konfigurasi, dan Tutorial Penggunaan AptiScan langkah demi langkah**.
+2. **Perbandingan ARTEX (Go + Next.js) vs HAVEN (Rust + Angular 22)**.
+3. **Panduan Instalasi, Konfigurasi, dan Tutorial Penggunaan HAVEN langkah demi langkah**.
 
 ---
 
@@ -48,9 +48,9 @@ Graph Change (debounced) ──▶ Planner (memeriksa overview, coverage, stagna
 
 ---
 
-## 2. Perbandingan ARTEX (Go) vs AptiScan (Rust + Angular 22)
+## 2. Perbandingan ARTEX (Go) vs HAVEN (Rust + Angular 22)
 
-| Aspek | ARTEX (Upstream) | AptiScan (Rewrite) |
+| Aspek | ARTEX (Upstream) | HAVEN (Rewrite) |
 | --- | --- | --- |
 | **Backend** | Go (~440k LOC) | **Rust (Tokio + Axum 0.8)** |
 | **Frontend** | Next.js 16 + React 19 | **Angular 22.3** (2025 style guide tanpa `.component`, Zoneless, Signals, `@if`/`@for`) |
@@ -71,11 +71,11 @@ Graph Change (debounced) ──▶ Planner (memeriksa overview, coverage, stagna
 .
 ├── artex/                   # Repo asli baarai/artex (referensi Go + Next.js)
 ├── TUTORIAL.md              # Panduan & bedah arsitektur ini
-└── aptiscan/                # Implementasi Rust + Angular 22
+└── haven/                # Implementasi Rust + Angular 22
     ├── Cargo.toml
     ├── src/
     │   ├── main.rs          # CLI (serve, init-config, new-task, add-llm, report)
-    │   ├── config.rs        # Loader aptiscan.json + env + fail-closed DSN redactor
+    │   ├── config.rs        # Loader haven.json + env + fail-closed DSN redactor
     │   ├── crypto.rs        # AES-256-GCM (AAD) + HS256 JWT
     │   ├── db/mod.rs        # Dual-Graph SQLite WAL persistence
     │   ├── llm/mod.rs       # Multi-provider LLM Pool (Anthropic/OpenAI/Responses/Ollama)
@@ -90,7 +90,7 @@ Graph Change (debounced) ──▶ Planner (memeriksa overview, coverage, stagna
     └── web/                 # Frontend Angular 22 (tanpa .component suffix)
         └── src/app/
             ├── app.ts / app.html / app.css
-            ├── api/aptiscan-api.ts
+            ├── api/haven-api.ts
             └── pages/
                 ├── dashboard/    (dashboard.ts, dashboard.html)
                 ├── tasks/        (tasks.ts, tasks.html)
@@ -111,43 +111,43 @@ Pastikan sudah terpasang:
 
 ### Langkah 1 — Build Frontend Angular 22 (Produksi)
 ```powershell
-cd aptiscan\web
+cd haven\web
 npm install
 npm run build
 ```
-Output produksi akan terbentuk di `aptiscan/web/dist/web/browser/` yang otomatis dilayani oleh server Rust!
+Output produksi akan terbentuk di `haven/web/dist/web/browser/` yang otomatis dilayani oleh server Rust!
 
 ### Langkah 2 — Build & Test Backend Rust
 ```powershell
-cd aptiscan
+cd haven
 cargo test
 cargo build --release
 ```
-Binary tunggal akan tersedia di `aptiscan/target/release/aptiscan.exe` (atau `./target/release/aptiscan` di Linux/macOS).
+Binary tunggal akan tersedia di `haven/target/release/haven.exe` (atau `./target/release/haven` di Linux/macOS).
 
 ---
 
 ## 5. Tutorial Penggunaan Langkah demi Langkah
 
 ### Mode A — Menjalankan Full-Stack Satu Server (Direkomendasikan)
-Jalankan dari folder `aptiscan/`:
+Jalankan dari folder `haven/`:
 ```powershell
 cargo run --release -- serve
 ```
-AptiScan akan langsung menjalankan:
+HAVEN akan langsung menjalankan:
 - **Web Panel Angular 22 + REST API**: `http://127.0.0.1:8787`
 - **Recording HTTP Proxy**: `http://127.0.0.1:8788`
-- **SQLite Database + Enkripsi Kunci**: otomatis dibuat di `./data/aptiscan.db` dan `./keys/secret.key`
+- **SQLite Database + Enkripsi Kunci**: otomatis dibuat di `./data/haven.db` dan `./keys/secret.key`
 
 ### Mode B — Mode Development (Hot-Reload Angular + Rust)
 Terminal 1 (Rust API + Proxy):
 ```powershell
-cd aptiscan
+cd haven
 cargo run -- serve
 ```
 Terminal 2 (Angular 22 Dev Server di port `4200`, otomatis mengarah ke Rust API `:8787`):
 ```powershell
-cd aptiscan\web
+cd haven\web
 npm start
 ```
 Buka browser ke `http://localhost:4200`.
@@ -185,9 +185,9 @@ $env:OPENAI_API_KEY="sk-..."
 # atau
 $env:ANTHROPIC_API_KEY="sk-ant-..."
 # atau Ollama
-$env:APTISCAN_LLM_PROVIDER="ollama"
-$env:APTISCAN_LLM_MODEL="qwen2.5-coder:14b"
-$env:APTISCAN_LLM_BASE_URL="http://127.0.0.1:11434/v1"
+$env:HAVEN_LLM_PROVIDER="ollama"
+$env:HAVEN_LLM_MODEL="qwen2.5-coder:14b"
+$env:HAVEN_LLM_BASE_URL="http://127.0.0.1:11434/v1"
 ```
 
 ---
@@ -246,8 +246,8 @@ Buka menu **Tasks & Dual-Graph**:
 ### Langkah 6: Mengaktifkan OOB Callback Listener (Blind SSRF / XXE / RCE)
 Jika Anda memiliki alamat/IP yang dapat dijangkau target:
 ```powershell
-$env:APTISCAN_OOB_HTTP_ADDR="0.0.0.0:9000"
-$env:APTISCAN_OOB_PUBLIC_BASE_URL="http://your-public-ip:9000"
+$env:HAVEN_OOB_HTTP_ADDR="0.0.0.0:9000"
+$env:HAVEN_OOB_PUBLIC_BASE_URL="http://your-public-ip:9000"
 cargo run --release -- serve
 ```
 Worker akan otomatis memiliki tool `oob_allocate` (membuat URL unik `/cb/oob_<hex>` terisolasi per task) dan `oob_poll` untuk memeriksa callback masuk.
@@ -269,44 +269,44 @@ Worker akan otomatis memiliki tool `oob_allocate` (membuat URL unik `/cb/oob_<he
 
 | Variable | Default | Fungsi |
 | --- | --- | --- |
-| `APTISCAN_ADDR` | `127.0.0.1:8787` | Alamat server REST API & UI Angular |
-| `APTISCAN_PROXY_ADDR` | `127.0.0.1:8788` | Alamat Recording HTTP Proxy |
-| `APTISCAN_DATA_DIR` | `./data` | Direktori SQLite & blob traffic/evidence |
-| `APTISCAN_KEY_DIR` | `./keys` | Direktori `secret.key` (AES-256-GCM) & `jwt.key` |
-| `APTISCAN_SECRET_KEY` | *(auto-generate)* | Kunci master 32-byte (hex/base64) |
-| `APTISCAN_WORKERS` | `3` | Jumlah worker paralel per task |
-| `APTISCAN_NOISE_PROFILE` | `off` | `off`, `quiet`, `balanced`, `aggressive` |
-| `APTISCAN_UNTRUSTED_BOUNDARY` | `true` | `0`/`false` untuk menonaktifkan tag nonce |
-| `APTISCAN_TASK_BUDGET_TOKENS` | `0` (unlimited) | Batas total token per task |
-| `APTISCAN_TASK_BUDGET_TURNS` | `0` (unlimited) | Batas total LLM turn per task |
-| `APTISCAN_INTENT_BUDGET_TURNS` | `0` (unlimited) | Batas turn per worker intent |
-| `APTISCAN_OOB_HTTP_ADDR` | *(off)* | Alamat bind listener OOB (misal `0.0.0.0:9000`) |
-| `APTISCAN_OOB_PUBLIC_BASE_URL` | *(off)* | URL publik callback OOB |
+| `HAVEN_ADDR` | `127.0.0.1:8787` | Alamat server REST API & UI Angular |
+| `HAVEN_PROXY_ADDR` | `127.0.0.1:8788` | Alamat Recording HTTP Proxy |
+| `HAVEN_DATA_DIR` | `./data` | Direktori SQLite & blob traffic/evidence |
+| `HAVEN_KEY_DIR` | `./keys` | Direktori `secret.key` (AES-256-GCM) & `jwt.key` |
+| `HAVEN_SECRET_KEY` | *(auto-generate)* | Kunci master 32-byte (hex/base64) |
+| `HAVEN_WORKERS` | `3` | Jumlah worker paralel per task |
+| `HAVEN_NOISE_PROFILE` | `off` | `off`, `quiet`, `balanced`, `aggressive` |
+| `HAVEN_UNTRUSTED_BOUNDARY` | `true` | `0`/`false` untuk menonaktifkan tag nonce |
+| `HAVEN_TASK_BUDGET_TOKENS` | `0` (unlimited) | Batas total token per task |
+| `HAVEN_TASK_BUDGET_TURNS` | `0` (unlimited) | Batas total LLM turn per task |
+| `HAVEN_INTENT_BUDGET_TURNS` | `0` (unlimited) | Batas turn per worker intent |
+| `HAVEN_OOB_HTTP_ADDR` | *(off)* | Alamat bind listener OOB (misal `0.0.0.0:9000`) |
+| `HAVEN_OOB_PUBLIC_BASE_URL` | *(off)* | URL publik callback OOB |
 
-> **Peringatan Etika & Legal**: Gunakan AptiScan **hanya** pada sistem, jaringan, dan aplikasi yang Anda miliki atau memiliki izin tertulis resmi untuk diuji (*authorized penetration testing*).
+> **Peringatan Etika & Legal**: Gunakan HAVEN **hanya** pada sistem, jaringan, dan aplikasi yang Anda miliki atau memiliki izin tertulis resmi untuk diuji (*authorized penetration testing*).
 
 
 ---
 
-## 9. Fitur Baru AptiScan v2 (Enterprise Pentest + Greybox Code Patch)
+## 9. Fitur Baru HAVEN v2 (Enterprise Pentest + Greybox Code Patch)
 
-AptiScan v2 melengkapi engine dengan 6 modul utama untuk audit aplikasi nyata (termasuk aplikasi SPA Angular/React/Vue dan standar audit OWASP WSTG v4.2 / BSSN):
+HAVEN v2 melengkapi engine dengan 6 modul utama untuk audit aplikasi nyata (termasuk aplikasi SPA Angular/React/Vue dan standar audit OWASP WSTG v4.2 / BSSN):
 
 1. **📚 Standard OWASP WSTG v4.2 / BSSN Skills + Custom Skills Manager**
-   - 10 modul playbook standar otomatis dimuat dari folder `aptiscan/skills/` ke SQLite saat startup (`01-recon-info-gathering.md` hingga `10-cryptography-wire.md`).
+   - 10 modul playbook standar otomatis dimuat dari folder `haven/skills/` ke SQLite saat startup (`01-recon-info-gathering.md` hingga `10-cryptography-wire.md`).
    - Buka menu **Skills & Setup → 📚 Skills & Playbooks** untuk mengaktifkan/menonaktifkan modul, mengedit checklist Markdown, atau menambahkan **Custom Skill** mandiri sesuai standar aplikasi internal Anda.
 2. **🔑 Multi-Role Test Credentials Vault & Access Control Matrix (`identity_diff`)**
    - Buka **Scans & Browser → Pilih Scan → Tab 🔑 Test Accounts**.
    - Tambahkan akun uji multi-role (misal: `Admin`, `Operator`, `User A`, `User B`) dengan username/password, Bearer token, atau session cookie — seluruh rahasia terenkripsi **AES-256-GCM**.
    - Gunakan **Uji Access Control Matrix (Identity Diff)** untuk mengetes 1 endpoint sekaligus sebagai `Guest` + semua Role terdaftar guna mendeteksi IDOR/BOLA/BFLA secara deterministik.
 3. **🖥️ Autonomous Playwright / Chromium Browser Agent + Live View & Take-Over**
-   - Dijalankan otomatis oleh sidecar `aptiscan/browser-agent/server.mjs` (menggunakan Chrome/Edge yang sudah terpasang).
+   - Dijalankan otomatis oleh sidecar `haven/browser-agent/server.mjs` (menggunakan Chrome/Edge yang sudah terpasang).
    - Buka **Scans & Browser → Tab 🖥️ Live Browser** untuk melihat screenshot layar Chromium secara real-time, riwayat aksi klik/ketik AI, daftar XHR/Fetch API yang otomatis tertangkap, serta tombol **✋ Pause / Take-Over** bila Anda ingin mengambil alih browser sementara (misal untuk melewati login OTP/SSO).
 4. **🔌 Dev Server SSH Greybox Scanner + GitLab-Style Red/Green Diff + 1-Klik Fix**
    - Buka **Scans & Browser → Tab 🔌 Dev Server SSH** untuk memasukkan Host, Port, Username, Password / Private Key (terenkripsi AES-256-GCM), dan `app_root_path` (Path Jail ketat — traversal `..` diblokir di level Rust).
    - Setelah temuan muncul di **Results & Patches → 🛡️ Findings & Code Patches**, klik **🔧 Analisis Kode & Buat Patch (SSH)**.
    - Review **GitLab-Style Diff** (baris lama berlatar **merah**, baris perbaikan berlatar **hijau**), lalu klik:
-     - **✅ Accept & Apply**: membuat backup otomatis `*.aptiscan.bak` (dan opsional git branch `aptiscan/fix-*`) lalu menulis perbaikan.
+     - **✅ Accept & Apply**: membuat backup otomatis `*.haven.bak` (dan opsional git branch `haven/fix-*`) lalu menulis perbaikan.
      - **🧪 Auto-Retest**: memutar ulang traffic PoC untuk memverifikasi celah sudah tertutup.
      - **↩ Rollback**: mengembalikan file ke versi asli kapan saja.
 5. **📊 Real-Time Scan Progress (`0%–100%`) & Fase Audit**

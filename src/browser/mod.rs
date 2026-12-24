@@ -78,7 +78,7 @@ impl BrowserClient {
         let mut cmd = Command::new("node");
         cmd.arg("server.mjs")
             .current_dir(&self.sidecar_dir)
-            .env("APTISCAN_BROWSER_PORT", self.port.to_string())
+            .env("HAVEN_BROWSER_PORT", self.port.to_string())
             .stdout(Stdio::null())
             .stderr(Stdio::piped());
         let mut child = cmd
@@ -229,7 +229,7 @@ mod tests {
     async fn ensure_running_reports_missing_dependencies() {
         // sidecar_dir has server.mjs but no node_modules → the error must name
         // the missing dependencies and how to fix, not just "did not become ready".
-        let dir = std::env::temp_dir().join(format!("aptiscan-browser-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("haven-browser-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("server.mjs"), "// stub").unwrap();
         // Make sure there is no node_modules.

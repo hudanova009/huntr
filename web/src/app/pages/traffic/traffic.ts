@@ -1,6 +1,6 @@
 import { Component, OnInit, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { AptiScanApi, TrafficExchange } from '../../api/aptiscan-api';
+import { HavenApi, TrafficExchange } from '../../api/haven-api';
 
 @Component({
   selector: 'app-traffic',
@@ -8,7 +8,7 @@ import { AptiScanApi, TrafficExchange } from '../../api/aptiscan-api';
   templateUrl: './traffic.html',
 })
 export class Traffic implements OnInit {
-  private readonly api = inject(AptiScanApi);
+  private readonly api = inject(HavenApi);
   protected readonly exchanges = signal<TrafficExchange[]>([]);
   protected readonly selected = signal<{
     exchange: TrafficExchange;

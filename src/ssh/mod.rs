@@ -226,7 +226,7 @@ pub async fn read_file(cfg: &SshTargetRecord, rel_path: &str) -> Result<String> 
     Ok(String::from_utf8_lossy(&buf).to_string())
 }
 
-/// Apply a verified patch via SFTP with mandatory `.aptiscan.bak` backup (and optional git branch).
+/// Apply a verified patch via SFTP with mandatory `.haven.bak` backup (and optional git branch).
 pub async fn apply_patch_with_backup(
     cfg: &SshTargetRecord,
     rel_path: &str,
@@ -235,14 +235,14 @@ pub async fn apply_patch_with_backup(
 ) -> Result<String> {
     let root = sanitize_remote_path(&cfg.app_root_path, "")?;
     let abs = sanitize_remote_path(&cfg.app_root_path, rel_path)?;
-    let backup_rel = format!("{}.aptiscan.bak", rel_path.trim_start_matches('/'));
+    let backup_rel = format!("{}.haven.bak", rel_path.trim_start_matches('/'));
     let backup_abs = sanitize_remote_path(&cfg.app_root_path, &backup_rel)?;
 
     let handle = connect(cfg).await?;
 
     // Optional git safety branch if enabled and repo exists
     if cfg.auto_git_branch {
-        let branch = format!("aptiscan-fix/finding-{}", finding_id);
+        let branch = format!("haven-fix/finding-{}", finding_id);
         let _ = exec_remote(
             &handle,
             &format!(
@@ -277,7 +277,7 @@ pub async fn apply_patch_with_backup(
     Ok(backup_rel)
 }
 
-/// Roll back a previously applied patch from its `.aptiscan.bak` backup file via SFTP.
+/// Roll back a previously applied patch from its `.haven.bak` backup file via SFTP.
 pub async fn rollback_patch(cfg: &SshTargetRecord, rel_path: &str, backup_rel: &str) -> Result<()> {
     let abs = sanitize_remote_path(&cfg.app_root_path, rel_path)?;
     let bak_abs = sanitize_remote_path(&cfg.app_root_path, backup_rel)?;

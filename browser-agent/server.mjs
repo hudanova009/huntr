@@ -2,13 +2,13 @@ import http from 'node:http';
 import fs from 'node:fs';
 import { chromium } from 'playwright-core';
 
-const PORT = Number(process.env.APTISCAN_BROWSER_PORT || 8789);
+const PORT = Number(process.env.HAVEN_BROWSER_PORT || 8789);
 const HOST = '127.0.0.1';
 const VIEWPORT = { width: 1280, height: 800 };
 
 function detectExecutable() {
-  if (process.env.APTISCAN_BROWSER_EXE && fs.existsSync(process.env.APTISCAN_BROWSER_EXE)) {
-    return process.env.APTISCAN_BROWSER_EXE;
+  if (process.env.HAVEN_BROWSER_EXE && fs.existsSync(process.env.HAVEN_BROWSER_EXE)) {
+    return process.env.HAVEN_BROWSER_EXE;
   }
   const candidates = [
     'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
@@ -213,7 +213,7 @@ async function buildSnapshot(st) {
       const href = el.getAttribute('href') || '';
       const text = (el.innerText || el.value || el.getAttribute('aria-label') || '').trim().replace(/\s+/g, ' ').slice(0, 80);
       const ref = `e${idx++}`;
-      el.setAttribute('data-aptiscan-ref', ref);
+      el.setAttribute('data-haven-ref', ref);
       out.push({ ref, tag, type, name, id, placeholder, href, text });
       if (out.length >= 60) break;
     }
@@ -391,7 +391,7 @@ const server = http.createServer(async (req, res) => {
 
     if (url.pathname === '/click') {
       const ref = String(body.ref || '');
-      const loc = st.page.locator(`[data-aptiscan-ref="${ref}"]`).first();
+      const loc = st.page.locator(`[data-haven-ref="${ref}"]`).first();
       await loc.click({ timeout: 10000 });
       await st.page.waitForTimeout(900);
       logAction(st, 'click', ref);
@@ -414,7 +414,7 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/fill') {
       const ref = String(body.ref || '');
       const value = String(body.value || '');
-      const loc = st.page.locator(`[data-aptiscan-ref="${ref}"]`).first();
+      const loc = st.page.locator(`[data-haven-ref="${ref}"]`).first();
       await loc.fill(value, { timeout: 10000 });
       logAction(st, 'fill', `${ref} = ${body.secret ? '***' : value.slice(0, 40)}`);
       await captureFrame(st);

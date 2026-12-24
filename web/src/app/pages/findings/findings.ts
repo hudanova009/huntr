@@ -2,14 +2,14 @@ import { Component, OnInit, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute } from '@angular/router';
 import {
-  AptiScanApi,
+  HavenApi,
   DiffLine,
   FindingPatchRecord,
   FindingRecord,
   InterceptRule,
   PendingApproval,
   TrafficExchange,
-} from '../../api/aptiscan-api';
+} from '../../api/haven-api';
 
 type ResultsTab = 'findings' | 'traffic' | 'safety';
 export interface SplitDiffPair {
@@ -23,7 +23,7 @@ export interface SplitDiffPair {
   templateUrl: './findings.html',
 })
 export class Findings implements OnInit {
-  private readonly api = inject(AptiScanApi);
+  private readonly api = inject(HavenApi);
   private readonly route = inject(ActivatedRoute);
 
   protected readonly activeTab = signal<ResultsTab>('findings');
@@ -132,7 +132,7 @@ export class Findings implements OnInit {
   }
 
   protected applyPatch(p: FindingPatchRecord): void {
-    if (!confirm(`Terapkan patch ke '${p.file_path}' di server dev? (Backup .aptiscan.bak akan dibuat otomatis)`)) {
+    if (!confirm(`Terapkan patch ke '${p.file_path}' di server dev? (Backup .haven.bak akan dibuat otomatis)`)) {
       return;
     }
     this.busyPatchId.set(p.id);

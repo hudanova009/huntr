@@ -73,7 +73,7 @@ impl OobStore {
         let base = self
             .public_base_url
             .as_ref()
-            .ok_or_else(|| anyhow!("OOB listener not configured (set APTISCAN_OOB_PUBLIC_BASE_URL)"))?;
+            .ok_or_else(|| anyhow!("OOB listener not configured (set HAVEN_OOB_PUBLIC_BASE_URL)"))?;
         let mut st = self.inner.lock().unwrap();
         let task_count = st.probes.values().filter(|p| p.task_id == task_id).count();
         if task_count >= MAX_TASK_PROBES {

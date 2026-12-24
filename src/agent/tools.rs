@@ -1502,7 +1502,7 @@ mod tests {
 
     fn mem_tool_ctx() -> ToolContext {
         let db = Database::open_in_memory(crate::crypto::SecretBox::from_bytes([3u8; 32])).unwrap();
-        let tmp = std::env::temp_dir().join(format!("aptiscan-vtest-{}-{}", std::process::id(), rand_suffix()));
+        let tmp = std::env::temp_dir().join(format!("haven-vtest-{}-{}", std::process::id(), rand_suffix()));
         let traffic = TrafficManager::new(db.clone(), tmp.join("blob"), tmp.join("ev")).unwrap();
         let egress = EgressGovernor::new(crate::egress::NoiseProfile::by_name("quiet", None));
         let oob = OobStore::new(None);

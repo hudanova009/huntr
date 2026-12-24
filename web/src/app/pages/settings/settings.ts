@@ -2,7 +2,7 @@ import { JsonPipe } from '@angular/common';
 import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute } from '@angular/router';
-import { AptiScanApi, LlmProfile, SkillRecord } from '../../api/aptiscan-api';
+import { HavenApi, LlmProfile, SkillRecord } from '../../api/haven-api';
 
 type SettingsTab = 'skills' | 'ai' | 'speed' | 'lab';
 
@@ -28,7 +28,7 @@ const SPEED_PRESETS: SpeedPreset[] = [
   templateUrl: './settings.html',
 })
 export class Settings implements OnInit {
-  private readonly api = inject(AptiScanApi);
+  private readonly api = inject(HavenApi);
   private readonly route = inject(ActivatedRoute);
 
   protected readonly activeTab = signal<SettingsTab>('skills');
@@ -85,7 +85,7 @@ export class Settings implements OnInit {
   // Pro Lab (Wire & Race)
   protected wireMethod = 'GET';
   protected wireUrl = 'http://example.com/';
-  protected wireHeaders = 'User-Agent: AptiScan-WireLab/0.2';
+  protected wireHeaders = 'User-Agent: HAVEN-WireLab/0.2';
   protected wireBody = '';
   protected rawWire = '';
   protected raceCount = 5;

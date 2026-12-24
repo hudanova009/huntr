@@ -691,7 +691,7 @@
         <div style="border: 1px solid var(--border); border-radius: 12px; padding: 1rem; background: var(--surface-sub)">
           <h3>🔌 Koneksi SSH Dev Server (Untuk AI Code Fix &amp; Diff)</h3>
           <p class="subtitle" style="margin-bottom: 0.85rem">
-            AptiScan mengunci akses SSH hanya di dalam <code>app_root_path</code> (Path Jail), otomatis membuat backup <code>.aptiscan.bak</code>, dan <strong>tidak pernah mengubah kode tanpa klik Accept Anda</strong>.
+            HAVEN mengunci akses SSH hanya di dalam <code>app_root_path</code> (Path Jail), otomatis membuat backup <code>.haven.bak</code>, dan <strong>tidak pernah mengubah kode tanpa klik Accept Anda</strong>.
           </p>
 
           @if (sshMsg()) {
@@ -738,7 +738,7 @@
 
           <label style="display:flex;align-items:center;gap:0.45rem;margin-bottom:0.85rem">
             <input type="checkbox" [(ngModel)]="sshAutoBranch" style="width:auto;margin:0" />
-            Otomatis buat Git branch baru (<code>aptiscan/fix-*</code>) sebelum Apply Patch
+            Otomatis buat Git branch baru (<code>haven/fix-*</code>) sebelum Apply Patch
           </label>
 
           <div class="row">
@@ -756,7 +756,7 @@
             <li><strong>Kredensial Terenkripsi</strong>: Password / SSH Key disimpan dengan enkripsi <strong>AES-256-GCM</strong> di SQLite lokal.</li>
             <li><strong>Read-Only saat Analisis</strong>: Saat Anda klik <em>"Analisis Kode &amp; Buat Patch"</em> di menu <strong>Results &amp; Patches</strong>, AI hanya membaca file kode dalam <code>app_root_path</code>.</li>
             <li><strong>Preview GitLab-Style Diff</strong>: Anda melihat baris lama (merah) dan baris perbaikan (hijau) lengkap dengan nomor baris.</li>
-            <li><strong>1-Klik Accept + Backup + Rollback</strong>: File asli dibackup otomatis ke <code>*.aptiscan.bak</code> (dan opsional git branch) sebelum ditulis, lalu bisa di-<strong>Auto-Retest</strong> dan <strong>Rollback</strong> kapan saja!</li>
+            <li><strong>1-Klik Accept + Backup + Rollback</strong>: File asli dibackup otomatis ke <code>*.haven.bak</code> (dan opsional git branch) sebelum ditulis, lalu bisa di-<strong>Auto-Retest</strong> dan <strong>Rollback</strong> kapan saja!</li>
           </ol>
         </div>
       </div>

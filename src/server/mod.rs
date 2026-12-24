@@ -141,7 +141,7 @@ pub async fn serve(state: AppState, static_dir: Option<PathBuf>) -> Result<()> {
     let addr = state.cfg.listen_addr.clone();
     let app = build_router(state, static_dir);
     let listener = TcpListener::bind(&addr).await?;
-    tracing::info!("AptiScan server listening on http://{}", addr);
+    tracing::info!("HAVEN server listening on http://{}", addr);
     axum::serve(listener, app).await?;
     Ok(())
 }
@@ -156,7 +156,7 @@ async fn health(State(st): State<AppState>) -> Json<Value> {
     let pending = st.db.list_pending_approvals(true).map(|v| v.len()).unwrap_or(0);
     Json(json!({
         "status": "ok",
-        "name": "AptiScan",
+        "name": "HAVEN",
         "version": env!("CARGO_PKG_VERSION"),
         "llm_configured": st.llm.has_configured_profile(),
         "noise_profile": st.egress.profile().name,
