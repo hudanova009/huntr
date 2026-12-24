@@ -1,9 +1,7 @@
 <div class="page-header">
   <div>
-    <h1>Scans &amp; Browser Studio</h1>
-    <p class="subtitle" style="margin-bottom: 0">
-      Jalankan audit, pantau progres 0–100%, lihat Playwright Live Browser, uji akun multi-role, dan hubungkan SSH dev server.
-    </p>
+    <h1>Pindai &amp; Browser</h1>
+    <p class="subtitle" style="margin-bottom: 0">Mulai scan dan pantau langsung.</p>
   </div>
   <div class="row">
     <button class="secondary" (click)="loadTasks()">↻ Refresh</button>
@@ -26,7 +24,7 @@
       }
     </div>
 
-    <label>1. Pilih Jenis Pengujian (Template 1-Klik)</label>
+    <label>1. Pilih jenis pengujian</label>
     <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 0.55rem; margin-bottom: 0.9rem">
       @for (tpl of goalTemplates; track tpl.id) {
         <button
@@ -47,18 +45,18 @@
       }
     </div>
 
-    <label>2. URL / Domain Target yang Diizinkan (Authorized Scope)</label>
+    <label>2. Alamat target</label>
     <input
       [(ngModel)]="scopeDomains"
       placeholder="Contoh: http://myapp.test/ atau staging.example.com"
     />
     <div class="hint-text">
-      AI hanya akan menguji target yang tertulis di sini (dilindungi oleh Scope Lock).
+      AI hanya menguji alamat yang ditulis di sini.
     </div>
 
     <div class="between" style="margin-bottom: 0.65rem">
       <button type="button" class="secondary sm" (click)="showAdvanced.set(!showAdvanced())">
-        {{ showAdvanced() ? '▲ Sembunyikan Pengaturan Lanjutan' : '▼ Ubah Judul / Goal / Opsi Lanjutan' }}
+        {{ showAdvanced() ? '▲ Sembunyikan opsi lanjutan' : '▼ Opsi lanjutan' }}
       </button>
       <div class="row">
         <label style="display:flex;align-items:center;gap:0.35rem;margin:0;font-weight:500">
@@ -221,22 +219,28 @@
       </div>
     </div>
 
-    <!-- 5 Clean Sub-Tabs -->
+    <!-- Sub-Tabs -->
     <div class="tabs">
       <button class="tab-btn" [class.active]="detailTab() === 'graph'" (click)="switchDetailTab('graph')">
-        🗺️ Visual Graph
+        🗺️ Peta
       </button>
       <button class="tab-btn" [class.active]="detailTab() === 'browser'" (click)="switchDetailTab('browser')">
-        🖥️ Live Browser
+        🖥️ Browser Langsung
+      </button>
+      <button class="tab-btn" [class.active]="detailTab() === 'verify'" (click)="switchDetailTab('verify')">
+        ✅ Verifikasi
+        @if (verifications().length) {
+          <span class="tab-badge">{{ verifications().length }}</span>
+        }
       </button>
       <button class="tab-btn" [class.active]="detailTab() === 'accounts'" (click)="switchDetailTab('accounts')">
-        🔑 Test Accounts ({{ credentials().length }})
+        🔑 Akun Uji ({{ credentials().length }})
       </button>
       <button class="tab-btn" [class.active]="detailTab() === 'ssh'" (click)="switchDetailTab('ssh')">
-        🔌 Dev Server SSH {{ sshConfig() ? '✓' : '' }}
+        🔌 SSH {{ sshConfig() ? '✓' : '' }}
       </button>
       <button class="tab-btn" [class.active]="detailTab() === 'activity'" (click)="switchDetailTab('activity')">
-        📜 Live Activity ({{ activityTotal() }})
+        📜 Aktivitas ({{ activityTotal() }})
       </button>
     </div>
 
@@ -500,6 +504,55 @@
             </div>
           </div>
         </div>
+      </div>
+    }
+
+    <!-- SUB-TAB: VERIFIKASI TAMBAHAN VIA BROWSER -->
+    @if (detailTab() === 'verify') {
+      <div class="card">
+        <div class="between" style="margin-bottom: 0.9rem">
+          <h2 style="margin: 0">Pemeriksaan Tambahan</h2>
+          @if (verifications().length) {
+            <span class="pill ok">{{ verifiedCount() }} terbukti · {{ verifications().length }} diperiksa</span>
+          }
+        </div>
+
+        <div class="info-note">
+          <span class="info-note-ico">ℹ️</span>
+          <span
+            >Setelah memindai, AI masuk ulang sebagai tiap akun dan membuka kembali tiap temuan untuk
+            memastikannya benar. Tahap ini wajib dijalankan di setiap scan.</span
+          >
+        </div>
+
+        @if (verifications().length) {
+          <div class="verif-list">
+            @for (v of verifications(); track v.id) {
+              <div class="verif-item">
+                <div class="verif-stat" [class]="'verif-stat ' + verifClass(v.outcome)">
+                  {{ verifIcon(v.outcome) }}
+                </div>
+                <div class="verif-meta">
+                  <b>{{ v.notes || 'Temuan #' + v.finding_id }}</b>
+                  <small>{{ verifLabel(v.outcome) }}@if (v.evidence_url) { · {{ v.evidence_url }} }</small>
+                </div>
+                <span class="role-tag">{{ v.role_label || '—' }}</span>
+              </div>
+            }
+          </div>
+
+          <div class="verif-legend">
+            <span><i class="sw ok"></i> Terbukti</span>
+            <span><i class="sw warn"></i> Perlu ditinjau</span>
+            <span><i class="sw idle"></i> Dilewati</span>
+          </div>
+        } @else {
+          <div class="verif-empty">
+            <div class="verif-empty-ico">🔍</div>
+            <p>Belum ada hasil verifikasi.</p>
+            <small>Hasil muncul otomatis setelah scan selesai dan tahap verifikasi dijalankan.</small>
+          </div>
+        }
       </div>
     }
 

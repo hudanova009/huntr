@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AptiScan — Mockup UI Operator</title>
+<style>
+  :root{
+    --bg:#f4f6fb; --surface:#ffffff; --ink:#1b2130; --muted:#6b7488;
+    --line:#e6e9f0; --brand:#4f46e5; --brand-soft:#eef0fe;
+    --ok:#16a34a; --ok-soft:#e8f6ec; --warn:#d97706; --warn-soft:#fdf2e3;
+    --idle:#94a3b8; --idle-soft:#eef1f5; --danger:#dc2626;
+    --radius:16px; --shadow:0 1px 2px rgba(20,25,40,.04),0 8px 24px rgba(20,25,40,.06);
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font-family:"Segoe UI",system-ui,-apple-system,sans-serif;background:var(--bg);color:var(--ink);
+    -webkit-font-smoothing:antialiased}
+  .app{display:grid;grid-template-columns:232px 1fr;min-height:100vh}
+
+  /* Sidebar */
+  .rail{background:var(--surface);border-right:1px solid var(--line);padding:22px 16px;display:flex;flex-direction:column;gap:6px}
+  .brand{display:flex;align-items:center;gap:10px;padding:4px 8px 20px}
+  .brand .logo{width:34px;height:34px;border-radius:10px;background:linear-gradient(135deg,#4f46e5,#7c74f3);
+    display:grid;place-items:center;color:#fff;font-weight:700}
+  .brand b{font-size:17px;letter-spacing:.2px}
+  .nav{display:flex;flex-direction:column;gap:4px;margin-top:4px}
+  .nav a{display:flex;align-items:center;gap:12px;padding:11px 12px;border-radius:11px;color:var(--muted);
+    text-decoration:none;font-weight:600;font-size:14.5px}
+  .nav a .ico{width:22px;text-align:center;font-size:17px}
+  .nav a.active{background:var(--brand-soft);color:var(--brand)}
+  .nav a:hover:not(.active){background:#f7f8fc;color:var(--ink)}
+  .rail .foot{margin-top:auto;display:flex;align-items:center;gap:10px;padding:10px;border-radius:11px;background:#f7f8fc;font-size:13px;color:var(--muted)}
+
+  /* Main */
+  .main{padding:26px 30px;overflow:auto}
+  .pagehead{display:flex;align-items:center;justify-content:space-between;margin-bottom:20px}
+  .pagehead h1{font-size:22px;margin:0}
+  .pagehead p{margin:3px 0 0;color:var(--muted);font-size:13.5px}
+  .btn{border:0;border-radius:11px;padding:11px 16px;font-weight:650;font-size:14px;cursor:pointer}
+  .btn.primary{background:var(--brand);color:#fff}
+  .btn.ghost{background:var(--surface);color:var(--ink);border:1px solid var(--line)}
+
+  .grid{display:grid;grid-template-columns:1.25fr .95fr;gap:18px}
+  .card{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
+  .card .hd{display:flex;align-items:center;justify-content:space-between;padding:16px 18px;border-bottom:1px solid var(--line)}
+  .card .hd h2{margin:0;font-size:15px}
+  .card .bd{padding:18px}
+
+  /* Scan status card */
+  .scan-top{display:flex;align-items:center;gap:16px}
+  .ring{--p:72;width:72px;height:72px;border-radius:50%;flex:none;
+    background:conic-gradient(var(--brand) calc(var(--p)*1%),#eceef5 0);display:grid;place-items:center}
+  .ring span{width:54px;height:54px;border-radius:50%;background:var(--surface);display:grid;place-items:center;font-weight:750;font-size:16px}
+  .scan-meta h3{margin:0 0 4px;font-size:17px}
+  .phase{display:inline-flex;align-items:center;gap:8px;font-size:13.5px;color:var(--brand);font-weight:650}
+  .dot{width:8px;height:8px;border-radius:50%;background:var(--brand);box-shadow:0 0 0 4px var(--brand-soft)}
+  .track{height:8px;background:#eceef5;border-radius:6px;margin:16px 0 6px;overflow:hidden}
+  .track i{display:block;height:100%;width:72%;background:linear-gradient(90deg,#4f46e5,#7c74f3);border-radius:6px}
+  .steps{display:flex;justify-content:space-between;font-size:11.5px;color:var(--muted)}
+  .steps b{color:var(--ink)}
+
+  /* Live browser */
+  .screen{aspect-ratio:16/10;border-radius:12px;border:1px solid var(--line);overflow:hidden;position:relative;background:#0f1424}
+  .screen .url{position:absolute;top:0;left:0;right:0;height:30px;background:#1b2236;display:flex;align-items:center;
+    gap:8px;padding:0 12px;color:#9fb0d0;font-size:11.5px}
+  .screen .url i{width:9px;height:9px;border-radius:50%;background:#ff5f56;box-shadow:16px 0 #ffbd2e,32px 0 #27c93f}
+  .screen .fake{position:absolute;inset:30px 0 0;background:
+     radial-gradient(500px 200px at 30% 20%,rgba(79,70,229,.25),transparent),
+     linear-gradient(#141a2d,#0f1424);display:grid;place-items:center;color:#6b7aa3;font-size:13px}
+  .screen .cursor{position:absolute;left:58%;top:62%;font-size:20px;filter:drop-shadow(0 2px 4px #000)}
+  .live-badge{position:absolute;top:38px;right:10px;background:#16a34a;color:#fff;font-size:11px;font-weight:700;
+    padding:4px 9px;border-radius:999px;display:flex;align-items:center;gap:6px}
+  .live-badge::before{content:"";width:7px;height:7px;border-radius:50%;background:#fff;animation:blink 1.1s infinite}
+  @keyframes blink{50%{opacity:.25}}
+  .browser-controls{display:flex;gap:8px;margin-top:12px}
+  .chip-btn{flex:1;border:1px solid var(--line);background:var(--surface);border-radius:10px;padding:10px;font-weight:600;
+    font-size:13px;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:7px;color:var(--ink)}
+  .chip-btn.hot{border-color:#fcd9b6;background:var(--warn-soft);color:var(--warn)}
+
+  /* Verification panel */
+  .vhead{display:flex;align-items:center;gap:10px}
+  .vhead .badge{background:var(--brand-soft);color:var(--brand);font-weight:700;font-size:12px;padding:4px 10px;border-radius:999px}
+  .vitem{display:flex;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid var(--line)}
+  .vitem:last-child{border-bottom:0}
+  .vstat{width:30px;height:30px;border-radius:9px;flex:none;display:grid;place-items:center;font-size:15px;font-weight:800}
+  .vstat.ok{background:var(--ok-soft);color:var(--ok)}
+  .vstat.warn{background:var(--warn-soft);color:var(--warn)}
+  .vstat.idle{background:var(--idle-soft);color:var(--idle)}
+  .vmeta{flex:1;min-width:0}
+  .vmeta b{display:block;font-size:14px}
+  .vmeta small{color:var(--muted);font-size:12.5px}
+  .role{font-size:11px;font-weight:700;color:var(--muted);background:#f3f5f9;border-radius:6px;padding:3px 7px}
+
+  /* Alert (penjelasan singkat) */
+  .note{display:flex;gap:10px;align-items:flex-start;margin-top:4px;background:#f0f6ff;border:1px solid #d7e6ff;
+    border-radius:12px;padding:12px 14px;color:#2a4a7a;font-size:13px}
+  .note .i{font-weight:800}
+  .legend{display:flex;gap:16px;margin-top:14px;font-size:12px;color:var(--muted);flex-wrap:wrap}
+  .legend span{display:flex;align-items:center;gap:6px}
+  .sw{width:11px;height:11px;border-radius:4px}
+</style>
+</head>
+<body>
+<div class="app">
+  <!-- SIDEBAR: 4 menu, bahasa sederhana, ikon besar -->
+  <aside class="rail">
+    <div class="brand"><div class="logo">A</div><b>AptiScan</b></div>
+    <nav class="nav">
+      <a href="#"><span class="ico">🏠</span> Ringkasan</a>
+      <a href="#" class="active"><span class="ico">🎯</span> Pindai &amp; Browser</a>
+      <a href="#"><span class="ico">🛡️</span> Hasil &amp; Perbaikan</a>
+      <a href="#"><span class="ico">⚙️</span> Pengaturan</a>
+    </nav>
+    <div class="foot"><span>🌙</span> Mode Gelap</div>
+  </aside>
+
+  <!-- MAIN -->
+  <main class="main">
+    <div class="pagehead">
+      <div>
+        <h1>Toko Online — Pindai Keamanan</h1>
+        <p>Target: shop.contoh.co.id</p>
+      </div>
+      <div style="display:flex;gap:10px">
+        <button class="btn ghost">⏸ Jeda</button>
+        <button class="btn primary">＋ Pindai Baru</button>
+      </div>
+    </div>
+
+    <div class="grid">
+      <!-- KIRI -->
+      <div style="display:flex;flex-direction:column;gap:18px">
+        <!-- Status scan: progress besar, bahasa jelas -->
+        <section class="card">
+          <div class="bd">
+            <div class="scan-top">
+              <div class="ring" style="--p:99"><span>99%</span></div>
+              <div class="scan-meta">
+                <h3>Hampir selesai</h3>
+                <div class="phase"><span class="dot"></span> Pemeriksaan tambahan: menguji temuan lewat browser</div>
+              </div>
+            </div>
+            <div class="track"><i></i></div>
+            <div class="steps">
+              <span>✓ Pemetaan</span><span>✓ Eksplorasi</span><span>✓ Pembuktian</span><b>● Verifikasi</b><span>Selesai</span>
+            </div>
+          </div>
+        </section>
+
+        <!-- Live browser -->
+        <section class="card">
+          <div class="hd"><h2>🖥️ Browser Langsung</h2><span class="role">AI sedang menguji</span></div>
+          <div class="bd">
+            <div class="screen">
+              <div class="url"><i></i><span>shop.contoh.co.id/admin/pesanan</span></div>
+              <div class="live-badge">LANGSUNG</div>
+              <div class="fake">Cuplikan layar browser real-time…<div class="cursor">🖱️</div></div>
+            </div>
+            <div class="browser-controls">
+              <button class="chip-btn hot">✋ Ambil Alih</button>
+              <button class="chip-btn">🪟 Buka Chrome</button>
+              <button class="chip-btn">↻ Segarkan</button>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <!-- KANAN: panel verifikasi -->
+      <section class="card">
+        <div class="hd">
+          <div class="vhead"><h2>Pemeriksaan Tambahan</h2><span class="badge">3 diperiksa</span></div>
+        </div>
+        <div class="bd">
+          <div class="note"><span class="i">ℹ️</span>
+            <span>Setelah memindai, AI login ulang sebagai tiap pengguna dan membuka kembali tiap temuan untuk memastikannya benar.</span>
+          </div>
+
+          <div style="margin-top:8px">
+            <div class="vitem">
+              <div class="vstat ok">✓</div>
+              <div class="vmeta"><b>Data pesanan bocor antar akun</b><small>Terbukti ulang saat login</small></div>
+              <span class="role">Admin</span>
+            </div>
+            <div class="vitem">
+              <div class="vstat ok">✓</div>
+              <div class="vmeta"><b>Form login bisa ditembus</b><small>Terbukti ulang</small></div>
+              <span class="role">Tamu</span>
+            </div>
+            <div class="vitem">
+              <div class="vstat warn">!</div>
+              <div class="vmeta"><b>Harga bisa diubah dari sisi klien</b><small>Tidak tereproduksi — perlu ditinjau</small></div>
+              <span class="role">User</span>
+            </div>
+            <div class="vitem">
+              <div class="vstat idle">…</div>
+              <div class="vmeta"><b>Upload file berbahaya</b><small>Sedang diperiksa…</small></div>
+              <span class="role">Operator</span>
+            </div>
+          </div>
+
+          <div class="legend">
+            <span><i class="sw" style="background:var(--ok)"></i> Terbukti</span>
+            <span><i class="sw" style="background:var(--warn)"></i> Perlu ditinjau</span>
+            <span><i class="sw" style="background:var(--idle)"></i> Diproses</span>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+</div>
+</body>
+</html>

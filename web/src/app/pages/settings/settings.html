@@ -1,9 +1,7 @@
 <div class="page-header">
   <div>
-    <h1>Skills &amp; Setup</h1>
-    <p class="subtitle" style="margin-bottom: 0">
-      Kelola standar audit OWASP WSTG / BSSN, tambah Custom Skills mandiri, hubungkan AI Engine, dan atur kecepatan scan.
-    </p>
+    <h1>Pengaturan</h1>
+    <p class="subtitle" style="margin-bottom: 0">Skill, AI, dan kecepatan scan.</p>
   </div>
 </div>
 
@@ -224,7 +222,7 @@
     </div>
 
     <div class="card">
-      <h2>AI Engine Terpasang ({{ profiles().length }})</h2>
+      <h2>AI Terpasang ({{ profiles().length }})</h2>
       <div style="display: flex; flex-direction: column; gap: 0.65rem">
         @for (p of profiles(); track p.id) {
           <div class="select-card" [class.selected]="p.is_default" style="cursor: default">
@@ -260,9 +258,9 @@
 <!-- TAB 3: SCAN SPEED (EGRESS) -->
 @if (activeTab() === 'speed') {
   <div class="card">
-    <h2>Pilih Kecepatan Scan (Anti-Spam / Rate Limiter)</h2>
+    <h2>Kecepatan Scan</h2>
     <p class="subtitle">
-      Mengatur seberapa cepat AptiScan mengirim request ke server target agar tidak membebani server atau memicu blokir WAF.
+      Makin pelan, makin aman bagi server target.
     </p>
 
     <div class="grid-4">

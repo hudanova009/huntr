@@ -6,6 +6,7 @@ import {
   AptiScanApi,
   BrowserState,
   ExplorationNode,
+  FindingVerification,
   IdentityDiffResult,
   SshTargetConfig,
   TaskCredential,
@@ -24,7 +25,7 @@ export interface GoalTemplate {
   description: string;
 }
 
-type DetailTab = 'graph' | 'browser' | 'accounts' | 'ssh' | 'activity';
+type DetailTab = 'graph' | 'browser' | 'verify' | 'accounts' | 'ssh' | 'activity';
 
 const GOAL_TEMPLATES: GoalTemplate[] = [
   {
@@ -112,6 +113,9 @@ export class Tasks implements OnInit, OnDestroy {
   protected readonly showAdvanced = signal(false);
   protected readonly showRawActivity = signal(false);
   protected readonly autoRefresh = signal(true);
+
+  // Verifikasi tambahan via browser
+  protected readonly verifications = signal<FindingVerification[]>([]);
 
   // Phase 1: Multi-role Test Credentials & Identity Diff
   protected readonly credentials = signal<TaskCredential[]>([]);
@@ -371,6 +375,7 @@ export class Tasks implements OnInit, OnDestroy {
       next: (res) => {
         this.selectedProgress.set(res.progress);
         this.credentials.set(res.credentials ?? []);
+        this.verifications.set(res.verifications ?? []);
         this.sshConfig.set(res.ssh ?? null);
         if (res.ssh) {
           this.sshHost = res.ssh.host;
@@ -405,8 +410,41 @@ export class Tasks implements OnInit, OnDestroy {
     const cur = this.selectedTask();
     if (!cur) return;
     if (tab === 'browser') this.loadBrowserState(cur.id);
-    if (tab === 'accounts' || tab === 'ssh') this.loadTaskMeta(cur.id);
+    if (tab === 'accounts' || tab === 'ssh' || tab === 'verify') this.loadTaskMeta(cur.id);
   }
+
+  // ---- Verifikasi tambahan: pelabelan ramah operator ----
+  protected verifLabel(outcome: string): string {
+    switch (outcome) {
+      case 'verified':
+        return 'Terbukti';
+      case 'not_reproduced':
+        return 'Perlu ditinjau';
+      case 'blocked':
+        return 'Terhalang';
+      case 'skipped':
+        return 'Dilewati';
+      default:
+        return outcome;
+    }
+  }
+
+  protected verifClass(outcome: string): 'ok' | 'warn' | 'idle' {
+    if (outcome === 'verified') return 'ok';
+    if (outcome === 'not_reproduced' || outcome === 'blocked') return 'warn';
+    return 'idle';
+  }
+
+  protected verifIcon(outcome: string): string {
+    if (outcome === 'verified') return '✓';
+    if (outcome === 'not_reproduced') return '!';
+    if (outcome === 'blocked') return '⛔';
+    return '–';
+  }
+
+  protected readonly verifiedCount = computed(
+    () => this.verifications().filter((v) => v.outcome === 'verified').length,
+  );
 
   protected start(task: TaskRecord): void {
     this.api.startTask(task.id).subscribe(() => {

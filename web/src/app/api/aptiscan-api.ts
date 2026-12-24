@@ -44,6 +44,22 @@ export interface TaskRecord {
   created_at: string;
   updated_at: string;
   progress?: TaskProgress;
+  verification_status?: string;
+  verification_summary?: string;
+  verified_at?: string | null;
+}
+
+export interface FindingVerification {
+  id: number;
+  finding_id: number;
+  task_id: number;
+  role_label: string;
+  outcome: 'verified' | 'not_reproduced' | 'skipped' | 'blocked' | string;
+  notes: string;
+  evidence_url: string;
+  traffic_id?: string | null;
+  screenshot_b64: string;
+  created_at: string;
 }
 
 export interface ExplorationNode {
@@ -272,6 +288,7 @@ export class AptiScanApi {
     scope: { id: number; kind: string; value: string; approved: boolean }[];
     credentials: TaskCredential[];
     ssh: SshTargetConfig | null;
+    verifications: FindingVerification[];
   }> {
     return this.http.get<{
       task: TaskRecord;
@@ -279,6 +296,7 @@ export class AptiScanApi {
       scope: { id: number; kind: string; value: string; approved: boolean }[];
       credentials: TaskCredential[];
       ssh: SshTargetConfig | null;
+      verifications: FindingVerification[];
     }>(`${this.baseUrl}/tasks/${id}`);
   }
 
