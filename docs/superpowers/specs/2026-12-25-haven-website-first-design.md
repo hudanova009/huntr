@@ -300,3 +300,13 @@ Setiap tahap punya rencana sendiri dan menghasilkan aplikasi yang tetap berfungs
 ## 12. Diserahkan kepada pelaksana
 
 Nama komponen, pembagian file, bentuk ilustrasi, selang pembaruan progres, dan rincian teks kecil.
+
+## 11. Bahasa (ditambahkan 25 Desember 2026 atas permintaan pemilik)
+
+Pengaturan bahasa: Indonesia (awal) dan Inggris. Berlaku untuk seluruh HAVEN, bukan hanya tampilan: pesan server, teks yang ditulis AI (nama temuan, penjelasan, dampak, rekomendasi, alasan perbaikan), laporan, panduan uji bawaan, dan perintah terminal.
+
+- Pilihan disimpan di server dan berlaku untuk semua orang yang membuka HAVEN itu.
+- AI memakai bahasa yang berlaku setiap kali dipanggil. Scan yang sedang berjalan memakai bahasa baru mulai langkah berikutnya.
+- Temuan, aktivitas, dan alasan perbaikan yang sudah ada tetap dalam bahasa saat dibuat; tidak diterjemahkan otomatis.
+- Panduan uji yang sudah diubah pengguna tidak diganti.
+- Tidak ikut berganti: alamat halaman, nama kolom CSV, nilai di database, payload, kode, dan nama baku kerentanan.
