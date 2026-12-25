@@ -42,7 +42,8 @@ export class Progress {
 
   protected readonly graph = perScan((id) => this.api.getTaskGraph(id));
   private readonly nodes = computed(() => this.graph.data()?.nodes ?? []);
-  protected readonly working = computed(() => this.nodes().filter((n) => n.kind === 'intent' && n.state === 'running'));
+  /** A task that was interrupted stays marked as running until the scan goes on. */
+  protected readonly working = computed(() => (this.active() ? this.nodes().filter((n) => n.kind === 'intent' && n.state === 'running') : []));
   protected readonly hints = computed(() => this.nodes().filter((n) => n.kind === 'hint'));
   protected readonly map = computed(() => {
     const m = this.t().map;

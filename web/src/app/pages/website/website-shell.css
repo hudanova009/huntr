@@ -17,6 +17,9 @@
 .crumb.home {
   flex: none;
 }
+app-menu {
+  flex: none;
+}
 .current {
   background: rgba(99, 102, 241, 0.12) !important;
 }
@@ -131,6 +134,11 @@ main {
   }
   .crumb.home,
   .sep:first-child {
+    display: none;
+  }
+}
+@media (max-width: 700px) {
+  .crumb.home + .sep {
     display: none;
   }
 }

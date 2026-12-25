@@ -206,6 +206,11 @@ impl Interceptor {
     }
 }
 
+/// Note on a request whose scan stopped first.
+pub fn unanswered() -> String {
+    tr!("Scan berhenti sebelum dijawab", "The scan stopped before an answer")
+}
+
 /// Closes a request nobody waits for anymore, because its scan was stopped.
 struct OpenRequest<'a> {
     gate: &'a Interceptor,
@@ -215,8 +220,7 @@ struct OpenRequest<'a> {
 impl Drop for OpenRequest<'_> {
     fn drop(&mut self) {
         if self.gate.waiters.lock().unwrap().remove(&self.id).is_some() {
-            let note = tr!("Scan berhenti sebelum dijawab", "The scan stopped before an answer");
-            let _ = self.gate.db.decide_pending_approval(self.id, false, "system", Some(&note));
+            let _ = self.gate.db.decide_pending_approval(self.id, false, "system", Some(&unanswered()));
         }
     }
 }

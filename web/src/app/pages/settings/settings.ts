@@ -122,6 +122,10 @@ type Tab = 'ai' | 'bahasa' | 'kecepatan' | 'aturan' | 'panduan' | 'lab';
       line-height: 1.55;
     }
     @media (max-width: 800px) {
+      .sep:first-child,
+      a.crumb {
+        display: none;
+      }
       .layout {
         grid-template-columns: minmax(0, 1fr);
       }

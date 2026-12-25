@@ -17,7 +17,7 @@ use crate::oob::OobStore;
 use crate::security::antipoll::LoopGuard;
 use crate::security::boundary::DataEnvelope;
 use crate::security::budget::{parse_cost_micros, Budget, BudgetLedger, Spend};
-use crate::security::intercept::{GateDecision, Interceptor};
+use crate::security::intercept::{unanswered, GateDecision, Interceptor};
 use crate::tr;
 use crate::traffic::TrafficManager;
 use anyhow::Result;
@@ -264,6 +264,7 @@ impl Engine {
     pub fn resume_running_tasks(&self) {
         let _ = self.db.requeue_interrupted_fixes(None);
         let _ = self.db.cancel_retests(None);
+        let _ = self.db.close_pending_approvals(&unanswered());
         let Ok(tasks) = self.db.list_tasks() else {
             return;
         };
@@ -1467,6 +1468,21 @@ mod tests {
         }
         eng.resume_running_tasks();
         assert_eq!([older, newer].map(|s| end_of(&db, s).0), ["paused", "running"]);
+    }
+
+    /// Whoever asked is gone, so an answer could no longer do anything.
+    #[tokio::test]
+    async fn restart_closes_requests_nobody_waits_for() {
+        let (eng, db) = test_engine();
+        let scan = scan_of(&db, "http://a.id");
+        let answered = db.create_pending_approval(Some(scan), "worker-1", "bash_exec", "{}", "r").unwrap().id;
+        db.decide_pending_approval(answered, true, "operator", None).unwrap();
+        db.create_pending_approval(Some(scan), "worker-1", "web_fetch", "{}", "r").unwrap();
+        eng.resume_running_tasks();
+        let all = db.list_pending_approvals(Some(scan), false).unwrap();
+        let mut ends: Vec<_> = all.iter().map(|p| (p.id == answered, p.status.as_str(), p.decided_by.as_deref())).collect();
+        ends.sort();
+        assert_eq!(ends, [(false, "denied", Some("system")), (true, "approved", Some("operator"))]);
     }
 
     #[tokio::test]

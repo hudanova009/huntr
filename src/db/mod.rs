@@ -2185,6 +2185,16 @@ impl Database {
         Ok(())
     }
 
+    /// Deny every request that is still open.
+    pub fn close_pending_approvals(&self, note: &str) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "UPDATE intercept_pending SET status='denied', decided_by='system', decision_note=?1, decided_at=?2 WHERE status='pending'",
+            params![note, Utc::now().to_rfc3339()],
+        )?;
+        Ok(())
+    }
+
     pub fn list_pending_approvals(&self, task_id: Option<i64>, only_pending: bool) -> Result<Vec<InterceptPendingRecord>> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(

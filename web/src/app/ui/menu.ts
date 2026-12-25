@@ -56,7 +56,8 @@ import { Icon, IconName } from './icon';
       width: 340px;
     }
     @media (max-width: 700px) {
-      .menu-label.optional {
+      .menu-label.optional,
+      .menu-label.optional ~ app-icon {
         display: none;
       }
       :host(.across) .menu-list {

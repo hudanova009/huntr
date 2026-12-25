@@ -105,6 +105,11 @@ describe('Progress', () => {
     expect(items()[1]).toContain('mentah');
   });
 
+  it('does not say that the AI works on a paused scan', () => {
+    const { el } = open({ status: 'paused' }, [], [node(1, 'intent', 'running', { summary: 'Uji formulir login' })]);
+    expect([...el.querySelectorAll('.now > :not(h2)')].map(textOf)).toEqual(['Tidak ada yang sedang dikerjakan.']);
+  });
+
   it('shows what the AI is working on', () => {
     const { el } = open({ status: 'running' }, [], [
       node(1, 'intent', 'running', { summary: 'Uji formulir login' }),
