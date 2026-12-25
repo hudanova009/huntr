@@ -14,13 +14,7 @@ import { Icon } from './icon';
   template: `
     <header>
       <a class="brand" routerLink="/" [attr.aria-label]="'HAVEN, ' + t().topbar.home">
-        <span class="mark">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">
-            <path d="M12 2.5 L4.5 6 v5 c0 4.3 2.6 8 7.5 9.5 4.9-1.5 7.5-5.2 7.5-9.5 V6 Z" />
-            <circle cx="12" cy="11" r="3" />
-            <path d="M12 5.5 V7 M12 15 V16.5 M6.5 11 H8 M16 11 H17.5" />
-          </svg>
-        </span>
+        <img class="mark" src="logo.png" width="42" height="42" alt="" />
         <span class="name">HAVEN</span>
       </a>
       <div class="crumbs"><ng-content /></div>
@@ -70,13 +64,7 @@ import { Icon } from './icon';
       text-decoration: none;
     }
     .mark {
-      display: grid;
-      place-items: center;
-      width: 34px;
-      height: 34px;
-      border-radius: 10px;
-      color: #fff;
-      background: linear-gradient(135deg, #6366f1 0%, #06b6d4 100%);
+      flex: none;
     }
     .crumbs {
       flex: 1;
@@ -101,6 +89,10 @@ import { Icon } from './icon';
       header {
         padding: 0 0.9rem;
         gap: 0.5rem;
+      }
+      .mark {
+        width: 36px;
+        height: 36px;
       }
       .name,
       .settings span,

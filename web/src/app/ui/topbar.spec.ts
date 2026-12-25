@@ -18,6 +18,8 @@ describe('Topbar', () => {
   it('shows the brand, and settings in the chosen language', async () => {
     const { fixture, el } = await render({ ...health(true), setLanguage: () => of({}) });
     expect(el.querySelector('.brand')?.textContent).toContain('HAVEN');
+    const logo = el.querySelector<HTMLImageElement>('.brand img')!;
+    expect([logo.getAttribute('src'), logo.alt]).toEqual(['logo.png', '']);
     expect(el.querySelector('a[href="/pengaturan"]')?.textContent).toContain('Pengaturan');
     expect(el.querySelector('app-active-scans-menu')?.textContent).toContain('Scan aktif');
     expect(el.textContent).not.toContain('AI belum diatur');

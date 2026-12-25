@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/haven-logo.svg" alt="HAVEN" width="128" height="128" />
+<img src="assets/haven-logo.png" alt="HAVEN" width="160" height="160" />
 
 # HAVEN
 

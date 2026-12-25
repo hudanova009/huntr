@@ -91,7 +91,7 @@ describe('Home', () => {
 
   it('shows the picture of the moment it was taken', () => {
     const { el } = render(sites(site({ has_screenshot: true, screenshot_at: 'kemarin' })));
-    expect(el.querySelector('img')?.getAttribute('src')).toBe('/gambar/1?v=kemarin');
+    expect(el.querySelector('main img')?.getAttribute('src')).toBe('/gambar/1?v=kemarin');
   });
 
   it('keeps itself up to date only while something is happening', () => {
