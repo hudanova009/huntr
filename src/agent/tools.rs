@@ -3,6 +3,7 @@ use crate::db::{Database, NewAsset, NewFindingVerification};
 use crate::egress::EgressGovernor;
 use crate::llm::ToolDefinition;
 use crate::oob::OobStore;
+use crate::security::intercept::{is_haven, target_matches_scope, target_of};
 use crate::tr;
 use crate::traffic::TrafficManager;
 use crate::wire::{run_race_http, send_raw_http, RaceHttpRequest, RawHeader, RawHttpRequest};
@@ -404,6 +405,7 @@ pub async fn execute_tool(ctx: &ToolContext, name: &str, args: &Value) -> Result
             ctx.egress.pace(url).await;
             let client = reqwest::Client::builder()
                 .timeout(Duration::from_secs(30))
+                .redirect(redirects_in_scope(ctx)?)
                 .build()?;
             let method = reqwest::Method::from_bytes(method_str.as_bytes())?;
             let mut req = client.request(method, url);
@@ -822,6 +824,25 @@ pub async fn execute_tool(ctx: &ToolContext, name: &str, args: &Value) -> Result
         }
         other => Err(anyhow!("unknown tool '{}'", other)),
     }
+}
+
+/// Follow a redirect only to where the AI may go without asking. It sees any
+/// other redirect as the answer and has to request that address itself.
+fn redirects_in_scope(ctx: &ToolContext) -> Result<reqwest::redirect::Policy> {
+    let gated = ctx.db.get_task(ctx.exploration_id)?.is_none_or(|t| t.target_gate);
+    let scopes = if gated { ctx.db.list_task_scope(ctx.exploration_id)? } else { vec![] };
+    Ok(reqwest::redirect::Policy::custom(move |attempt| {
+        let (from, to) = (attempt.previous().last().and_then(target_of), target_of(attempt.url()));
+        let Some(to) = to else {
+            return attempt.stop();
+        };
+        let known = scopes.is_empty() || from.as_ref() == Some(&to) || target_matches_scope(&to.host, to.port, &scopes);
+        if is_haven(&to) || !known || attempt.previous().len() > 10 {
+            attempt.stop()
+        } else {
+            attempt.follow()
+        }
+    }))
 }
 
 async fn run_shell_command(command: &str, timeout_secs: u64) -> Result<String> {
@@ -1591,6 +1612,10 @@ mod tests {
     }
 
     fn mem_tool_ctx() -> ToolContext {
+        ctx_for("http://example.com")
+    }
+
+    fn ctx_for(address: &str) -> ToolContext {
         let db = Database::open_in_memory(crate::crypto::SecretBox::from_bytes([3u8; 32])).unwrap();
         let tmp = std::env::temp_dir().join(format!("haven-vtest-{}-{}", std::process::id(), rand_suffix()));
         let traffic = TrafficManager::new(db.clone(), tmp.join("blob"), tmp.join("ev")).unwrap();
@@ -1598,7 +1623,7 @@ mod tests {
         let oob = OobStore::new(None);
         let browser = BrowserClient::new(8789, std::path::PathBuf::from("browser-agent")).unwrap();
         let task = db
-            .create_task("vt", "", "g", &[("domain".into(), "example.com".into())], true, false, false)
+            .create_task("vt", "", "g", &[("url".into(), address.into())], true, false, false)
             .unwrap();
         ToolContext {
             db,
@@ -1690,5 +1715,29 @@ mod tests {
         let names: Vec<_> = functional_tools().iter().map(|t| t.name.clone()).collect();
         assert!(names.iter().any(|n| n == "report_functional_bug"));
         assert!(names.iter().any(|n| n == "report_finding"));
+    }
+
+    /// A target must not lead the AI out of the approved addresses.
+    #[tokio::test]
+    async fn redirect_out_of_scope_is_not_followed() {
+        use axum::{response::Redirect, routing::get, Router};
+        let other = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let outside = format!("http://{}/secret", other.local_addr().unwrap());
+        let inside = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", inside.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(other, Router::new().route("/secret", get(|| async { "secret" }))).await });
+        let away = outside.clone();
+        let pages = Router::new()
+            .route("/away", get(move || std::future::ready(Redirect::temporary(&away))))
+            .route("/near", get(|| async { Redirect::temporary("/page") }))
+            .route("/page", get(|| async { "inside" }));
+        tokio::spawn(async move { axum::serve(inside, pages).await });
+
+        let ctx = ctx_for(&base);
+        let near = execute_tool(&ctx, "web_fetch", &json!({"url": format!("{base}/near")})).await.unwrap();
+        assert!(near.contains("inside"), "{near}");
+        let away: Value = serde_json::from_str(&execute_tool(&ctx, "web_fetch", &json!({"url": format!("{base}/away")})).await.unwrap()).unwrap();
+        assert_eq!(away["status"], 307, "{away}");
+        assert!(away["headers"].as_str().unwrap().contains(&outside), "the AI sees where it leads: {away}");
     }
 }

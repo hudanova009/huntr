@@ -134,6 +134,15 @@ impl Default for AppConfig {
 }
 
 impl AppConfig {
+    /// Ports HAVEN itself answers on; scans never go there.
+    pub fn own_ports(&self) -> Vec<u16> {
+        [&self.listen_addr, &self.proxy_addr]
+            .into_iter()
+            .filter_map(|addr| addr.rsplit(':').next()?.parse().ok())
+            .chain([self.browser_port])
+            .collect()
+    }
+
     /// Resolve configuration: file (`HAVEN_CONFIG` or `./haven.json`) overridden by `HAVEN_*` / `ARTEX_*` env vars.
     pub fn load(config_path: Option<&Path>) -> Result<Self> {
         let mut cfg = if let Some(p) = config_path {

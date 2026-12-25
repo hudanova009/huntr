@@ -1,3 +1,4 @@
+use crate::security::intercept::own_ports;
 use crate::tr;
 use anyhow::{anyhow, Result};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
@@ -81,6 +82,7 @@ impl BrowserClient {
         cmd.arg("server.mjs")
             .current_dir(&self.sidecar_dir)
             .env("HAVEN_BROWSER_PORT", self.port.to_string())
+            .env("HAVEN_OWN_PORTS", own_ports().iter().map(u16::to_string).collect::<Vec<_>>().join(","))
             .stdout(Stdio::null())
             .stderr(Stdio::piped());
         let mut child = cmd

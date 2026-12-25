@@ -119,6 +119,7 @@ enum Commands {
 
 fn bootstrap_runtime(cfg: &AppConfig) -> Result<AppState> {
     cfg.ensure_dirs()?;
+    security::intercept::set_own_ports(cfg.own_ports());
     let key_dir = PathBuf::from(&cfg.key_dir);
     let secrets = SecretBox::init(&key_dir)?;
     let jwt = JwtSigner::init(&key_dir)?;

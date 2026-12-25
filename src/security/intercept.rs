@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::net::IpAddr;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use tokio::sync::oneshot;
 use tokio::time::{timeout, Duration};
 use url::Url;
@@ -49,29 +49,36 @@ impl Interceptor {
         turbo_mode: bool,
     ) -> Result<GateDecision> {
         let input_json = serde_json::to_string(input)?;
+        let targets = extract_targets(tool_name, input);
+
+        // 0. HAVEN's own API could confirm fixes and approvals on the owner's behalf.
+        if let Some(own) = targets.iter().find(|t| is_haven(t)) {
+            return Ok(GateDecision::Deny {
+                reason: tr!("HAVEN tidak boleh menguji dirinya sendiri ({})", "HAVEN must not test itself ({})", own),
+                decided_by: "system".to_string(),
+            });
+        }
 
         // 1. Target Scope Gate check for network-touching tools
         if target_gate {
             if let Some(eid) = exploration_id {
                 let scopes = self.db.list_task_scope(eid)?;
                 if !scopes.is_empty() {
-                    if let Some(target_host) = extract_target_host(tool_name, input) {
-                        if !host_matches_scope(&target_host, &scopes) {
-                            // Even in Turbo mode, NEVER auto-approve out-of-scope targets!
-                            return self
-                                .wait_for_human_or_deny(
-                                    exploration_id,
-                                    agent_name,
-                                    tool_name,
-                                    &input_json,
-                                    &tr!(
-                                        "Target '{}' di luar lingkup yang diizinkan",
-                                        "Target '{}' is outside the approved scope",
-                                        target_host
-                                    ),
-                                )
-                                .await;
-                        }
+                    if let Some(outside) = targets.iter().find(|t| !target_matches_scope(&t.host, t.port, &scopes)) {
+                        // Even in Turbo mode, NEVER auto-approve out-of-scope targets!
+                        return self
+                            .wait_for_human_or_deny(
+                                exploration_id,
+                                agent_name,
+                                tool_name,
+                                &input_json,
+                                &tr!(
+                                    "Target '{}' di luar lingkup yang diizinkan",
+                                    "Target '{}' is outside the approved scope",
+                                    outside
+                                ),
+                            )
+                            .await;
                     }
                 }
             }
@@ -226,88 +233,128 @@ fn rule_matches(rule: &InterceptRuleRecord, tool_name: &str, input: &Value, inpu
     }
 }
 
-pub fn extract_target_host(tool_name: &str, input: &Value) -> Option<String> {
-    match tool_name {
-        "web_fetch" | "raw_http" | "browser_navigate" | "identity_diff" => input
-            .get("url")
-            .and_then(|u| u.as_str())
-            .and_then(|raw| Url::parse(raw).ok())
-            .and_then(|u| u.host_str().map(str::to_string)),
-        "auth_login" => input
-            .get("login_url")
-            .and_then(|u| u.as_str())
-            .and_then(|raw| Url::parse(raw).ok())
-            .and_then(|u| u.host_str().map(str::to_string)),
-        "race_http" => input
-            .get("url")
-            .and_then(|u| u.as_str())
-            .or_else(|| {
-                input
-                    .get("single")
-                    .and_then(|s| s.get("url"))
-                    .and_then(|u| u.as_str())
-            })
-            .and_then(|raw| Url::parse(raw).ok())
-            .and_then(|u| u.host_str().map(str::to_string)),
-        "bash_exec" => {
-            let cmd = input.get("command").and_then(|c| c.as_str())?;
-            for tok in cmd.split_whitespace() {
-                let clean = tok.trim_matches(|c| c == '\'' || c == '"');
-                if clean.starts_with("http://") || clean.starts_with("https://") {
-                    if let Ok(u) = Url::parse(clean) {
-                        if let Some(h) = u.host_str() {
-                            return Some(h.to_string());
-                        }
-                    }
-                }
-            }
-            None
+/// Where a tool call goes. No port means it is not known.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Target {
+    pub host: String,
+    pub port: Option<u16>,
+}
+
+impl std::fmt::Display for Target {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.port {
+            Some(port) => write!(f, "{}:{}", self.host, port),
+            None => f.write_str(&self.host),
         }
-        _ => None,
     }
 }
 
-pub fn host_matches_scope(host: &str, scopes: &[ScopeRule]) -> bool {
-    let h = host.trim().trim_end_matches('.').to_ascii_lowercase();
-    let parsed_ip: Option<IpAddr> = h.parse().ok();
+pub fn target_of(url: &Url) -> Option<Target> {
+    if url.scheme() == "file" {
+        return Some(Target { host: "file://".into(), port: None });
+    }
+    Some(Target { host: plain_host(url.host_str()?), port: url.port_or_known_default() })
+}
 
-    for rule in scopes.iter().filter(|s| s.approved) {
+fn plain_host(host: &str) -> String {
+    host.trim().trim_matches(['[', ']']).trim_end_matches('.').to_ascii_lowercase()
+}
+
+/// The ports of this HAVEN: panel, recording proxy and test browser.
+static OWN_PORTS: OnceLock<Vec<u16>> = OnceLock::new();
+
+pub fn set_own_ports(ports: Vec<u16>) {
+    let _ = OWN_PORTS.set(ports);
+}
+
+pub fn own_ports() -> &'static [u16] {
+    OWN_PORTS.get_or_init(|| crate::config::AppConfig::default().own_ports())
+}
+
+pub fn is_haven(target: &Target) -> bool {
+    let here = match target.host.parse::<IpAddr>() {
+        Ok(ip) => ip.to_canonical().is_loopback() || ip.is_unspecified(),
+        Err(_) => target.host == "localhost" || target.host.ends_with(".localhost"),
+    };
+    here && target.port.is_some_and(|p| own_ports().contains(&p))
+}
+
+/// Every address a tool call goes to.
+fn extract_targets(tool_name: &str, input: &Value) -> Vec<Target> {
+    let of = |value: Option<&Value>| Url::parse(value?.as_str()?).ok().as_ref().and_then(target_of);
+    match tool_name {
+        "web_fetch" | "raw_http" | "browser_navigate" | "identity_diff" => of(input.get("url")).into_iter().collect(),
+        "auth_login" => of(input.get("login_url")).into_iter().collect(),
+        "race_http" => [input.get("url"), input.pointer("/single/url")]
+            .into_iter()
+            .chain(input["requests"].as_array().into_iter().flatten().map(|r| r.get("url")))
+            .filter_map(of)
+            .collect(),
+        "bash_exec" => input.get("command").and_then(|c| c.as_str()).map(command_targets).unwrap_or_default(),
+        _ => vec![],
+    }
+}
+
+fn command_targets(command: &str) -> Vec<Target> {
+    static URLS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?i)https?://[^\s'"`|;<>()]+"#).unwrap());
+    static HOST_PORT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)([a-z0-9.-]+|\[[0-9a-f:.]+\]):(\d{1,5})\b").unwrap());
+    let mut targets: Vec<Target> = URLS
+        .find_iter(command)
+        // A header that only names another site does not go there.
+        .filter(|m| {
+            let before = command[..m.start()].trim_end().to_ascii_lowercase();
+            !before.ends_with("origin:") && !before.ends_with("referer:")
+        })
+        .filter_map(|m| Url::parse(m.as_str()).ok().as_ref().and_then(target_of))
+        .collect();
+    // curl and others accept an address without http://.
+    targets.extend(
+        HOST_PORT
+            .captures_iter(command)
+            .map(|c| Target { host: plain_host(&c[1]), port: c[2].parse().ok() })
+            .filter(is_haven),
+    );
+    targets
+}
+
+/// `contoh.id:8443` limits a domain or IP to one port.
+fn split_port(value: &str) -> (&str, Option<u16>) {
+    match value.rsplit_once(':') {
+        Some((host, port)) if !host.contains(':') => port.parse().map_or((value, None), |p| (host, Some(p))),
+        _ => (value, None),
+    }
+}
+
+/// Whether an address is inside the approved scope. An address with http(s)://
+/// allows its own port only; a site without a port answers on both 80 and 443.
+/// `port` is `None` when it is not known.
+pub fn target_matches_scope(host: &str, port: Option<u16>, scopes: &[ScopeRule]) -> bool {
+    const WEB: [u16; 2] = [80, 443];
+    let h = plain_host(host);
+    let ip: Option<IpAddr> = h.parse().ok();
+    let same_site = |allowed: &str| h == allowed || h.ends_with(&format!(".{}", allowed));
+    let same_port = |allowed: Option<u16>| match (port, allowed) {
+        (Some(p), Some(a)) => p == a || (WEB.contains(&p) && WEB.contains(&a)),
+        _ => true,
+    };
+
+    scopes.iter().filter(|s| s.approved).any(|rule| {
         let val = rule.value.trim().trim_end_matches('.').to_ascii_lowercase();
         match rule.kind.as_str() {
             "domain" => {
-                let dom = val.trim_start_matches("*.");
-                if h == dom || h.ends_with(&format!(".{}", dom)) {
-                    return true;
-                }
+                let (domain, allowed) = split_port(val.trim_start_matches("*."));
+                same_site(domain) && same_port(allowed)
             }
-            "url" => {
-                if let Ok(u) = Url::parse(&val) {
-                    if let Some(uh) = u.host_str() {
-                        let uh_low = uh.to_ascii_lowercase();
-                        if h == uh_low || h.ends_with(&format!(".{}", uh_low)) {
-                            return true;
-                        }
-                    }
-                }
-            }
-            "ip" => {
-                if let (Some(a), Ok(b)) = (parsed_ip, val.parse::<IpAddr>()) {
-                    if a == b {
-                        return true;
-                    }
-                }
-            }
-            "cidr" => {
-                if let (Some(ip), Ok(net)) = (parsed_ip, val.parse::<IpNet>()) {
-                    if net.contains(&ip) {
-                        return true;
-                    }
-                }
-            }
-            _ => {}
+            "url" => Url::parse(&val)
+                .ok()
+                .as_ref()
+                .and_then(target_of)
+                .is_some_and(|t| same_site(&t.host) && same_port(t.port)),
+            "ip" => ip.is_some() && ip == val.parse().ok(),
+            "cidr" => ip.is_some_and(|ip| val.parse::<IpNet>().is_ok_and(|net| net.contains(&ip))),
+            _ => false,
         }
-    }
-    false
+    })
 }
 
 #[cfg(test)]
@@ -334,11 +381,11 @@ mod tests {
                 approved: true,
             },
         ];
-        assert!(host_matches_scope("api.example.com", &scopes));
-        assert!(host_matches_scope("example.com", &scopes));
-        assert!(!host_matches_scope("notexample.com", &scopes));
-        assert!(host_matches_scope("10.10.5.42", &scopes));
-        assert!(!host_matches_scope("192.168.1.1", &scopes));
+        assert!(target_matches_scope("api.example.com", None, &scopes));
+        assert!(target_matches_scope("example.com", None, &scopes));
+        assert!(!target_matches_scope("notexample.com", None, &scopes));
+        assert!(target_matches_scope("10.10.5.42", None, &scopes));
+        assert!(!target_matches_scope("192.168.1.1", None, &scopes));
     }
 
     #[tokio::test]
@@ -366,5 +413,84 @@ mod tests {
         assert!(db.list_pending_approvals(Some(scan), true).unwrap().is_empty());
         let closed = &db.list_pending_approvals(Some(scan), false).unwrap()[0];
         assert_eq!((closed.status.as_str(), closed.decided_by.as_deref()), ("denied", Some("system")));
+    }
+
+    fn scope(kind: &str, value: &str) -> Vec<ScopeRule> {
+        vec![ScopeRule { id: 1, exploration_id: 1, kind: kind.into(), value: value.into(), approved: true }]
+    }
+
+    #[test]
+    fn url_scope_limits_the_port() {
+        let allowed = |address: &str, tool: &str, input: Value| {
+            let targets = extract_targets(tool, &input);
+            assert!(!targets.is_empty(), "{input}");
+            targets.iter().all(|t| target_matches_scope(&t.host, t.port, &scope("url", address)))
+        };
+        let local = "http://127.0.0.1:3000";
+        for (url, ok) in [
+            ("http://127.0.0.1:3000/a/b?c=http://other.id", true),
+            ("http://127.0.0.1:4000/", false),
+            ("http://127.0.0.1/", false),
+            ("file:///D:/data.txt", false),
+        ] {
+            for tool in ["web_fetch", "raw_http", "browser_navigate", "identity_diff"] {
+                assert_eq!(allowed(local, tool, json!({"url": url})), ok, "{tool} {url}");
+            }
+            assert_eq!(allowed(local, "auth_login", json!({"login_url": url})), ok, "{url}");
+            assert_eq!(allowed(local, "race_http", json!({"single": {"url": url}})), ok, "{url}");
+            let mixed = json!({"requests": [{"url": local}, {"url": url}]});
+            assert_eq!(allowed(local, "race_http", mixed), ok, "every request of a race counts: {url}");
+            if !url.starts_with("file") {
+                let command = format!("curl -s {local}/ && curl -H 'Origin: http://other.id' '{url}'");
+                assert_eq!(allowed(local, "bash_exec", json!({"command": command})), ok, "{command}");
+            }
+        }
+        for (url, ok) in [("https://contoh.id/x", true), ("https://contoh.id:8443/", false), ("http://contoh.id/", true), ("https://www.contoh.id/", true)] {
+            assert_eq!(allowed("https://contoh.id", "web_fetch", json!({"url": url})), ok, "{url}");
+        }
+    }
+
+    #[test]
+    fn domain_and_ip_scopes_allow_any_port() {
+        for port in [None, Some(80), Some(8443)] {
+            assert!(target_matches_scope("api.contoh.id", port, &scope("domain", "contoh.id")));
+            assert!(target_matches_scope("10.0.0.5", port, &scope("ip", "10.0.0.5")));
+            assert!(target_matches_scope("10.0.0.5", port, &scope("cidr", "10.0.0.0/24")));
+            assert!(target_matches_scope("::1", port, &scope("ip", "::1")));
+        }
+        for (kind, value) in [("domain", "contoh.id:8443"), ("domain", "10.0.0.5:8443")] {
+            let host = value.split(':').next().unwrap();
+            assert!(target_matches_scope(host, Some(8443), &scope(kind, value)), "{value}");
+            assert!(!target_matches_scope(host, Some(80), &scope(kind, value)), "{value}");
+        }
+    }
+
+    /// The AI could otherwise press the owner's buttons through HAVEN's own API.
+    #[tokio::test]
+    async fn haven_itself_is_refused() {
+        let db = Database::open_in_memory(SecretBox::from_bytes([3u8; 32])).unwrap();
+        let mut scans = Vec::new();
+        for (kind, value) in [("domain", "localhost"), ("ip", "127.0.0.1"), ("url", "http://127.0.0.1:8787")] {
+            scans.push(db.create_task("T", "", "g", &[(kind.into(), value.into())], true, false, false).unwrap().id);
+        }
+        db.create_intercept_rule("All", "*", "regex", ".*", "allow", 999).unwrap();
+        let gate = Interceptor::new(db);
+        for (tool, input) in [
+            ("web_fetch", json!({"url": "http://127.0.0.1:8787/api/patches/1/apply", "method": "POST"})),
+            ("raw_http", json!({"url": "http://localhost:8788/"})),
+            ("browser_navigate", json!({"url": "http://[::1]:8789/"})),
+            ("raw_http", json!({"url": "http://2130706433:8787/"})),
+            ("bash_exec", json!({"command": "curl -X POST 127.0.0.1:8787/api/patches/1/apply"})),
+            ("bash_exec", json!({"command": "echo ok; curl http://localhost:8787"})),
+        ] {
+            for scan in &scans {
+                for (target_gate, turbo) in [(true, false), (true, true), (false, true)] {
+                    let decision = gate.evaluate(Some(*scan), "w", tool, &input, target_gate, turbo).await.unwrap();
+                    assert!(matches!(&decision, GateDecision::Deny { decided_by, .. } if decided_by == "system"), "{tool} {input}: {decision:?}");
+                }
+            }
+        }
+        let near = json!({"command": "curl http://127.0.0.1:87870/ http://127.0.0.1:3000/8787"});
+        assert!(matches!(gate.evaluate(Some(scans[1]), "w", "bash_exec", &near, true, false).await.unwrap(), GateDecision::Allow { .. }));
     }
 }

@@ -5,6 +5,11 @@ import { chromium } from 'playwright-core';
 const PORT = Number(process.env.HAVEN_BROWSER_PORT || 8789);
 const HOST = '127.0.0.1';
 const VIEWPORT = { width: 1280, height: 800 };
+// Nothing in the test browser may open HAVEN's own pages: a link on the tested site could lead there.
+const OWN_PORTS = (process.env.HAVEN_OWN_PORTS || '8787,8788,8789').split(',');
+const AVOID_HAVEN = `--host-resolver-rules=${OWN_PORTS.flatMap((port) =>
+  ['localhost', '*.localhost', '127.0.0.1', '[::1]'].map((host) => `MAP ${host}:${port} ~NOTFOUND`),
+).join(',')}`;
 
 function detectExecutable() {
   if (process.env.HAVEN_BROWSER_EXE && fs.existsSync(process.env.HAVEN_BROWSER_EXE)) {
@@ -44,7 +49,7 @@ async function getBrowser(headed = false) {
     headedBrowserPromise = chromium.launch({
       headless: false,
       executablePath,
-      args: ['--no-first-run', '--disable-dev-shm-usage', `--window-size=${VIEWPORT.width},${VIEWPORT.height + 90}`],
+      args: [AVOID_HAVEN, '--no-first-run', '--disable-dev-shm-usage', `--window-size=${VIEWPORT.width},${VIEWPORT.height + 90}`],
     });
     const b = await headedBrowserPromise;
     b.on('disconnected', () => {
@@ -67,7 +72,7 @@ async function getBrowser(headed = false) {
   headlessBrowserPromise = chromium.launch({
     headless: true,
     executablePath,
-    args: ['--disable-gpu', '--no-first-run', '--disable-dev-shm-usage'],
+    args: [AVOID_HAVEN, '--disable-gpu', '--no-first-run', '--disable-dev-shm-usage'],
   });
   return headlessBrowserPromise;
 }
