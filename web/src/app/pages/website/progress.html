@@ -85,8 +85,8 @@
       <div class="between">
         <h2>{{ t().progress.activity }}</h2>
         <div class="segmented">
-          <button type="button" [attr.aria-pressed]="!full()" (click)="full.set(false)">{{ t().progress.short }}</button>
-          <button type="button" [attr.aria-pressed]="full()" (click)="full.set(true)">{{ t().progress.full }}</button>
+          <button type="button" [class.active]="!full()" [attr.aria-pressed]="!full()" (click)="full.set(false)">{{ t().progress.short }}</button>
+          <button type="button" [class.active]="full()" [attr.aria-pressed]="full()" (click)="full.set(true)">{{ t().progress.full }}</button>
         </div>
       </div>
       @if (activity.failed()) {

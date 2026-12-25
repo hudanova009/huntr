@@ -1,6 +1,6 @@
 /** Data and helpers shared by the tests. */
 import { ComponentFixture } from '@angular/core/testing';
-import { TaskRecord, WebsiteSummary } from './api/haven-api';
+import { DiffLine, FindingPatchRecord, FindingRecord, TaskRecord, WebsiteSummary } from './api/haven-api';
 
 export const NO_FINDINGS = { Critical: 0, High: 0, Medium: 0, Low: 0, Info: 0 };
 
@@ -62,4 +62,54 @@ export function type(fixture: ComponentFixture<unknown>, name: string, value: st
   field.value = value;
   field.dispatchEvent(new Event('input'));
   fixture.detectChanges();
+}
+
+export function finding(over: Partial<FindingRecord> = {}): FindingRecord {
+  return {
+    id: 5,
+    exploration_id: 3,
+    name: 'SQL Injection di pencarian',
+    vuln_class: 'SQLi',
+    severity: 'High',
+    confidence: 'high',
+    proof_basis: 'executed-live',
+    status: 'confirmed',
+    verification_status: 'verified',
+    summary: 'Parameter q masuk ke SQL apa adanya.',
+    poc: "GET /search?q=' OR 1=1--",
+    measured_impact: 'Semua pengaduan terbaca.',
+    remediation: 'Pakai parameter terikat.',
+    finding_type: 'keamanan',
+    created_at: '2026-12-25T00:00:00Z',
+    ...over,
+  };
+}
+
+export const DIFF: DiffLine[] = [
+  { kind: 'context', old_line: 10, new_line: 10, text: 'app.get("/search", (req, res) => {' },
+  { kind: 'delete', old_line: 11, text: '  const sql = "… LIKE \'%" + q + "%\'";' },
+  { kind: 'delete', old_line: 12, text: '  db.all(sql, done);' },
+  { kind: 'insert', new_line: 11, text: '  db.all("… LIKE ?", [`%${q}%`], done);' },
+  { kind: 'context', old_line: 13, new_line: 12, text: '});' },
+];
+
+export function patch(over: Partial<FindingPatchRecord> = {}): FindingPatchRecord {
+  return {
+    id: 7,
+    finding_id: 5,
+    exploration_id: 3,
+    file_path: 'server.js',
+    root_cause: 'Masukan digabung ke SQL.',
+    original_code: '',
+    patched_code: '',
+    unified_diff: '--- a/server.js',
+    search_block: '',
+    replace_block: '',
+    diff_lines: DIFF,
+    status: 'proposed',
+    backup_path: '',
+    retest_result: '',
+    created_at: '2026-12-25T00:00:00Z',
+    ...over,
+  };
 }

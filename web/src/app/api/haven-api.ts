@@ -111,6 +111,8 @@ export interface FindingRecord {
   measured_impact: string;
   remediation: string;
   finding_type?: string;
+  /** Browser checks, only when asked for one scan. */
+  verifications?: Pick<FindingVerification, 'outcome' | 'role_label' | 'notes' | 'evidence_url'>[];
   created_at: string;
 }
 
@@ -727,6 +729,7 @@ export class HavenApi {
   listFindingPatches(findingId: number): Observable<{ patches: FindingPatchRecord[] }> {
     return this.http.get<{ patches: FindingPatchRecord[] }>(
       `${this.baseUrl}/findings/${findingId}/patches`,
+      quietly(),
     );
   }
 
@@ -734,6 +737,7 @@ export class HavenApi {
     return this.http.post<{ patch: FindingPatchRecord }>(
       `${this.baseUrl}/findings/${findingId}/generate-patch`,
       {},
+      quietly(),
     );
   }
 
@@ -741,6 +745,7 @@ export class HavenApi {
     return this.http.post<{ ok: boolean; status: string; backup_path: string }>(
       `${this.baseUrl}/patches/${patchId}/apply`,
       {},
+      quietly(),
     );
   }
 
@@ -748,6 +753,7 @@ export class HavenApi {
     return this.http.post<{ ok: boolean; status: string }>(
       `${this.baseUrl}/patches/${patchId}/reject`,
       {},
+      quietly(),
     );
   }
 
@@ -755,6 +761,7 @@ export class HavenApi {
     return this.http.post<{ ok: boolean; retest_result: string }>(
       `${this.baseUrl}/patches/${patchId}/retest`,
       {},
+      quietly(),
     );
   }
 
@@ -762,6 +769,7 @@ export class HavenApi {
     return this.http.post<{ ok: boolean; status: string }>(
       `${this.baseUrl}/patches/${patchId}/rollback`,
       {},
+      quietly(),
     );
   }
 

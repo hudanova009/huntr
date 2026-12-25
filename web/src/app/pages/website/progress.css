@@ -195,6 +195,7 @@ h3 {
   display: block;
   cursor: pointer;
   font-weight: 500;
+  color: var(--text);
   line-height: 1.45;
 }
 .node summary span {

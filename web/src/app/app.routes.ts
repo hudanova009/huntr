@@ -36,7 +36,7 @@ export const routes: Routes = [
         children: [
           { path: 'ringkasan', loadComponent: () => import('./pages/website/overview').then((m) => m.Overview) },
           { path: 'progres', loadComponent: () => import('./pages/website/progress').then((m) => m.Progress) },
-          { path: 'temuan', loadComponent: () => import('./pages/website/soon').then((m) => m.Soon) },
+          { path: 'temuan', loadComponent: () => import('./pages/website/findings').then((m) => m.Findings) },
           { path: 'browser', loadComponent: () => import('./pages/website/soon').then((m) => m.Soon) },
           { path: 'lalu-lintas', loadComponent: () => import('./pages/website/soon').then((m) => m.Soon) },
           { path: 'persetujuan', loadComponent: () => import('./pages/website/soon').then((m) => m.Soon) },

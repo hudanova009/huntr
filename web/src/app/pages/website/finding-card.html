@@ -1,0 +1,147 @@
+@let f = finding();
+<article class="card {{ f.severity.toLowerCase() }}">
+  <header>
+    <div class="title">
+      <div class="tags">
+        <span class="pill {{ f.severity.toLowerCase() }}">{{ severity(t(), f.severity) }}</span>
+        <span class="state" [class.done]="f.status === 'fixed'">{{ findingStatus(t(), f.status) }}</span>
+        @if (f.finding_type === 'fungsional') {
+          <span class="state">{{ t().findings.functional }}</span>
+        }
+      </div>
+      <h2>{{ f.name }}</h2>
+    </div>
+    <app-menu [label]="t().findings.more" icon="more" [iconOnly]="true" look="ghost icon">
+      @if (['open', 'confirmed'].includes(f.status)) {
+        <button type="button" (click)="mark('fixed')">{{ t().findings.markFixed }}</button>
+        <button type="button" (click)="mark('false_positive')">{{ t().findings.markNotHole }}</button>
+        <button type="button" (click)="mark('ignored')">{{ t().findings.markIgnored }}</button>
+      } @else {
+        <button type="button" (click)="mark('open')">{{ t().findings.reopen }}</button>
+      }
+    </app-menu>
+  </header>
+
+  <div class="about">
+    @if (f.summary) {
+      <section>
+        <h3>{{ t().findings.summary }}</h3>
+        <p>{{ f.summary }}</p>
+      </section>
+    }
+    @if (f.measured_impact) {
+      <section>
+        <h3>{{ t().findings.impact }}</h3>
+        <p>{{ f.measured_impact }}</p>
+      </section>
+    }
+    @if (f.remediation) {
+      <section>
+        <h3>{{ t().findings.advice }}</h3>
+        <p>{{ f.remediation }}</p>
+      </section>
+    }
+  </div>
+
+  @if (f.poc) {
+    <details class="proof" [open]="shortProof()">
+      <summary>{{ t().findings.proof }}</summary>
+      <pre>{{ f.poc }}</pre>
+    </details>
+  }
+
+  @for (v of f.verifications ?? []; track $index) {
+    <p class="check" [class.ok]="v.outcome === 'verified'">
+      <app-icon [name]="v.outcome === 'verified' ? 'check' : 'info'" [size]="16" />
+      <span>
+        <b>{{ outcome(v.outcome) }}</b>
+        @if (v.role_label) {
+          · {{ t().proof.as(v.role_label) }}
+        }
+        @if (v.notes) {
+          <span class="muted">{{ v.notes }}</span>
+        }
+      </span>
+    </p>
+  }
+
+  <div class="fix">
+    <h3>{{ t().fix.title }}</h3>
+    @if (jobs.busy(f.id)) {
+      <p class="busy" role="status"><span class="spinner"></span> {{ t().fix.preparing }}</p>
+    } @else {
+      @if (patch(); as p) {
+        <p class="file">
+          <app-icon name="file" [size]="15" /> <code>{{ p.file_path }}</code>
+          <span class="pill" [class.ok]="inCode()">{{ patchStatus(t(), p.status) }}</span>
+        </p>
+        @if (p.root_cause) {
+          <p>{{ p.root_cause }}</p>
+        }
+        @if (p.status === 'rejected') {
+          <p class="muted">{{ t().fix.rejected }}</p>
+        } @else {
+          <app-diff-view [patch]="p" />
+        }
+        @if (inCode()) {
+          <p class="notice ok"><app-icon name="check" /> {{ t().fix.restart }}</p>
+        }
+        @if (p.retest_result) {
+          <p class="muted">{{ t().fix.lastRetest }} {{ p.retest_result }}</p>
+        }
+      }
+
+      @if (error() || jobs.error(f.id); as message) {
+        <p class="notice bad" role="alert"><app-icon name="alert" /> {{ message }}</p>
+      }
+
+      <div class="row">
+        @if (patch() && waiting()) {
+          <button type="button" class="confirm" [disabled]="!!doing()" (click)="apply(patch()!)">
+            @if (doing() === 'apply') {
+              <span class="spinner"></span>
+            } @else {
+              <app-icon name="check" [size]="16" />
+            }
+            {{ t().fix.confirm }}
+          </button>
+          @if (patch()!.status === 'proposed') {
+            <button type="button" class="secondary" [disabled]="!!doing()" (click)="reject(patch()!)">{{ t().fix.reject }}</button>
+          }
+        } @else if (patch() && inCode()) {
+          <button type="button" class="secondary" [disabled]="!!doing()" (click)="retest(patch()!)">
+            @if (doing() === 'retest') {
+              <span class="spinner"></span>
+            } @else {
+              <app-icon name="refresh" [size]="15" />
+            }
+            {{ t().fix.retest }}
+          </button>
+          <button type="button" class="ghost" [disabled]="!!doing()" (click)="undo(patch()!)"><app-icon name="undo" [size]="15" /> {{ t().fix.undo }}</button>
+        } @else if (!codeSource().configured) {
+          <p class="muted none">
+            {{ t().fix.noCode }}
+            <a [routerLink]="['/website', websiteId(), 'atur']">{{ t().fix.setCode }}</a>
+          </p>
+        } @else if (loaded()) {
+          <button type="button" class="secondary" (click)="prepare()">
+            <app-icon name="sparkles" [size]="16" /> {{ jobs.error(f.id) ? t().common.retry : t().fix.prepare }}
+          </button>
+        }
+      </div>
+    }
+
+    @if (older().length) {
+      <details class="older">
+        <summary>{{ t().fix.older(older().length) }}</summary>
+        @for (p of older(); track p.id) {
+          <p class="file">
+            <app-icon name="file" [size]="15" /> <code>{{ p.file_path }}</code>
+            <span class="pill">{{ patchStatus(t(), p.status) }}</span>
+          </p>
+          <app-diff-view [patch]="p" />
+        }
+      </details>
+    }
+  </div>
+</article>
