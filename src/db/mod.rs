@@ -155,6 +155,7 @@ CREATE TABLE IF NOT EXISTS findings (
     measured_impact     TEXT NOT NULL DEFAULT '',
     remediation         TEXT NOT NULL DEFAULT '',
     report_md           TEXT NOT NULL DEFAULT '',
+    finding_type        TEXT NOT NULL DEFAULT 'keamanan',
     created_at          TEXT NOT NULL,
     updated_at          TEXT NOT NULL
 );
@@ -509,6 +510,8 @@ pub struct FindingRecord {
     pub measured_impact: String,
     pub remediation: String,
     pub report_md: String,
+    #[serde(default)]
+    pub finding_type: String,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -1448,10 +1451,46 @@ impl Database {
         self.get_finding(id)?.ok_or_else(|| anyhow!("finding missing after insert"))
     }
 
+    /// Catat temuan bertipe "fungsional" (Bug Fungsional). Memakai ulang tabel findings:
+    /// summary = perilaku (diharapkan vs aktual), poc = langkah reproduksi, severity = prioritas.
+    #[allow(clippy::too_many_arguments)]
+    pub fn create_functional_bug(
+        &self,
+        exploration_id: i64,
+        node_id: Option<i64>,
+        name: &str,
+        summary: &str,
+        poc: &str,
+        measured_impact: &str,
+        remediation: &str,
+        severity: &str,
+    ) -> Result<FindingRecord> {
+        let now = Utc::now().to_rfc3339();
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO findings(exploration_id, node_id, name, vuln_class, severity, confidence, proof_basis, summary, poc, measured_impact, remediation, finding_type, created_at, updated_at)
+             VALUES (?1, ?2, ?3, '', ?4, 'high', 'functional-test', ?5, ?6, ?7, ?8, 'fungsional', ?9, ?9)",
+            params![
+                exploration_id,
+                node_id,
+                name,
+                severity,
+                summary,
+                poc,
+                measured_impact,
+                remediation,
+                now
+            ],
+        )?;
+        let id = conn.last_insert_rowid();
+        drop(conn);
+        self.get_finding(id)?.ok_or_else(|| anyhow!("finding missing after insert"))
+    }
+
     pub fn get_finding(&self, id: i64) -> Result<Option<FindingRecord>> {
         let conn = self.conn.lock().unwrap();
         conn.query_row(
-            "SELECT id, exploration_id, node_id, name, vuln_class, severity, confidence, proof_basis, status, verification_status, summary, poc, measured_impact, remediation, report_md, created_at, updated_at
+            "SELECT id, exploration_id, node_id, name, vuln_class, severity, confidence, proof_basis, status, verification_status, summary, poc, measured_impact, remediation, report_md, created_at, updated_at, finding_type
              FROM findings WHERE id=?1",
             params![id],
             map_finding,
@@ -1465,7 +1504,7 @@ impl Database {
         let mut out = Vec::new();
         if let Some(eid) = exploration_id {
             let mut stmt = conn.prepare(
-                "SELECT id, exploration_id, node_id, name, vuln_class, severity, confidence, proof_basis, status, verification_status, summary, poc, measured_impact, remediation, report_md, created_at, updated_at
+                "SELECT id, exploration_id, node_id, name, vuln_class, severity, confidence, proof_basis, status, verification_status, summary, poc, measured_impact, remediation, report_md, created_at, updated_at, finding_type
                  FROM findings WHERE exploration_id=?1 ORDER BY id DESC",
             )?;
             for r in stmt.query_map(params![eid], map_finding)? {
@@ -1473,7 +1512,7 @@ impl Database {
             }
         } else {
             let mut stmt = conn.prepare(
-                "SELECT id, exploration_id, node_id, name, vuln_class, severity, confidence, proof_basis, status, verification_status, summary, poc, measured_impact, remediation, report_md, created_at, updated_at
+                "SELECT id, exploration_id, node_id, name, vuln_class, severity, confidence, proof_basis, status, verification_status, summary, poc, measured_impact, remediation, report_md, created_at, updated_at, finding_type
                  FROM findings ORDER BY id DESC",
             )?;
             for r in stmt.query_map([], map_finding)? {
@@ -2859,6 +2898,7 @@ fn map_finding(r: &rusqlite::Row<'_>) -> rusqlite::Result<FindingRecord> {
         measured_impact: r.get(12)?,
         remediation: r.get(13)?,
         report_md: r.get(14)?,
+        finding_type: r.get(17)?,
         created_at: r.get(15)?,
         updated_at: r.get(16)?,
     })
@@ -2953,6 +2993,43 @@ mod tests {
         assert!(db.get_local_code_target(exp).unwrap().is_some());
         assert!(db.delete_local_code_target(exp).unwrap());
         assert!(db.get_local_code_target(exp).unwrap().is_none());
+    }
+
+    #[test]
+    fn test_finding_type_defaults_and_functional_bug() {
+        let db = Database::open_in_memory(SecretBox::from_bytes([5u8; 32])).unwrap();
+        let task = db
+            .create_task(
+                "App",
+                "s",
+                "g",
+                &[("domain".into(), "e.com".into())],
+                true,
+                false,
+                false,
+            )
+            .unwrap();
+        let sec = db
+            .create_finding(
+                task.id, None, "SQLi", "SQLi", "High", "high", "executed", "sum", "poc", "impact",
+                "fix",
+            )
+            .unwrap();
+        assert_eq!(sec.finding_type, "keamanan");
+        let bug = db
+            .create_functional_bug(
+                task.id,
+                None,
+                "Approve gagal",
+                "Diharapkan tersimpan; nyatanya 500",
+                "1. buka /x",
+                "",
+                "Perbaiki handler",
+                "Medium",
+            )
+            .unwrap();
+        assert_eq!(bug.finding_type, "fungsional");
+        assert_eq!(db.list_findings(Some(task.id)).unwrap().len(), 2);
     }
 
     #[test]
