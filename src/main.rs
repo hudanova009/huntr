@@ -407,6 +407,16 @@ mod tests {
             ..Default::default()
         };
         legacy_db(&cfg.db_path());
+        // The legacy DB is sealed with a fixed key (SecretBox::from_bytes([3; 32]))
+        // that it never writes to key_dir; persist it so the §7 "missing key with
+        // stored secrets" guard passes and this test exercises the port/migration
+        // behaviour it is about.
+        std::fs::create_dir_all(&cfg.key_dir).unwrap();
+        std::fs::write(
+            PathBuf::from(&cfg.key_dir).join("secret.key"),
+            hex::encode([3u8; 32]),
+        )
+        .unwrap();
         let error = start_server(&cfg).await.err().expect("harus menolak").to_string();
         assert!(error.contains("sudah dipakai"), "{error}");
         let error = open_for_command(&cfg).err().expect("harus menolak").to_string();
