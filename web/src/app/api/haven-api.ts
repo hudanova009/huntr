@@ -166,6 +166,13 @@ export interface SshTargetConfig {
   updated_at?: string;
 }
 
+export interface LocalCodeConfig {
+  exploration_id: number;
+  app_root_path: string;
+  auto_git_branch: boolean;
+  created_at?: string;
+}
+
 export interface BrowserState {
   active: boolean;
   url: string;
@@ -472,6 +479,37 @@ export class HavenApi {
 
   deleteSshConfig(taskId: number): Observable<{ ok: boolean }> {
     return this.http.delete<{ ok: boolean }>(`${this.baseUrl}/tasks/${taskId}/ssh`);
+  }
+
+  // Local Code Folder (standalone remediation target)
+  getLocalCode(taskId: number): Observable<{ local_code: LocalCodeConfig | null }> {
+    return this.http.get<{ local_code: LocalCodeConfig | null }>(
+      `${this.baseUrl}/tasks/${taskId}/local-code`,
+    );
+  }
+
+  saveLocalCode(
+    taskId: number,
+    payload: { app_root_path: string; auto_git_branch: boolean },
+  ): Observable<{ local_code: LocalCodeConfig }> {
+    return this.http.put<{ local_code: LocalCodeConfig }>(
+      `${this.baseUrl}/tasks/${taskId}/local-code`,
+      payload,
+    );
+  }
+
+  validateLocalCode(
+    taskId: number,
+    app_root_path: string,
+  ): Observable<{ ok: boolean; root: string; entries: string[] }> {
+    return this.http.post<{ ok: boolean; root: string; entries: string[] }>(
+      `${this.baseUrl}/tasks/${taskId}/local-code/validate`,
+      { app_root_path },
+    );
+  }
+
+  deleteLocalCode(taskId: number): Observable<{ ok: boolean }> {
+    return this.http.delete<{ ok: boolean }>(`${this.baseUrl}/tasks/${taskId}/local-code`);
   }
 
   // Findings & GitLab-Style Code Patches

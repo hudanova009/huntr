@@ -9,6 +9,7 @@ import {
   FindingVerification,
   IdentityDiffResult,
   SshTargetConfig,
+  LocalCodeConfig,
   TaskCredential,
   TaskProgress,
   TaskRecord,
@@ -151,6 +152,14 @@ export class Tasks implements OnInit, OnDestroy {
   protected sshAutoBranch = true;
   protected readonly sshBusy = signal(false);
   protected readonly sshMsg = signal('');
+
+  // Local code folder (standalone remediation target; preferred over SSH)
+  protected readonly localConfig = signal<LocalCodeConfig | null>(null);
+  protected localRootPath = '';
+  protected localAutoBranch = false;
+  protected readonly localBusy = signal(false);
+  protected readonly localMsg = signal('');
+  protected readonly localEntries = signal<string[]>([]);
 
   private pollTimer?: ReturnType<typeof setInterval>;
 
@@ -371,6 +380,14 @@ export class Tasks implements OnInit, OnDestroy {
   }
 
   protected loadTaskMeta(id: number): void {
+    this.api.getLocalCode(id).subscribe({
+      next: (r) => {
+        this.localConfig.set(r.local_code ?? null);
+        this.localRootPath = r.local_code?.app_root_path ?? '';
+        this.localAutoBranch = r.local_code?.auto_git_branch ?? false;
+        this.localEntries.set([]);
+      },
+    });
     this.api.getTask(id).subscribe({
       next: (res) => {
         this.selectedProgress.set(res.progress);
@@ -771,6 +788,58 @@ export class Tasks implements OnInit, OnDestroy {
       this.sshUsername = '';
       this.sshSecret = '';
       this.sshMsg.set('Konfigurasi SSH dihapus.');
+    });
+  }
+
+  protected validateLocal(): void {
+    const task = this.selectedTask();
+    if (!task || !this.localRootPath.trim()) return;
+    this.localBusy.set(true);
+    this.localMsg.set('Memeriksa folder…');
+    this.api.validateLocalCode(task.id, this.localRootPath.trim()).subscribe({
+      next: (r) => {
+        this.localBusy.set(false);
+        this.localEntries.set(r.entries ?? []);
+        this.localMsg.set(`✓ Folder valid: ${r.root} (${r.entries.length} entri teratas)`);
+      },
+      error: (e) => {
+        this.localBusy.set(false);
+        this.localEntries.set([]);
+        this.localMsg.set(`✕ ${e?.error?.error ?? e.message}`);
+      },
+    });
+  }
+
+  protected saveLocal(): void {
+    const task = this.selectedTask();
+    if (!task || !this.localRootPath.trim()) return;
+    this.localBusy.set(true);
+    this.api
+      .saveLocalCode(task.id, {
+        app_root_path: this.localRootPath.trim(),
+        auto_git_branch: this.localAutoBranch,
+      })
+      .subscribe({
+        next: (r) => {
+          this.localConfig.set(r.local_code);
+          this.localBusy.set(false);
+          this.localMsg.set('✓ Folder kode lokal disimpan. Diutamakan di atas SSH saat membuat patch.');
+        },
+        error: (e) => {
+          this.localBusy.set(false);
+          this.localMsg.set(`✕ Gagal menyimpan: ${e?.error?.error ?? e.message}`);
+        },
+      });
+  }
+
+  protected deleteLocal(): void {
+    const task = this.selectedTask();
+    if (!task || !confirm('Hapus konfigurasi folder kode lokal untuk scan ini?')) return;
+    this.api.deleteLocalCode(task.id).subscribe(() => {
+      this.localConfig.set(null);
+      this.localRootPath = '';
+      this.localEntries.set([]);
+      this.localMsg.set('Konfigurasi folder lokal dihapus.');
     });
   }
 

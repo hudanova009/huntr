@@ -760,6 +760,37 @@
           </ol>
         </div>
       </div>
+
+      <div style="border: 1px solid var(--border); border-radius: 12px; padding: 1rem; background: var(--surface-sub); margin-top: 0.85rem">
+        <h3>📁 Kode Lokal (Standalone)</h3>
+        <p style="font-size: 0.84rem; color: var(--muted); margin: 0.25rem 0 0.75rem; line-height: 1.6">
+          Alternatif SSH untuk pemakaian mandiri: tunjuk folder proyek di komputer ini, dan HAVEN menambal kode <strong>langsung di folder itu</strong> (tetap dikurung di dalam root, backup <code>.haven.bak</code> otomatis, dan tetap menunggu klik Accept Anda). Jika SSH dan folder lokal sama-sama diisi, <strong>folder lokal diutamakan</strong>.
+        </p>
+        @if (localMsg()) {
+          <div class="toast">{{ localMsg() }}</div>
+        }
+        <label>Path Folder Proyek</label>
+        <input [(ngModel)]="localRootPath" placeholder="D:/PROJECT/aptiscan/sample" />
+        <label style="display:flex;align-items:center;gap:0.4rem;margin-top:0.55rem;font-weight:normal">
+          <input type="checkbox" [(ngModel)]="localAutoBranch" style="width:auto;margin:0" />
+          Buat git branch otomatis sebelum menambal (jika repo git)
+        </label>
+        <div class="row" style="margin-top:0.65rem">
+          <button class="secondary" (click)="validateLocal()" [disabled]="localBusy()">🔍 Validasi Folder</button>
+          <button (click)="saveLocal()" [disabled]="localBusy()">💾 Simpan Folder Lokal</button>
+          @if (localConfig()) {
+            <button class="danger" (click)="deleteLocal()">🗑 Hapus</button>
+          }
+        </div>
+        @if (localEntries().length) {
+          <label style="margin-top:0.7rem">Isi folder (teratas)</label>
+          <div class="row" style="flex-wrap:wrap;gap:0.3rem">
+            @for (e of localEntries(); track e) {
+              <span class="pill">{{ e }}</span>
+            }
+          </div>
+        }
+      </div>
     }
 
     <!-- SUB-TAB 5: LIVE ACTIVITY -->

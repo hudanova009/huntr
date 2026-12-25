@@ -71,4 +71,11 @@ describe('Findings card', () => {
     expect(primary).toBeTruthy();
     expect(primary!.textContent ?? '').not.toContain('Confirm');
   });
+
+  it('label tombol patch bersifat netral (bukan khusus SSH)', async () => {
+    const el = await render();
+    const btn = el.querySelector('.finding-actions-primary button');
+    expect(btn?.textContent).toContain('Buat Patch');
+    expect(btn?.textContent).not.toContain('SSH');
+  });
 });
