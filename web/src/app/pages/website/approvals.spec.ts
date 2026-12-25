@@ -20,6 +20,7 @@ const item = (id: number, over: Partial<PendingApproval> = {}): PendingApproval 
 describe('Approvals', () => {
   function open(list: PendingApproval[]) {
     const api = {
+      activeScans: () => of(),
       getWebsite: vi.fn(() => of({ website: site(), scans: [scan({ id: 3 })] })),
       listPendingApprovals: vi.fn(() => of({ pending: list })),
       decideApproval: vi.fn((_id: number, _yes: boolean) => of({ ok: true })),

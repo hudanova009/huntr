@@ -60,6 +60,13 @@ export interface TaskRecord {
   pending_approvals?: number;
 }
 
+/** A scan HAVEN works on now, as listed in the top bar. */
+export interface ActiveScan extends TaskRecord {
+  website_name: string;
+  /** False for a finished scan whose fixes are still being prepared. */
+  active: boolean;
+}
+
 /** How far the fixes of a scan are. */
 export interface FixCounts {
   total: number;
@@ -452,6 +459,10 @@ export class HavenApi {
 
   updateWebsite(id: number, payload: WebsiteInput): Observable<{ website: WebsiteSummary }> {
     return this.http.put<{ website: WebsiteSummary }>(`${this.baseUrl}/websites/${id}`, payload, quietly());
+  }
+
+  activeScans(): Observable<{ limit: number; scans: ActiveScan[] }> {
+    return this.http.get<{ limit: number; scans: ActiveScan[] }>(`${this.baseUrl}/active-scans`, quietly());
   }
 
   deleteWebsite(id: number): Observable<{ ok: boolean }> {

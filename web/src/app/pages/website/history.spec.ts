@@ -18,6 +18,7 @@ describe('History', () => {
   function open() {
     const ask = vi.fn(async (_q: Question) => yes);
     const api = {
+      activeScans: () => of(),
       getWebsite: vi.fn(() => of({ website: site(), scans })),
       deleteTask: vi.fn((id: number) => {
         scans = scans.filter((s) => s.id !== id);

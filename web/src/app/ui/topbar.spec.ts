@@ -8,7 +8,7 @@ import { Topbar } from './topbar';
 describe('Topbar', () => {
   async function render(api: object) {
     localStorage.clear();
-    TestBed.configureTestingModule({ providers: [provideRouter([]), { provide: HavenApi, useValue: api }] });
+    TestBed.configureTestingModule({ providers: [provideRouter([]), { provide: HavenApi, useValue: { activeScans: () => of({ limit: 2, scans: [] }), ...api } }] });
     const fixture = TestBed.createComponent(Topbar);
     await fixture.whenStable();
     return { fixture, el: fixture.nativeElement as HTMLElement };
@@ -19,6 +19,7 @@ describe('Topbar', () => {
     const { fixture, el } = await render({ ...health(true), setLanguage: () => of({}) });
     expect(el.querySelector('.brand')?.textContent).toContain('HAVEN');
     expect(el.querySelector('a[href="/pengaturan"]')?.textContent).toContain('Pengaturan');
+    expect(el.querySelector('app-active-scans-menu')?.textContent).toContain('Scan aktif');
     expect(el.textContent).not.toContain('AI belum diatur');
     TestBed.inject(LanguageService).use('en').subscribe();
     await fixture.whenStable();

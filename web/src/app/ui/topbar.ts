@@ -3,12 +3,13 @@ import { RouterLink } from '@angular/router';
 import { AppStatus } from '../core/app-status.service';
 import { LanguageService } from '../core/language.service';
 import { ThemeService } from '../core/theme.service';
+import { ActiveScansMenu } from './active-scans-menu';
 import { Icon } from './icon';
 
 /** Top of every page; breadcrumbs go inside. */
 @Component({
   selector: 'app-topbar',
-  imports: [RouterLink, Icon],
+  imports: [RouterLink, ActiveScansMenu, Icon],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <header>
@@ -28,6 +29,7 @@ import { Icon } from './icon';
           <app-icon name="alert" [size]="15" /> <span>{{ t().topbar.aiMissing }}</span>
         </a>
       }
+      <app-active-scans-menu />
       <button
         type="button"
         class="theme-btn ghost icon"

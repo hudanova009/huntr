@@ -1,11 +1,11 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, untracked } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
-import { ActivatedRoute, NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
-import { filter, map, startWith } from 'rxjs';
+import { ActivatedRoute, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
+import { map } from 'rxjs';
 import { TaskRecord } from '../../api/haven-api';
 import { relativeTime } from '../../core/labels';
 import { LanguageService } from '../../core/language.service';
-import { ScanPage, landingPage } from '../../core/scan-status';
+import { ScanPage, scanLink } from '../../core/scan-status';
 import { WebsiteStore } from '../../core/website-store';
 import { Empty } from '../../ui/empty';
 import { Icon, IconName } from '../../ui/icon';
@@ -42,15 +42,6 @@ export class WebsiteShell {
   private readonly websiteId = toSignal(inject(ActivatedRoute).paramMap.pipe(map((p) => Number(p.get('wid')))), {
     requireSync: true,
   });
-  /** The scan page now open, null on pages about the website itself. */
-  private readonly page = toSignal(
-    this.router.events.pipe(
-      filter((e) => e instanceof NavigationEnd),
-      startWith(null),
-      map(() => (/\/scan\/\d+\/([a-z-]+)/.exec(this.router.url)?.[1] as ScanPage) ?? null),
-    ),
-    { requireSync: true },
-  );
 
   protected readonly badges = computed<Partial<Record<ScanPage, number>>>(() => ({
     temuan: this.store.scan()?.progress?.findings_count,
@@ -65,7 +56,7 @@ export class WebsiteShell {
   }
 
   protected choose(scan: TaskRecord): void {
-    this.router.navigate(['/website', this.websiteId(), 'scan', scan.id, this.page() ?? landingPage(scan)]);
+    this.router.navigate(scanLink(this.router.url, scan));
   }
 
   protected ago(iso: string): string {

@@ -32,6 +32,10 @@ export const endReason = (t: Dict, scan: TaskRecord) =>
 export const landingPage = (scan: TaskRecord): ScanPage =>
   scan.status === 'achieved' && !isVerifying(scan) ? 'temuan' : 'progres';
 
+/** Where choosing a scan leads: the scan page open at `url` stays, elsewhere the one that matters most. */
+export const scanLink = (url: string, scan: TaskRecord): unknown[] =>
+  ['/website', scan.website_id, 'scan', scan.id, /\/scan\/\d+\/([a-z-]+)/.exec(url)?.[1] ?? landingPage(scan)];
+
 export interface ScanStage {
   label: string;
   state: 'selesai' | 'jalan' | 'dijeda' | 'menunggu';

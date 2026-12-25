@@ -1,6 +1,6 @@
 /** Data and helpers shared by the tests. */
 import { ComponentFixture } from '@angular/core/testing';
-import { DiffLine, FindingPatchRecord, FindingRecord, FixJob, TaskRecord, WebsiteSummary } from './api/haven-api';
+import { ActiveScan, DiffLine, FindingPatchRecord, FindingRecord, FixJob, TaskRecord, WebsiteSummary } from './api/haven-api';
 
 export const NO_FINDINGS = { Critical: 0, High: 0, Medium: 0, Low: 0, Info: 0 };
 
@@ -47,6 +47,10 @@ export function scan(over: object = {}): TaskRecord {
     pending_approvals: 0,
     ...over,
   };
+}
+
+export function activeScan(over: object = {}): ActiveScan {
+  return { ...scan({ status: 'running', verification_status: 'pending' }), website_name: 'SP-Lapor', active: true, ...over };
 }
 
 export const textOf = (el: Element) => (el.textContent ?? '').replace(/\s+/g, ' ').trim();

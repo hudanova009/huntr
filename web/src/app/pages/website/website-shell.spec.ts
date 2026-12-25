@@ -6,20 +6,21 @@ import { NEVER, Observable, Subject, of, throwError } from 'rxjs';
 import { HavenApi, HealthResponse } from '../../api/haven-api';
 import { AppStatus } from '../../core/app-status.service';
 import { routes } from '../../app.routes';
-import { press, scan, site, textOf, type } from '../../testing';
+import { activeScan, press, scan, site, textOf, type } from '../../testing';
 
 describe('website pages', () => {
   let answer: Observable<unknown>;
   let createWebsiteScan: ReturnType<typeof vi.fn>;
 
-  async function open(url: string, website: object, scans: object[]) {
-    answer = of({ website: site(website), scans });
+  async function open(url: string, website: object, scans: object[], first: Observable<unknown> = of({ website: site(website), scans })) {
+    answer = first;
     createWebsiteScan = vi.fn(() => of({ task: scan({ id: 20, status: 'running' }) }));
     const api = {
       getWebsite: () => answer,
       createWebsiteScan,
       health: () => NEVER,
       listFindings: () => of({ findings: [] }),
+      activeScans: () => of({ limit: 2, scans: [activeScan({ id: 7, website_id: 2, website_name: 'Portal Desa', progress: { percent: 60, phase: 'Menguji' } })] }),
     };
     TestBed.configureTestingModule({
       providers: [
@@ -79,11 +80,27 @@ describe('website pages', () => {
   });
 
   it('stays on the same page when another scan is chosen', async () => {
-    const { harness, el, settle, url } = await open('/website/2/scan/3/browser', { id: 2 }, [scan({ id: 3 }), scan({ id: 2 })]);
+    const { harness, el, settle, url } = await open('/website/2/scan/3/browser', { id: 2 }, [scan({ id: 3, website_id: 2 }), scan({ id: 2, website_id: 2 })]);
     press(harness.fixture, 'Scan #3', el.querySelector('app-topbar'));
     press(harness.fixture, 'Scan #2', el.querySelector('app-topbar .menu-list'));
     await settle();
     expect(url()).toBe('/website/2/scan/2/browser');
+  });
+
+  it('shows the website chosen in the top bar, however late the former one answers', async () => {
+    const late = new Subject();
+    const { harness, el, settle, url } = await open('/website/1/scan/3/ringkasan', {}, [], late);
+    answer = of({ website: site({ id: 2, name: 'Portal Desa' }), scans: [scan({ id: 9, website_id: 2 }), scan({ id: 7, website_id: 2, title: 'Yang dipilih' })] });
+    el.querySelector<HTMLButtonElement>('app-active-scans-menu .menu-trigger')!.click();
+    harness.detectChanges();
+    el.querySelector<HTMLButtonElement>('app-active-scans-menu .menu-list button')!.click();
+    await settle();
+    await settle();
+    late.next({ website: site(), scans: [scan()] });
+    await settle();
+    expect(url()).toBe('/website/2/scan/7/ringkasan');
+    expect([...el.querySelectorAll('.crumbs .crumb, .crumbs .menu-trigger')].map(textOf)).toEqual(['Beranda', 'Portal Desa', 'Scan #7']);
+    expect(textOf(el.querySelector('main')!)).toContain('Yang dipilih');
   });
 
   it('refuses a scan of another website', async () => {

@@ -42,6 +42,7 @@ describe('Progress', () => {
   function open(over: object, activity: ActivityRecord[] = [], nodes: object[] = [], others: object[] = []) {
     const ask = vi.fn(async () => true);
     const api = {
+      activeScans: () => of(),
       getWebsite: vi.fn(() => of({ website: site(), scans: [scan({ progress: { percent: 40, total_goals: 2, assets_count: 5 }, ...over }), ...others.map((o) => scan(o))] })),
       finishTask: vi.fn(() => of({})),
       pauseFixes: vi.fn(() => of({ ok: true })),

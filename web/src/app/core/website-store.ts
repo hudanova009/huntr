@@ -2,6 +2,7 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { DestroyRef, Injectable, computed, inject, signal } from '@angular/core';
 import { Subscription } from 'rxjs';
 import { HavenApi, TaskRecord, WebsiteSummary } from '../api/haven-api';
+import { ActiveScans } from './active-scans';
 import { isActive, isChanging } from './scan-status';
 
 const REFRESH_MS = 4000;
@@ -10,6 +11,7 @@ const REFRESH_MS = 4000;
 @Injectable()
 export class WebsiteStore {
   private readonly api = inject(HavenApi);
+  private readonly activeScans = inject(ActiveScans);
 
   readonly website = signal<WebsiteSummary | null>(null);
   /** Newest first. */
@@ -46,7 +48,7 @@ export class WebsiteStore {
     this.chosen.set(null);
     this.offline.set(false);
     this.state.set('memuat');
-    if (Number.isInteger(websiteId)) this.refresh();
+    if (Number.isInteger(websiteId)) this.load();
     else {
       this.stop();
       this.state.set('tidak-ada');
@@ -56,7 +58,7 @@ export class WebsiteStore {
   selectScan(id: number): void {
     this.chosen.set(id);
     // Probably started elsewhere a moment ago.
-    if (this.state() === 'ada' && !this.scan()) this.refresh();
+    if (this.state() === 'ada' && !this.scan()) this.load();
   }
 
   /** The scan was deleted; go on with the newest one left. */
@@ -65,7 +67,13 @@ export class WebsiteStore {
     this.refresh();
   }
 
+  /** After an action: the top bar shows its effect too. */
   refresh(): void {
+    this.activeScans.refresh();
+    this.load();
+  }
+
+  private load(): void {
     this.stop();
     this.loading.set(true);
     this.request = this.api.getWebsite(this.id).subscribe({
@@ -96,7 +104,7 @@ export class WebsiteStore {
   /** Ask again only while something can change by itself. */
   private later(): void {
     if (!this.scans().some(isChanging) && !this.offline() && !this.website()?.screenshot_pending) return;
-    this.timer = setTimeout(() => (document.hidden ? this.later() : this.refresh()), REFRESH_MS);
+    this.timer = setTimeout(() => (document.hidden ? this.later() : this.load()), REFRESH_MS);
   }
 
   private stop(): void {

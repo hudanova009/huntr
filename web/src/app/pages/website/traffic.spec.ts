@@ -24,6 +24,7 @@ const exchange = (id: string, over: Partial<TrafficExchange> = {}): TrafficExcha
 describe('Traffic', () => {
   function open() {
     const api = {
+      activeScans: () => of(),
       getWebsite: () => of({ website: site(), scans: [scan({ id: 3 }), scan({ id: 2 })] }),
       searchTraffic: vi.fn((q: { task_id?: number }) => of({ exchanges: [exchange(`scan${q.task_id}`)] })),
       getTrafficDetail: vi.fn((id: string) => of({ exchange: exchange(id), request_body: '', response_body: 'isi jawaban' })),

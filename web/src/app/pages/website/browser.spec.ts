@@ -24,6 +24,7 @@ describe('Browser', () => {
   beforeEach(() => {
     vi.useFakeTimers();
     api = {
+      activeScans: vi.fn(() => of()),
       getWebsite: vi.fn(() => of({ website: site(), scans: [scan({ id: 3 }), scan({ id: 2 })] })),
       getBrowserState: vi.fn((id: number) => of(state({ title: `scan ${id}` }))),
       browserInteract: vi.fn(() => of(state())),

@@ -25,6 +25,12 @@ export const en: Dict = {
     toLight: 'Use the light theme',
     toDark: 'Use the dark theme',
   },
+  activeScans: {
+    title: 'Active scans',
+    none: 'No scan is running.',
+    unknown: 'HAVEN has not answered.',
+    preparing: (ready, total) => `Preparing fixes: ${ready} of ${total}`,
+  },
   severity: { critical: 'Critical', high: 'High', medium: 'Medium', low: 'Low', info: 'Info' },
   findingStatus: {
     open: 'Open',

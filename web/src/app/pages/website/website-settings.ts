@@ -4,6 +4,7 @@ import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@a
 import { Router, RouterLink } from '@angular/router';
 import { Observable, forkJoin, switchMap } from 'rxjs';
 import { CredentialInput, HavenApi, LocalCodeConfig, SshTargetConfig, TaskCredential } from '../../api/haven-api';
+import { ActiveScans } from '../../core/active-scans';
 import { errorText } from '../../core/http-error.interceptor';
 import { LanguageService } from '../../core/language.service';
 import { WebsiteStore } from '../../core/website-store';
@@ -27,6 +28,7 @@ type Part = 'site' | 'code' | 'accounts';
 export class WebsiteSettings {
   protected readonly store = inject(WebsiteStore);
   protected readonly api = inject(HavenApi);
+  private readonly activeScans = inject(ActiveScans);
   private readonly confirm = inject(ConfirmService);
   private readonly router = inject(Router);
   protected readonly t = inject(LanguageService).t;
@@ -206,6 +208,10 @@ export class WebsiteSettings {
       confirmLabel: t.settings.remove,
       danger: true,
     });
-    if (yes) this.api.deleteWebsite(this.id).subscribe(() => this.router.navigate(['/']));
+    if (!yes) return;
+    this.api.deleteWebsite(this.id).subscribe(() => {
+      this.activeScans.refresh();
+      this.router.navigate(['/']);
+    });
   }
 }

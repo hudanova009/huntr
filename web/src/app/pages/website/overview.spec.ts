@@ -10,6 +10,7 @@ import { Overview } from './overview';
 describe('Overview', () => {
   function open(over: object = {}, findings: FindingRecord[] = [], comparison?: Partial<ScanComparison>) {
     const api = {
+      activeScans: () => of(),
       getWebsite: () => of({ website: site(), scans: [scan(over)] }),
       listFindings: () => of({ findings }),
       getComparison: () => of({ base: null, finished: true, labels: {}, gone: [], ...comparison }),

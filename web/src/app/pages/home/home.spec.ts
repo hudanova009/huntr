@@ -20,7 +20,7 @@ describe('Home', () => {
         provideRouter([]),
         {
           provide: HavenApi,
-          useValue: { ...api, health: () => NEVER, screenshotUrl: (w: WebsiteSummary) => `/gambar/${w.id}?v=${w.screenshot_at}` },
+          useValue: { ...api, health: () => NEVER, activeScans: () => NEVER, screenshotUrl: (w: WebsiteSummary) => `/gambar/${w.id}?v=${w.screenshot_at}` },
         },
       ],
     });

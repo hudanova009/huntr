@@ -8,6 +8,7 @@ import { WebsiteStore } from './website-store';
 describe('WebsiteStore', () => {
   let answer: Observable<unknown>;
   let getWebsite: ReturnType<typeof vi.fn>;
+  let activeScans: ReturnType<typeof vi.fn>;
   let store: WebsiteStore;
   const down = throwError(() => new HttpErrorResponse({ status: 0 }));
   const data = (...scans: unknown[]) => of({ website: site({ id: 1 }), scans });
@@ -15,7 +16,8 @@ describe('WebsiteStore', () => {
   beforeEach(() => {
     vi.useFakeTimers();
     getWebsite = vi.fn(() => answer);
-    TestBed.configureTestingModule({ providers: [WebsiteStore, { provide: HavenApi, useValue: { getWebsite } }] });
+    activeScans = vi.fn(() => of());
+    TestBed.configureTestingModule({ providers: [WebsiteStore, { provide: HavenApi, useValue: { getWebsite, activeScans } }] });
     store = TestBed.inject(WebsiteStore);
   });
   afterEach(() => vi.useRealTimers());
@@ -62,6 +64,15 @@ describe('WebsiteStore', () => {
     answer = data(scan());
     vi.advanceTimersByTime(4000);
     expect([store.offline(), store.scan()?.status]).toEqual([false, 'achieved']);
+  });
+
+  it('updates the list in the top bar after an action, not whenever it looks by itself', () => {
+    answer = data(scan({ status: 'running' }));
+    store.open(1);
+    vi.advanceTimersByTime(8000);
+    expect([getWebsite.mock.calls.length, activeScans.mock.calls.length]).toEqual([3, 1]);
+    store.refresh();
+    expect([getWebsite.mock.calls.length, activeScans.mock.calls.length]).toEqual([4, 2]);
   });
 
   it('recovers when HAVEN is down from the start', () => {

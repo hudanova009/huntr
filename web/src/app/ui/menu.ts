@@ -11,7 +11,7 @@ import { Icon, IconName } from './icon';
       #trigger
       type="button"
       class="menu-trigger {{ look() }}"
-      [attr.aria-label]="label()"
+      [attr.aria-label]="count() ? label() + ': ' + count() : label()"
       [attr.title]="iconOnly() ? label() : null"
       [attr.aria-expanded]="open()"
       aria-haspopup="true"
@@ -21,7 +21,10 @@ import { Icon, IconName } from './icon';
         <app-icon [name]="name" [size]="16" />
       }
       @if (!iconOnly()) {
-        <span class="menu-label">{{ label() }}</span>
+        <span class="menu-label" [class.optional]="count()">{{ label() }}{{ count() ? ':' : '' }}</span>
+        @if (count()) {
+          &ngsp;<b>{{ count() }}</b>
+        }
         <app-icon name="chevron-down" [size]="14" />
       }
     </button>
@@ -49,11 +52,27 @@ import { Icon, IconName } from './icon';
       left: 0;
       right: auto;
     }
+    :host(.across) .menu-list {
+      width: 340px;
+    }
+    @media (max-width: 700px) {
+      .menu-label.optional {
+        display: none;
+      }
+      :host(.across) .menu-list {
+        position: fixed;
+        inset: 60px 1rem auto;
+        width: auto;
+        max-width: none;
+      }
+    }
   `,
   host: { '(document:click)': 'clicked($event)', '(document:keydown.escape)': 'escape()' },
 })
 export class Menu {
   readonly label = input.required<string>();
+  /** Shown after the label, and alone where there is no room for both. */
+  readonly count = input('');
   readonly icon = input<IconName>();
   readonly iconOnly = input(false);
   readonly look = input('secondary sm');

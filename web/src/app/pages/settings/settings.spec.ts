@@ -55,6 +55,7 @@ describe('Settings', () => {
     yes = true;
     ask = vi.fn(async (_q: Question) => yes);
     api = {
+      activeScans: vi.fn(() => of()),
       health: vi.fn(() => of({ llm_configured: true })),
       listWebsites: vi.fn(() => of({ websites: [] })),
       setLanguage: vi.fn((language: string) => of({ language })),

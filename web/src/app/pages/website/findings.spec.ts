@@ -13,6 +13,7 @@ describe('Findings', () => {
   function open(list: FindingRecord[], over: object = {}, comparison = NOTHING) {
     const listFindings = vi.fn((_task: number) => of({ findings: list }));
     const api = {
+      activeScans: () => of(),
       getWebsite: () => of({ website: site({ code_source: { configured: true, kind: 'local', root: 'D:/app' } }), scans: [scan({ id: 9, status: 'open' }), scan(over)] }),
       listFindings,
       getComparison: () => of(comparison),

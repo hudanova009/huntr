@@ -54,6 +54,7 @@ describe('WebsiteSettings', () => {
         return of(answer);
       });
     api = {
+      activeScans: vi.fn(() => of()),
       getWebsite: vi.fn(() => of({ website: site(), scans: [scan(), scan({ id: 2 })] })),
       getWebsiteSsh: vi.fn(() => of({ ssh: null })),
       getWebsiteLocalCode: vi.fn(() => of({ local_code: null })),

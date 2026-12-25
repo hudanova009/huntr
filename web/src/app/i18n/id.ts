@@ -22,6 +22,12 @@ export const id = {
     toLight: 'Pakai tema terang',
     toDark: 'Pakai tema gelap',
   },
+  activeScans: {
+    title: 'Scan aktif',
+    none: 'Tidak ada scan yang berjalan.',
+    unknown: 'HAVEN belum menjawab.',
+    preparing: (ready: number, total: number) => `Menyiapkan perbaikan ${ready} dari ${total}`,
+  },
   severity: { critical: 'Kritis', high: 'Tinggi', medium: 'Sedang', low: 'Rendah', info: 'Info' },
   findingStatus: {
     open: 'Terbuka',
