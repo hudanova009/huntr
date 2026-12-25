@@ -313,6 +313,7 @@ export const en: Dict = {
   fix: {
     title: 'Fix',
     prepare: 'Prepare a fix',
+    another: 'Prepare another fix',
     preparing: 'Looking for the code that causes this…',
     confirm: 'Confirm & Apply',
     reject: 'Reject',
@@ -360,6 +361,10 @@ export const en: Dict = {
       navigate: 'AI opened',
       click: 'AI clicked',
       fill: 'AI filled in',
+      human_takeover: 'You took over the browser',
+      human_giveback: 'The browser went back to the AI',
+      window_open: 'Chrome window opened',
+      window_close: 'Chrome window closed',
     },
     requests: 'API requests',
     noRequests: 'APIs called by the page appear here.',
@@ -443,7 +448,7 @@ export const en: Dict = {
       lab: 'Send an HTTP request exactly as written, or many at the same moment to look for race conditions.',
     },
     edit: 'Edit',
-    languageNote: 'Screens, messages, reports and playbooks change at once. Explanations, impact and recommendations written by the AI use this language from the next scan and fix on; findings that already exist stay in the language they were written in.',
+    languageNote: 'Screens, messages, reports and playbooks change at once. Explanations, impact and recommendations written by the AI use this language from the next step on, also in a scan that is already running; findings that already exist stay in the language they were written in.',
     ai: {
       main: 'Main',
       key: 'API key',

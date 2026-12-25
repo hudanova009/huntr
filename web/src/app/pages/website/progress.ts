@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, linkedSignal, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { ActivityRecord, ExplorationNode, HavenApi } from '../../api/haven-api';
 import { ActivityLine, describeActivity } from '../../core/activity';
@@ -62,7 +62,8 @@ export class Progress {
   protected readonly shown = computed(() => (this.all() ? this.lines() : this.lines().slice(0, SHORT_LIST)));
   protected readonly hidden = computed(() => this.lines().length - this.shown().length);
 
-  protected readonly hint = signal('');
+  /** Meant for the scan on screen, so it goes when another one is chosen. */
+  protected readonly hint = linkedSignal({ source: this.store.scanId, computation: () => '' });
   protected readonly hinting = signal(false);
 
   protected toggle(): void {

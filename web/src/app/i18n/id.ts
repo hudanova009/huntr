@@ -310,6 +310,7 @@ export const id = {
   fix: {
     title: 'Perbaikan',
     prepare: 'Siapkan perbaikan',
+    another: 'Siapkan perbaikan lain',
     preparing: 'Mencari kode penyebab…',
     confirm: 'Konfirmasi & Terapkan',
     reject: 'Tolak',
@@ -357,6 +358,10 @@ export const id = {
       navigate: 'AI membuka',
       click: 'AI mengeklik',
       fill: 'AI mengisi',
+      human_takeover: 'Anda mengambil alih browser',
+      human_giveback: 'Browser dikembalikan ke AI',
+      window_open: 'Jendela Chrome dibuka',
+      window_close: 'Jendela Chrome ditutup',
     },
     requests: 'Permintaan API',
     noRequests: 'API yang dipanggil halaman muncul di sini.',
@@ -440,7 +445,7 @@ export const id = {
       lab: 'Kirim permintaan HTTP persis seperti yang ditulis, atau banyak permintaan sekaligus untuk mencari celah balapan (race condition).',
     },
     edit: 'Ubah',
-    languageNote: 'Tampilan, pesan, laporan, dan panduan uji langsung berganti. Penjelasan, dampak, dan rekomendasi dari AI memakai bahasa ini mulai scan dan perbaikan berikutnya; temuan yang sudah ada tetap dalam bahasa saat dibuat.',
+    languageNote: 'Tampilan, pesan, laporan, dan panduan uji langsung berganti. Penjelasan, dampak, dan rekomendasi dari AI memakai bahasa ini mulai langkah berikutnya, juga pada scan yang sedang berjalan; temuan yang sudah ada tetap dalam bahasa saat dibuat.',
     ai: {
       main: 'Utama',
       key: 'Kunci API',

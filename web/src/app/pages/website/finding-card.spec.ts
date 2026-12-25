@@ -138,6 +138,26 @@ describe('FindingCard', () => {
     expect(api['rollbackPatch'].mock.calls).toEqual([[7]]);
   });
 
+  it('can prepare another fix after one was undone', () => {
+    patches = [patch({ status: 'rolled_back' })];
+    const { fixture, text, button } = open();
+    expect(button('Konfirmasi & Terapkan')).toBeDefined();
+    patches = [patch({ id: 8, file_path: 'baru.js' }), patch({ status: 'rolled_back' })];
+    press(fixture, 'Siapkan perbaikan lain');
+    expect(api['generateFindingPatch'].mock.calls).toEqual([[5]]);
+    fixture.detectChanges();
+    expect(text()).toContain('baru.js');
+    expect(button('Siapkan perbaikan lain')).toBeUndefined();
+  });
+
+  it('can prepare another fix when the proposal no longer fits the file', () => {
+    const { fixture, button } = open();
+    expect(button('Siapkan perbaikan lain')).toBeUndefined();
+    api['applyPatch'].mockReturnValue(refused('File sudah berubah, jadi perbaikan perlu dibuat ulang.'));
+    press(fixture, 'Konfirmasi & Terapkan');
+    expect(button('Siapkan perbaikan lain')).toBeDefined();
+  });
+
   it('shows the newest fix; older ones stay behind a link', () => {
     patches = [patch({ id: 7, status: 'rejected', file_path: 'lama.js' }), patch({ id: 9, file_path: 'baru.js' })];
     const { fixture, el } = open();

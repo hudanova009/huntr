@@ -226,7 +226,7 @@ impl Engine {
                             exploration_id,
                             None,
                             "goals",
-                            &localized(GOALS_PROMPT),
+                            GOALS_PROMPT,
                             &input,
                             &goals_tools(),
                             4,
@@ -380,7 +380,7 @@ impl Engine {
                     exploration_id,
                     None,
                     "planner",
-                    &localized(PLANNER_PROMPT),
+                    PLANNER_PROMPT,
                     &user_msg,
                     &planner_tools(),
                     max_turns,
@@ -510,7 +510,7 @@ impl Engine {
                     exploration_id,
                     Some(intent.id),
                     &worker_name,
-                    &localized(WORKER_PROMPT),
+                    WORKER_PROMPT,
                     &prompt_input,
                     &worker_tools(),
                     intent_max_turns.max(2),
@@ -586,7 +586,6 @@ impl Engine {
     ) -> Result<String> {
         let envelope = DataEnvelope::new(self.cfg.untrusted_boundary);
         let skills_note = self.db.active_skills_prompt_summary();
-        let system_prompt = format!("{}{}{}", base_system_prompt, skills_note, envelope.system_note());
         let mut messages = vec![ChatMessage {
             role: ChatRole::User,
             content: initial_user_msg.to_string(),
@@ -614,6 +613,8 @@ impl Engine {
                 break;
             }
             compact_messages_for_tpm(&mut messages, 6_500);
+            // Every call, so a language change reaches work that is already running.
+            let system_prompt = format!("{}{}{}", localized(base_system_prompt), skills_note, envelope.system_note());
             let resp = self
                 .llm
                 .complete(
@@ -833,7 +834,7 @@ impl Engine {
                 exploration_id,
                 None,
                 "verifier",
-                &localized(VERIFY_PROMPT),
+                VERIFY_PROMPT,
                 &user_msg,
                 &verify_tools(),
                 max_turns,
@@ -898,7 +899,7 @@ impl Engine {
                 exploration_id,
                 None,
                 "functional",
-                &localized(FUNCTIONAL_MAP_PROMPT),
+                FUNCTIONAL_MAP_PROMPT,
                 &user_msg,
                 &functional_tools(),
                 max_turns,
@@ -1090,6 +1091,42 @@ mod tests {
         let browser = BrowserClient::new(8789, std::path::PathBuf::from("browser-agent")).unwrap();
         let eng = Engine::new(cfg, db.clone(), llm, interceptor, traffic, egress, oob, browser);
         (eng, db)
+    }
+
+    /// A small AI service that switches HAVEN to English while it answers the first call.
+    #[tokio::test]
+    async fn language_change_reaches_the_next_ai_turn() {
+        use axum::{routing::post, Json, Router};
+        use crate::i18n::{set_current, Lang};
+        let prompts: Arc<Mutex<Vec<String>>> = Arc::default();
+        let seen = prompts.clone();
+        let answer = move |Json(body): Json<serde_json::Value>| {
+            let mut seen = seen.lock().unwrap();
+            seen.push(body["messages"][0]["content"].as_str().unwrap_or("").to_string());
+            set_current(Lang::En);
+            let call = json!([{"id": "c1", "type": "function", "function": {"name": "list_findings", "arguments": "{}"}}]);
+            let message = if seen.len() == 1 { json!({"content": "", "tool_calls": call}) } else { json!({"content": "done"}) };
+            std::future::ready(Json(json!({"choices": [{"message": message}]})))
+        };
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/v1", listener.local_addr().unwrap());
+        let app = Router::new().route("/v1/chat/completions", post(answer));
+        tokio::spawn(async move { axum::serve(listener, app).await });
+
+        let (eng, db) = test_engine();
+        db.upsert_llm_profile("fake", "openai", &url, "", "m", "", 1, true, 200, 0).unwrap();
+        let task = db
+            .create_task("l", "", "g", &[("domain".into(), "example.com".into())], true, false, false)
+            .unwrap();
+        let budget = Budget::new(1_000_000, 100, 0);
+        let ledger = BudgetLedger::new(budget, budget, Spend::default());
+        eng.run_agent_turns(task.id, None, "verifier", VERIFY_PROMPT, "go", &verify_tools(), 4, false, &ledger)
+            .await
+            .unwrap();
+        let prompts = prompts.lock().unwrap();
+        assert_eq!(prompts.len(), 2);
+        assert!(prompts[0].contains("in Bahasa Indonesia"), "{}", prompts[0]);
+        assert!(prompts[1].contains("in English"), "{}", prompts[1]);
     }
 
     #[tokio::test]

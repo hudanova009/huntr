@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, untracked } from '@angular/core';
 import { HavenApi, TrafficExchange } from '../../api/haven-api';
 import { errorText } from '../../core/http-error.interceptor';
 import { relativeTime } from '../../core/labels';
@@ -188,6 +188,23 @@ export class Traffic {
   protected readonly replayed = signal<TrafficExchange | null>(null);
   protected readonly error = signal('');
 
+  /** Goes up with every press, so a late answer never shows under another record. */
+  private turn = 0;
+
+  constructor() {
+    effect(() => {
+      this.store.scanId();
+      untracked(() => this.begin());
+    });
+  }
+
+  private begin(): number {
+    this.sending.set(false);
+    this.replayed.set(null);
+    this.error.set('');
+    return ++this.turn;
+  }
+
   protected search(): void {
     this.filter = { host: this.host().trim(), q: this.q().trim() };
     this.records.refresh();
@@ -195,25 +212,25 @@ export class Traffic {
 
   protected show(record: TrafficExchange): void {
     const scan = this.store.scan()!.id;
-    this.replayed.set(null);
-    this.error.set('');
+    const turn = this.begin();
     this.api.getTrafficDetail(record.id).subscribe({
-      next: (detail) => this.opened.set({ scan, detail }),
-      error: (e) => this.error.set(errorText(this.t(), e)),
+      next: (detail) => turn === this.turn && this.opened.set({ scan, detail }),
+      error: (e) => turn === this.turn && this.error.set(errorText(this.t(), e)),
     });
   }
 
   protected replay(record: TrafficExchange): void {
+    const turn = this.begin();
     this.sending.set(true);
-    this.replayed.set(null);
-    this.error.set('');
     this.api.replayTraffic(record.id).subscribe({
       next: ({ replayed }) => {
+        this.records.refresh();
+        if (turn !== this.turn) return;
         this.sending.set(false);
         this.replayed.set(replayed);
-        this.records.refresh();
       },
       error: (e) => {
+        if (turn !== this.turn) return;
         this.sending.set(false);
         this.error.set(errorText(this.t(), e));
       },

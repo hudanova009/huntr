@@ -615,6 +615,29 @@ pub struct LlmProfile {
     pub max_tokens: i32,
 }
 
+impl LlmProfile {
+    /// The saved key, for use at `base_url`. It never goes to another server than
+    /// the one it was saved for. Ollama asks for no key, so there it is just left out.
+    pub fn key_for(&self, format: &str, base_url: &str) -> Result<String> {
+        let server = |u: &str| url::Url::parse(u.trim()).ok().filter(|u| u.has_host()).map(|u| u.origin());
+        let same = match (server(&self.base_url), server(base_url)) {
+            (Some(saved), Some(wanted)) => saved == wanted,
+            // No address means the default server of that format.
+            _ => self.base_url.trim() == base_url.trim() && self.format == format,
+        };
+        if same {
+            Ok(self.api_key.clone())
+        } else if self.api_key.trim().is_empty() || format == "ollama" {
+            Ok(String::new())
+        } else {
+            Err(anyhow!(tr!(
+                "Isi ulang kunci API karena alamat layanannya berubah.",
+                "Enter the API key again because the service address changed."
+            )))
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct InterceptRuleRecord {
     pub id: i64,
@@ -1850,9 +1873,10 @@ impl Database {
         max_tokens: i32,
     ) -> Result<LlmProfile> {
         let now = Utc::now().to_rfc3339();
-        let sealed_key = self.secrets.seal("llm_profiles.api_key", api_key)?;
+        let api_key = self.llm_key_to_store(|p| p.name == name, api_key, format, base_url)?;
+        let sealed_key = self.secrets.seal("llm_profiles.api_key", &api_key)?;
         let sealed_proxy = self.secrets.seal("llm_profiles.proxy", proxy)?;
-        let hint = mask_api_key(api_key);
+        let hint = mask_api_key(&api_key);
         let conn = self.conn.lock().unwrap();
         if is_default {
             conn.execute("UPDATE llm_profiles SET is_default=0", [])?;
@@ -1865,8 +1889,8 @@ impl Database {
                base_url=excluded.base_url,
                proxy=excluded.proxy,
                model=excluded.model,
-               api_key=CASE WHEN excluded.api_key <> '' THEN excluded.api_key ELSE llm_profiles.api_key END,
-               api_key_hint=CASE WHEN excluded.api_key <> '' THEN excluded.api_key_hint ELSE llm_profiles.api_key_hint END,
+               api_key=excluded.api_key,
+               api_key_hint=excluded.api_key_hint,
                priority=excluded.priority,
                is_default=excluded.is_default,
                context_window_k=excluded.context_window_k,
@@ -1892,6 +1916,17 @@ impl Database {
             .into_iter()
             .find(|p| p.name == name)
             .ok_or_else(|| anyhow!("profile missing after upsert"))
+    }
+
+    /// The key typed in, or the saved one when the field was left empty.
+    fn llm_key_to_store(&self, is_it: impl Fn(&LlmProfile) -> bool, typed: &str, format: &str, base_url: &str) -> Result<String> {
+        if !typed.trim().is_empty() {
+            return Ok(typed.to_string());
+        }
+        match self.list_llm_profiles()?.iter().find(|p| is_it(p)) {
+            Some(saved) => saved.key_for(format, base_url),
+            None => Ok(String::new()),
+        }
     }
 
     pub fn list_llm_profiles(&self) -> Result<Vec<LlmProfile>> {
@@ -1956,9 +1991,10 @@ impl Database {
         max_tokens: i32,
     ) -> Result<LlmProfile> {
         let now = Utc::now().to_rfc3339();
-        let sealed_key = self.secrets.seal("llm_profiles.api_key", api_key)?;
+        let api_key = self.llm_key_to_store(|p| p.id == id, api_key, format, base_url)?;
+        let sealed_key = self.secrets.seal("llm_profiles.api_key", &api_key)?;
         let sealed_proxy = self.secrets.seal("llm_profiles.proxy", proxy)?;
-        let hint = mask_api_key(api_key);
+        let hint = mask_api_key(&api_key);
         let conn = self.conn.lock().unwrap();
         if is_default {
             conn.execute("UPDATE llm_profiles SET is_default=0 WHERE id<>?1", params![id])?;
@@ -1970,8 +2006,8 @@ impl Database {
                base_url=?3,
                proxy=CASE WHEN ?4 <> '' THEN ?4 ELSE proxy END,
                model=?5,
-               api_key=CASE WHEN ?6 <> '' THEN ?6 ELSE api_key END,
-               api_key_hint=CASE WHEN ?6 <> '' THEN ?7 ELSE api_key_hint END,
+               api_key=?6,
+               api_key_hint=?7,
                priority=?8,
                is_default=?9,
                context_window_k=?10,

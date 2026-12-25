@@ -108,6 +108,9 @@
           @if (patch()!.status === 'proposed') {
             <button type="button" class="secondary" [disabled]="!!doing()" (click)="reject(patch()!)">{{ t().fix.reject }}</button>
           }
+          @if (offerAnother()) {
+            <button type="button" class="secondary" [disabled]="!!doing()" (click)="prepare()"><app-icon name="sparkles" [size]="16" /> {{ t().fix.another }}</button>
+          }
         } @else if (patch() && inCode()) {
           <button type="button" class="secondary" [disabled]="!!doing()" (click)="retest(patch()!)">
             @if (doing() === 'retest') {

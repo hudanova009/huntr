@@ -45,6 +45,14 @@ export class FindingCard {
   protected readonly waiting = computed(() => ['proposed', 'rolled_back'].includes(this.patch()?.status ?? ''));
   protected readonly shortProof = computed(() => this.finding().poc.split('\n').length <= PROOF_LINES);
 
+  /** The fix the server refused to apply, mostly because the file changed meanwhile. */
+  private readonly refused = signal<number | null>(null);
+  /** An undone or refused fix is often no good, so another one can be asked for. */
+  protected readonly offerAnother = computed(() => {
+    const p = this.patch();
+    return this.codeSource().configured && !!p && (p.status === 'rolled_back' || this.refused() === p.id);
+  });
+
   /** What is being done with the fix now. */
   protected readonly doing = signal<'apply' | 'reject' | 'retest' | 'undo' | null>(null);
   protected readonly error = signal('');
@@ -106,6 +114,7 @@ export class FindingCard {
       error: (e) => {
         this.doing.set(null);
         this.error.set(errorText(this.t(), e));
+        if (what === 'apply') this.refused.set(this.patch()?.id ?? null);
         this.load();
       },
     });

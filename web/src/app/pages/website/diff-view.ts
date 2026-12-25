@@ -15,27 +15,23 @@ interface SideRow {
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (sides(); as columns) {
-      <div class="sides">
+      <div class="scroll" tabindex="0">
         @for (side of columns; track side.kind) {
-          <section class="side {{ side.kind }}" [attr.aria-label]="side.title">
+          <section class="side {{ side.kind }}" [attr.aria-label]="side.title" [style.--rows]="side.rows.length + 1">
             <header>{{ side.title }}</header>
-            <div class="scroll" tabindex="0">
-              <div class="code">
-                @for (row of side.rows; track $index) {
-                  @if (row.skipped) {
-                    <div class="skipped">{{ t().diff.skipped(row.skipped) }}</div>
-                  } @else if (row.line; as line) {
-                    <div class="line {{ line.kind }}">
-                      <span class="no">{{ row.no }}</span>
-                      <span class="mark">{{ line.kind === 'delete' ? '−' : line.kind === 'insert' ? '+' : '' }}</span>
-                      <code>{{ line.text }}</code>
-                    </div>
-                  } @else {
-                    <div class="line filler" aria-hidden="true"></div>
-                  }
-                }
-              </div>
-            </div>
+            @for (row of side.rows; track $index) {
+              @if (row.skipped) {
+                <div class="skipped">{{ t().diff.skipped(row.skipped) }}</div>
+              } @else if (row.line; as line) {
+                <div class="line {{ line.kind }}">
+                  <span class="no">{{ row.no }}</span>
+                  <span class="mark">{{ line.kind === 'delete' ? '−' : line.kind === 'insert' ? '+' : '' }}</span>
+                  <code>{{ line.text }}</code>
+                </div>
+              } @else {
+                <div class="line filler" aria-hidden="true"></div>
+              }
+            }
           </section>
         }
       </div>
@@ -47,44 +43,45 @@ interface SideRow {
     }
   `,
   styles: `
-    .sides {
+    /* Long lines wrap, so the change is always in view. Both sides share their rows and stay level. */
+    .scroll {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 0.8rem;
-    }
-    .side {
-      overflow: hidden;
+      max-height: 500px;
+      overflow: auto;
       border: 1px solid var(--border);
       border-radius: 11px;
       background: var(--panel);
     }
+    .side {
+      display: grid;
+      grid-row: span var(--rows);
+      grid-template-rows: subgrid;
+    }
+    .side.insert {
+      border-left: 1px solid var(--border);
+    }
     header {
+      position: sticky;
+      top: 0;
       padding: 0.5rem 0.8rem;
       font-size: 0.8rem;
       font-weight: 700;
     }
     .side.delete header {
-      background: var(--bad-bg);
+      background: linear-gradient(var(--bad-bg), var(--bad-bg)) var(--panel);
       color: var(--bad);
     }
     .side.insert header {
-      background: var(--ok-bg);
+      background: linear-gradient(var(--ok-bg), var(--ok-bg)) var(--panel);
       color: var(--ok);
-    }
-    .scroll {
-      max-height: 460px;
-      overflow: auto;
-    }
-    .code {
-      min-width: max-content;
-      padding: 0.35rem 0;
-      font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
-      font-size: 0.79rem;
     }
     .line,
     .skipped {
       display: flex;
-      height: 1.6rem;
+      min-height: 1.6rem;
+      font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
+      font-size: 0.79rem;
       line-height: 1.6rem;
     }
     .line.delete {
@@ -117,25 +114,31 @@ interface SideRow {
       color: var(--ok);
     }
     .line code {
-      padding: 0 1rem 0 0;
+      flex: 1;
+      min-width: 0;
+      padding: 0 0.7rem 0 0;
       border: 0;
       background: none;
       color: var(--text);
       font: inherit;
-      white-space: pre;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
     }
     .skipped {
       padding-left: 4.4rem;
       background: rgba(148, 163, 184, 0.09);
       color: var(--muted);
-      font-family: inherit;
     }
     .ghost {
       margin-top: 0.4rem;
     }
     @media (max-width: 900px) {
-      .sides {
-        grid-template-columns: minmax(0, 1fr);
+      .scroll,
+      .side {
+        display: block;
+      }
+      .side.insert {
+        border-left: 0;
       }
       .filler {
         display: none;

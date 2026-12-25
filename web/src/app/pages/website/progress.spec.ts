@@ -115,6 +115,17 @@ describe('Progress', () => {
     expect(el.querySelector<HTMLTextAreaElement>('[name="hint"]')!.value).toBe('');
   });
 
+  it('does not carry a hint over to another scan', () => {
+    const { api, fixture, el } = open({ status: 'running' });
+    const store = TestBed.inject(WebsiteStore);
+    api.getWebsite.mockReturnValue(of({ website: site(), scans: [scan({ status: 'running' }), scan({ id: 2, status: 'running' })] }));
+    store.refresh();
+    type(fixture, 'hint', 'Untuk scan 3');
+    store.selectScan(2);
+    fixture.detectChanges();
+    expect(el.querySelector<HTMLTextAreaElement>('[name="hint"]')!.value).toBe('');
+  });
+
   it('points to approvals that block the AI', () => {
     const { el } = open({ status: 'running', pending_approvals: 2 });
     expect(el.querySelector('.notice a')?.getAttribute('href')).toBe('/website/1/scan/3/persetujuan');

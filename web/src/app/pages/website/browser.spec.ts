@@ -61,10 +61,12 @@ describe('Browser', () => {
       { action: 'human_nav', detail: 'Back', at },
       { action: 'fill', detail: 'e4 = budi', at },
       { action: 'baru', detail: 'x', at },
+      { action: 'human_takeover', detail: '', at },
+      { action: 'window_open', detail: '', at },
     ];
     api['getBrowserState'].mockReturnValue(of(state({ actions })));
     const { el } = open();
-    expect([...el.querySelectorAll('.did li')].map(textOf)).toEqual(['Anda mengeklik (10, 20)', 'Anda membuka: Mundur', 'AI mengisi e4 = budi', 'baru x']);
+    expect([...el.querySelectorAll('.did li')].map(textOf)).toEqual(['Anda mengeklik (10, 20)', 'Anda membuka: Mundur', 'AI mengisi e4 = budi', 'baru x', 'Anda mengambil alih browser', 'Jendela Chrome dibuka']);
   });
 
   it('never shows the picture of a scan that was left', () => {

@@ -760,6 +760,45 @@ pub(super) mod tests {
     }
 
     #[tokio::test]
+    async fn saved_ai_key_only_for_same_server() {
+        let a = app();
+        let service = |url: &str, format: &str, key: &str| {
+            json!({"name": "S", "format": format, "base_url": url, "model": "m", "api_key": key})
+        };
+        let (home, other) = ("http://127.0.0.1:1/v1", "http://127.0.0.2:1/v1");
+        let (_, made) = a.call("POST", "/llm/profiles", service(home, "openai", "RAHASIA")).await;
+        let path = format!("/llm/profiles/{}", made["profile"]["id"]);
+        let stored = || {
+            let p = a.state.db.list_llm_profiles().unwrap().remove(0);
+            (p.base_url, p.api_key)
+        };
+
+        let models = |url: &str| json!({"format": "openai", "base_url": url, "profile_name": "S"});
+        let (status, body) = a.call("POST", "/llm/models", models(other)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert!(body["error"].as_str().unwrap().contains("Isi ulang kunci API"), "{body}");
+        let (_, body) = a.call("POST", "/llm/models", models(home)).await;
+        assert!(!body["error"].as_str().unwrap().contains("kunci"), "{body}");
+
+        for (method, path) in [("PUT", path.as_str()), ("POST", "/llm/profiles")] {
+            for url in [other, "http://127.0.0.1:2/v1", "https://127.0.0.1:1/v1", ""] {
+                let (status, body) = a.call(method, path, service(url, "openai", "")).await;
+                assert_eq!(status, StatusCode::BAD_REQUEST, "{method} {url}: {body}");
+            }
+            assert_eq!(stored(), (home.to_string(), "RAHASIA".to_string()));
+        }
+        // Another path or format on the same server keeps the key; a new key may go anywhere.
+        assert_eq!(a.call("PUT", &path, service("http://127.0.0.1:1", "openai-responses", "")).await.0, StatusCode::OK);
+        assert_eq!(stored().1, "RAHASIA");
+        assert_eq!(a.call("PUT", &path, service(other, "openai", "BARU")).await.0, StatusCode::OK);
+        assert_eq!(stored(), (other.to_string(), "BARU".to_string()));
+        // Ollama asks for no key, so the old one is dropped instead of being sent along.
+        assert_eq!(a.call("PUT", &path, service("http://127.0.0.1:11434", "ollama", "")).await.0, StatusCode::OK);
+        assert_eq!(stored().1, "");
+        assert_eq!(a.state.db.list_llm_profiles().unwrap()[0].api_key_hint, "");
+    }
+
+    #[tokio::test]
     async fn language_is_saved_and_changes_messages() {
         let a = app();
         assert_eq!(a.get("/language").await["language"], "id");

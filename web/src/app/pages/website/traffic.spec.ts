@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing';
-import { of } from 'rxjs';
+import { Subject, of } from 'rxjs';
 import { HavenApi, TrafficExchange } from '../../api/haven-api';
 import { WebsiteStore } from '../../core/website-store';
 import { press, scan, site, textOf, type } from '../../testing';
@@ -58,6 +58,35 @@ describe('Traffic', () => {
     store.selectScan(2);
     fixture.detectChanges();
     expect(text()).not.toContain('isi jawaban');
+  });
+
+  it('shows the record pressed last, whatever answers last', () => {
+    const { api, store, fixture, el, text } = open();
+    api.searchTraffic.mockReturnValue(of({ exchanges: [exchange('satu'), exchange('dua')] }));
+    store.refresh();
+    fixture.detectChanges();
+    const slow = new Subject<{ exchange: TrafficExchange; request_body: string; response_body: string }>();
+    api.getTrafficDetail.mockReturnValueOnce(slow);
+    const rows = [...el.querySelectorAll<HTMLButtonElement>('.list button')];
+    rows[0].click();
+    rows[1].click();
+    slow.next({ exchange: exchange('satu'), request_body: '', response_body: 'isi satu' });
+    fixture.detectChanges();
+    expect(text()).toContain('isi jawaban');
+    expect(text()).not.toContain('isi satu');
+  });
+
+  it('never shows the answer of a repeated request under another record', () => {
+    const { api, fixture, el, text } = open();
+    press(fixture, 'GET');
+    const slow = new Subject<{ replayed: TrafficExchange }>();
+    api.replayTraffic.mockReturnValue(slow);
+    press(fixture, 'Kirim ulang');
+    el.querySelector<HTMLButtonElement>('.list button')!.click();
+    slow.next({ replayed: exchange('ulang', { status_code: 403 }) });
+    fixture.detectChanges();
+    expect(text()).not.toContain('Jawaban: 403');
+    expect([...el.querySelectorAll('button')].find((b) => textOf(b) === 'Kirim ulang')!.disabled).toBe(false);
   });
 
   it('sends a record again and tells the answer', () => {

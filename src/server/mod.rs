@@ -780,7 +780,7 @@ async fn upsert_llm_profile(
         req.is_default,
         req.context_window_k,
         req.max_tokens,
-    )?;
+    ).map_err(websites::bad_request)?;
     Ok(Json(json!({ "profile": profile })))
 }
 
@@ -801,7 +801,7 @@ async fn update_llm_profile(
         req.is_default,
         req.context_window_k,
         req.max_tokens,
-    )?;
+    ).map_err(websites::bad_request)?;
     Ok(Json(json!({ "profile": profile })))
 }
 
@@ -853,7 +853,7 @@ async fn fetch_llm_models(
                 .into_iter()
                 .find(|p| p.name == *pname)
             {
-                api_key = p.api_key;
+                api_key = p.key_for(&req.format, &req.base_url).map_err(websites::bad_request)?;
             }
         }
     }

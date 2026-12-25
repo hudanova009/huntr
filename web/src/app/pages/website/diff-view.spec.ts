@@ -26,6 +26,14 @@ describe('DiffView', () => {
     expect(right.querySelectorAll('.filler').length).toBe(1); // keeps both sides level
   });
 
+  it('scrolls both sides together, with as many rows on each', () => {
+    const { el, left, right } = open();
+    expect(el.querySelectorAll('.scroll').length).toBe(1);
+    expect(left.querySelectorAll('.line').length).toBe(right.querySelectorAll('.line').length);
+    const rows = String(left.querySelectorAll('.line, .skipped').length + 1);
+    expect([left, right].map((s) => (s as HTMLElement).style.getPropertyValue('--rows'))).toEqual([rows, rows]);
+  });
+
   it('shows only the changed part until the whole file is asked for', () => {
     const far: DiffLine[] = Array.from({ length: 40 }, (_, i) => ({ kind: 'context', old_line: i + 1, new_line: i + 1, text: `baris ${i + 1}` }));
     const { fixture, left } = open({ diff_lines: [...far, { kind: 'delete', old_line: 41, text: 'x' }] });

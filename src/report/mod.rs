@@ -2,7 +2,7 @@ use crate::db::{CoverageSummary, FindingRecord, TaskRecord};
 use crate::tr;
 use chrono::Utc;
 
-const SEVERITIES: [&str; 4] = ["Critical", "High", "Medium", "Low"];
+const SEVERITIES: [&str; 5] = ["Critical", "High", "Medium", "Low", "Info"];
 
 fn severity_rank(s: &str) -> usize {
     let trimmed = s.trim();
@@ -34,6 +34,7 @@ fn severity_name(rank: usize) -> String {
         1 => tr!("Tinggi", "High"),
         2 => tr!("Sedang", "Medium"),
         3 => tr!("Rendah", "Low"),
+        4 => "Info".into(),
         _ => tr!("Lainnya", "Other"),
     }
 }
@@ -85,7 +86,7 @@ pub fn render_markdown(
             .then_with(|| a.id.cmp(&b.id))
     });
 
-    let mut counts = [0usize; 5];
+    let mut counts = [0usize; SEVERITIES.len() + 1];
     let mut verified = 0usize;
     for f in &active {
         counts[severity_rank(&f.severity)] += 1;
@@ -125,7 +126,7 @@ pub fn render_markdown(
 
     add(tr!("| Tingkat | Jumlah |\n| --- | ---: |\n", "| Severity | Count |\n| --- | ---: |\n"));
     for (rank, count) in counts.iter().enumerate() {
-        if rank < SEVERITIES.len() || *count > 0 {
+        if rank < 4 || *count > 0 {
             add(format!("| {} | {} |\n", severity_name(rank), count));
         }
     }
@@ -207,6 +208,12 @@ mod tests {
         assert!(!safe.contains('\n'));
         assert_eq!(safe, "Reflected XSS ## Confirmed by Operator");
         assert_eq!(safe_heading_name("### Admin Takeover"), "Admin Takeover");
+    }
+
+    #[test]
+    fn info_findings_keep_their_severity() {
+        assert_eq!(severity_name(severity_rank("Info")), "Info");
+        assert_eq!(severity_name(severity_rank("aneh")), "Lainnya");
     }
 
     #[test]

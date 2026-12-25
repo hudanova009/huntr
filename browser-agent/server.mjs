@@ -308,11 +308,7 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/takeover') {
       const st = await getSession(taskId);
       st.takeover = Boolean(body.takeover);
-      logAction(
-        st,
-        'takeover',
-        st.takeover ? 'Operator Take-Over aktif (AI dijeda)' : 'Kontrol dikembalikan ke AI',
-      );
+      logAction(st, st.takeover ? 'human_takeover' : 'human_giveback', '');
       await captureFrame(st);
       return sendJson(res, 200, { ok: true, ...serializeState(st) });
     }
@@ -323,13 +319,7 @@ const server = http.createServer(async (req, res) => {
       const prev = sessions.get(key) || null;
       const st = await createSession(key, wantHeaded, prev);
       if (wantHeaded) st.takeover = true;
-      logAction(
-        st,
-        'window',
-        wantHeaded
-          ? 'Membuka jendela Chromium Desktop sungguhan (interaktif penuh)'
-          : 'Kembali ke mode Headless',
-      );
+      logAction(st, wantHeaded ? 'window_open' : 'window_close', '');
       return sendJson(res, 200, { ok: true, ...serializeState(st) });
     }
 

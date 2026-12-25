@@ -1,3 +1,4 @@
+use crate::tr;
 use regex::Regex;
 use sha2::{Digest, Sha256};
 use std::sync::OnceLock;
@@ -60,8 +61,9 @@ impl LoopGuard {
                 self.fail_repeats = 1;
             }
             if self.fail_repeats >= self.fail_threshold {
-                return Err(format!(
-                    "failure loop detected: '{}' failed with the same error {} times in a row",
+                return Err(tr!(
+                    "Dihentikan karena berulang: '{}' gagal {} kali berturut-turut dengan kesalahan yang sama",
+                    "Stopped because it repeats: '{}' failed {} times in a row with the same error",
                     tool_name, self.fail_repeats
                 ));
             }
@@ -103,8 +105,9 @@ impl LoopGuard {
         }
 
         if self.poll_repeats >= self.poll_threshold {
-            return Err(format!(
-                "polling loop detected: repeated identical read-only call '{}' {} times with identical output",
+            return Err(tr!(
+                "Dihentikan karena berulang: '{}' dipanggil {} kali dan selalu mendapat jawaban yang sama",
+                "Stopped because it repeats: '{}' was called {} times and always got the same answer",
                 tool_name, self.poll_repeats
             ));
         }
@@ -192,6 +195,23 @@ mod tests {
         assert!(g.observe("bash_exec", r#"{"command":"curl x"}"#, "conn refused", true).is_ok());
         assert!(g.observe("bash_exec", r#"{"command":"curl x"}"#, "conn refused", true).is_ok());
         assert!(g.observe("bash_exec", r#"{"command":"curl x"}"#, "conn refused", true).is_err());
+    }
+
+    #[test]
+    fn stopping_reason_follows_the_language() {
+        use crate::i18n::{set_current, Lang};
+        for (lang, text) in [(Lang::Id, "gagal 2 kali berturut-turut"), (Lang::En, "failed 2 times in a row")] {
+            set_current(lang);
+            let mut g = LoopGuard::new(2, 2);
+            g.observe("bash_exec", "{}", "conn refused", true).unwrap();
+            let reason = g.observe("bash_exec", "{}", "conn refused", true).unwrap_err();
+            assert!(reason.contains(text), "{reason}");
+            let mut g = LoopGuard::new(2, 2);
+            g.observe("web_fetch", "{}", "pending", false).unwrap();
+            g.observe("sleep", "{}", "ok", false).unwrap();
+            let reason = g.observe("web_fetch", "{}", "pending", false).unwrap_err();
+            assert_eq!(reason.contains("jawaban yang sama"), lang == Lang::Id, "{reason}");
+        }
     }
 
     #[test]
