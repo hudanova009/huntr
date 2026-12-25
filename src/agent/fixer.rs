@@ -115,7 +115,7 @@ impl Engine {
 mod tests {
     use crate::agent::engine::Engine;
     use crate::agent::prompts::{PLANNER_PROMPT, WORKER_PROMPT};
-    use crate::agent::remediation::REMEDIATION_PROMPT;
+    use crate::agent::remediation::{apply_patch, reject_patch, undo_patch, REMEDIATION_PROMPT};
     use crate::agent::testing::{is_first, test_engine, text, tool, until, use_ai};
     use crate::db::Database;
     use serde_json::{json, Value};
@@ -468,5 +468,71 @@ mod tests {
         assert_eq!((copy.root_cause.as_str(), copy.replace_block.as_str(), copy.shared_with.as_slice()), ("why", "a = 2", [second].as_slice()));
         assert!(copy.patched_code.starts_with("new line"), "made for the code as it is now");
         assert_eq!(db.list_finding_patches(second).unwrap()[0].id, copy.id);
+    }
+
+    /// The AI's own words must not be taken for the state of its service.
+    #[tokio::test]
+    async fn a_reason_that_mentions_429_is_a_failure() {
+        let (eng, db) = test_engine();
+        let (_dir, _, scan) = site_with_code(&db);
+        finding(&db, scan, "No limit on login");
+        finding(&db, scan, "y");
+        use_ai(&db, |body| {
+            let task = body["messages"][1]["content"].as_str().unwrap();
+            if task.contains("No limit on login") { text("It needs a rate_limit table and an answer with HTTP 429") } else { proposal() }
+        })
+        .await;
+        eng.start_fixer(scan);
+        until("both are decided", || state(&db, scan) == ["failed", "ready"]).await;
+        assert!(db.list_fix_jobs(scan).unwrap()[0].error.contains("HTTP 429"));
+    }
+
+    #[tokio::test]
+    async fn a_waiting_job_lets_the_others_go_first() {
+        let (eng, db) = test_engine();
+        let (_dir, _, scan) = site_with_code(&db);
+        for name in ["always busy", "y", "z"] {
+            finding(&db, scan, name);
+        }
+        use_ai(&db, |body| {
+            let busy = body["messages"][1]["content"].as_str().unwrap().contains("always busy");
+            if busy { Some(json!({"http": 504, "error": "slow"})) } else { proposal() }
+        })
+        .await;
+        eng.start_fixer(scan);
+        until("the others are ready", || state(&db, scan)[1..] == ["ready", "ready"]).await;
+        assert_ne!(state(&db, scan)[0], "failed");
+        eng.pause_fixes(scan).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_declined_proposal_does_not_come_back() {
+        let lock = tokio::sync::Mutex::new(());
+        for undone in [false, true] {
+            let (eng, db) = test_engine();
+            let (_dir, _, second, found) = found_again(&db);
+            let site = db.website_id_of_task(second).unwrap();
+            eng.start_fixer(second);
+            until("the old proposal is reused", || state(&db, second) == ["ready"]).await;
+            let copy = db.list_finding_patches(found).unwrap()[0].id;
+            if undone {
+                apply_patch(&db, &lock, copy).await.unwrap();
+                undo_patch(&db, &lock, copy).await.unwrap();
+            } else {
+                reject_patch(&db, &lock, copy).await.unwrap();
+            }
+            db.update_task_status(second, "achieved").unwrap();
+
+            let third = new_scan(&db, site);
+            let again = db.create_finding(third, None, "SQL injection", "sqli", "High", "high", "executed-live", "s", "GET /a?q=1", "", "").unwrap().id;
+            assert!(db.enqueue_fix(again).unwrap());
+            use_ai(&db, |_| {
+                tool("propose_code_patch", json!({"file_path": "server.js", "root_cause": "r", "search_block": "a = 1", "replace_block": "a = 5"}))
+            })
+            .await;
+            eng.start_fixer(third);
+            until("a fix is ready", || state(&db, third) == ["ready"]).await;
+            assert_eq!(db.list_finding_patches(again).unwrap()[0].replace_block, "a = 5", "undone: {undone}");
+        }
     }
 }

@@ -678,12 +678,22 @@ async fn resume_fixes(State(st): State<AppState>, AxumPath(id): AxumPath<i64>) -
     Ok(Json(json!({ "task": load_task(&st, id)? })))
 }
 
-/// A website that gets its first code source prepares the fixes its newest scan missed.
-fn start_missing_fixes(st: &AppState, website_id: i64) -> Result<(), ApiError> {
-    let scans = st.db.list_website_scans(website_id)?;
-    if let Some(scan) = scans.iter().find(|t| t.status != "open").or(scans.first()) {
-        st.db.enqueue_missing_fixes(scan.id)?;
-        st.engine.start_fixer(scan.id);
+/// Where the code of a website is, as far as it is set.
+fn code_place(st: &AppState, website_id: i64) -> Result<impl PartialEq, ApiError> {
+    let folder = st.db.get_website_local_code(website_id)?.map(|l| l.app_root_path);
+    let server = st.db.get_website_ssh(website_id)?.map(|s| (s.host, s.port, s.username, s.auth_type, s.secret, s.app_root_path));
+    Ok((folder, server))
+}
+
+/// After the code source was saved: the newest scan prepares the fixes it missed,
+/// and tries the failed ones again when the source is now another one.
+fn start_missing_fixes(st: &AppState, website_id: i64, moved: bool) -> Result<(), ApiError> {
+    if let Some(scan) = st.db.newest_scan(website_id)? {
+        if moved {
+            st.db.requeue_failed_fixes(scan)?;
+        }
+        st.db.enqueue_missing_fixes(scan)?;
+        st.engine.start_fixer(scan);
     }
     Ok(())
 }
@@ -1455,7 +1465,9 @@ async fn rollback_finding_patch(
     let p = finish_even_if_disconnected(async move {
         let undone = undo_patch(&st.db, &st.patch_lock, id).await?;
         st.engine.stop_retest_of(id);
-        st.engine.start_fixer(undone.exploration_id);
+        if let Some(scan) = st.db.newest_scan(st.db.website_id_of_task(undone.exploration_id)?)? {
+            st.engine.start_fixer(scan);
+        }
         Ok::<_, PatchActionError>(undone)
     })
     .await?;

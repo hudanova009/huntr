@@ -1,7 +1,7 @@
 //! Website endpoints: the site itself, its scans, code source and test accounts.
 
 use super::screenshots::{is_pending, screenshot_reason, start_capture};
-use super::{default_true, start_missing_fixes, ApiError, AppState, CreateCredReq, UpsertLocalCodeReq, UpsertSshReq};
+use super::{code_place, default_true, start_missing_fixes, ApiError, AppState, CreateCredReq, UpsertLocalCodeReq, UpsertSshReq};
 use crate::db::{SshTargetRecord, TaskRecord, WebsiteRecord};
 use crate::tr;
 use crate::website::parse_site_url;
@@ -308,8 +308,9 @@ async fn put_ssh(
 ) -> Result<Json<Value>, ApiError> {
     load(&st, id)?;
     check_ssh(&req)?;
+    let before = code_place(&st, id)?;
     let saved = save_ssh(&st, id, &req).map_err(bad_request)?;
-    start_missing_fixes(&st, id)?;
+    start_missing_fixes(&st, id, code_place(&st, id)? != before)?;
     Ok(Json(json!({ "ssh": saved })))
 }
 
@@ -331,10 +332,11 @@ async fn put_local_code(
 ) -> Result<Json<Value>, ApiError> {
     load(&st, id)?;
     localfs::validate_root(&req.app_root_path).map_err(bad_request)?;
+    let before = code_place(&st, id)?;
     let saved = st
         .db
         .upsert_website_local_code(id, &req.app_root_path, req.auto_git_branch)?;
-    start_missing_fixes(&st, id)?;
+    start_missing_fixes(&st, id, code_place(&st, id)? != before)?;
     Ok(Json(json!({ "local_code": saved })))
 }
 
@@ -1036,5 +1038,73 @@ pub(super) mod tests {
         assert_eq!((ids, &after["finished"]), (vec![json!(gone)], &json!(true)), "what was judged harmless is not listed");
         assert_eq!(a.get(&format!("/tasks/{new}/report?format=json")).await["comparison"], after);
         assert_eq!(a.call("GET", "/tasks/99/comparison", Value::Null).await.0, StatusCode::NOT_FOUND);
+    }
+
+    /// The newest scan relied on the fix, and one of its own proposals was made on top of it.
+    #[tokio::test]
+    async fn undoing_an_old_fix_checks_the_newest_scan() {
+        use crate::agent::testing::{tool, until, use_ai};
+        let a = app();
+        let patch = proposed_patch(&a).await;
+        let db = &a.state.db;
+        let old = db.get_finding_patch(patch).unwrap().unwrap().exploration_id;
+        let site = db.website_id_of_task(old).unwrap();
+        let find = |scan, name: &str, class: &str, poc: &str| db.create_finding(scan, None, name, class, "High", "high", "executed-live", "s", poc, "", "").unwrap().id;
+        assert!(db.link_patch(patch, find(old, "SQLi", "sqli", "GET /a?q=1")).unwrap());
+        assert_eq!(a.call("POST", &format!("/patches/{patch}/apply"), Value::Null).await.0, StatusCode::OK);
+        db.update_task_status(old, "achieved").unwrap();
+        let new = db.create_website_scan(site, "S", "", "g", "custom", true, false, false).unwrap().id;
+        db.update_task_status(new, "achieved").unwrap();
+        let (again, other) = (find(new, "SQLi", "sqli", "GET /a?q=2"), find(new, "XSS", "xss", "GET /b?q=2"));
+        let on_top = db.create_finding_patch(other, new, "server.js", "r", "", "", "", "a = 2", "a = 3").unwrap().id;
+        db.enqueue_fix(again).unwrap();
+        use_ai(db, |_| tool("propose_code_patch", json!({"file_path": "server.js", "root_cause": "r", "search_block": "a = 1", "replace_block": "a = 4"}))).await;
+        a.state.engine.start_fixer(new);
+        until("the fix is known", || db.get_fix_job(again).unwrap().unwrap().note == "restart").await;
+
+        assert_eq!(a.call("POST", &format!("/patches/{patch}/rollback"), Value::Null).await.0, StatusCode::OK);
+        let has_fix = |id| db.list_finding_patches(id).unwrap().iter().any(|p| !p.stale && p.replace_block == "a = 4");
+        until("both have a new proposal", || has_fix(again) && has_fix(other)).await;
+        assert!(db.get_finding_patch(on_top).unwrap().unwrap().stale);
+        assert_eq!(db.get_fix_job(again).unwrap().unwrap().note, "");
+    }
+
+    #[tokio::test]
+    async fn another_code_folder_tries_failed_fixes_again() {
+        let a = app();
+        let wrong = tempfile::tempdir().unwrap();
+        let site = a.add(json!({"name": "A", "url": "http://a.id", "local_code": {"app_root_path": wrong.path().to_string_lossy()}})).await;
+        let db = &a.state.db;
+        let scan = db.create_website_scan(site, "S", "", "g", "custom", true, false, false).unwrap().id;
+        let finding = db.create_finding(scan, None, "x", "sqli", "High", "high", "executed-live", "s", "p", "", "").unwrap().id;
+        db.enqueue_fix(finding).unwrap();
+        let job = db.next_fix(scan).unwrap().unwrap();
+        db.finish_fix(job.id, Err("the code is not here".into())).unwrap();
+        db.set_fixes_paused(scan, true).unwrap();
+        let state = || db.get_fix_job(finding).unwrap().unwrap().state;
+        let save = |folder: String| a.call("PUT", Box::leak(format!("/websites/{site}/local-code").into_boxed_str()), json!({"app_root_path": folder}));
+        assert_eq!(save(wrong.path().to_string_lossy().into()).await.0, StatusCode::OK);
+        assert_eq!(state(), "failed", "the same folder");
+        assert_eq!(save(a.folder()).await.0, StatusCode::OK);
+        assert_eq!(state(), "queued");
+    }
+
+    /// The same for the application folder on a server.
+    #[tokio::test]
+    async fn another_server_folder_tries_failed_fixes_again() {
+        let a = app();
+        let site = a.add(json!({"name": "A", "url": "http://a.id"})).await;
+        let ssh = |folder: &str| json!({"host": "10.0.0.5", "port": 22, "username": "u", "auth_type": "password", "secret": "s", "app_root_path": folder});
+        let path = format!("/websites/{site}/ssh");
+        assert_eq!(a.call("PUT", &path, ssh("/var/www/old")).await.0, StatusCode::OK);
+        let db = &a.state.db;
+        let scan = db.create_website_scan(site, "S", "", "g", "custom", true, false, false).unwrap().id;
+        let finding = db.create_finding(scan, None, "x", "sqli", "High", "high", "executed-live", "s", "p", "", "").unwrap().id;
+        db.enqueue_fix(finding).unwrap();
+        let job = db.next_fix(scan).unwrap().unwrap();
+        db.finish_fix(job.id, Err("the code is not here".into())).unwrap();
+        db.set_fixes_paused(scan, true).unwrap();
+        assert_eq!(a.call("PUT", &path, ssh("/var/www/app")).await.0, StatusCode::OK);
+        assert_eq!(db.get_fix_job(finding).unwrap().unwrap().state, "queued");
     }
 }

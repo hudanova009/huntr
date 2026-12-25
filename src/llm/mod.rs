@@ -56,12 +56,19 @@ pub struct LlmResponse {
     pub model: String,
 }
 
+/// A service that failed is not asked again until `until`.
+struct Cooldown {
+    until: Instant,
+    /// Its error, when it may answer the same request later.
+    busy: Option<String>,
+}
+
 /// Circuit breaker + multi-provider LLM pool with round-robin worker rotation (`llm_rotate`).
 #[derive(Clone)]
 pub struct LlmPool {
     db: Database,
     client: Client,
-    cooldowns: Arc<Mutex<HashMap<i64, Instant>>>,
+    cooldowns: Arc<Mutex<HashMap<i64, Cooldown>>>,
     rotation_cursor: Arc<AtomicUsize>,
 }
 
@@ -100,7 +107,7 @@ impl LlmPool {
         let cd = self.cooldowns.lock().unwrap();
         let mut healthy: Vec<LlmProfile> = active
             .iter()
-            .filter(|p| cd.get(&p.id).map(|until| now >= *until).unwrap_or(true))
+            .filter(|p| cd.get(&p.id).is_none_or(|c| now >= c.until))
             .cloned()
             .collect();
         drop(cd);
@@ -176,7 +183,10 @@ impl LlmPool {
                         };
                         self.cooldowns.lock().unwrap().insert(
                             profile.id,
-                            Instant::now() + Duration::from_secs(cooldown_secs),
+                            Cooldown {
+                                until: Instant::now() + Duration::from_secs(cooldown_secs),
+                                busy: is_temporary(&e).then_some(msg),
+                            },
                         );
                         last_err = e;
                     }
@@ -196,7 +206,24 @@ impl LlmPool {
             }
             break;
         }
+        // One service that is only busy makes waiting worthwhile, whatever the others said.
+        if !is_temporary(&last_err) {
+            if let Some(why) = self.busy_service() {
+                return Err(Busy(why).into());
+            }
+        }
         Err(last_err)
+    }
+
+    /// The error of a service in use that rests because it is busy.
+    fn busy_service(&self) -> Option<String> {
+        let profiles = self.db.list_llm_profiles().ok()?;
+        let cooldowns = self.cooldowns.lock().unwrap();
+        profiles
+            .iter()
+            .filter(|p| !p.pool_exclude)
+            .filter_map(|p| cooldowns.get(&p.id).filter(|c| Instant::now() < c.until)?.busy.clone())
+            .next()
     }
 
     pub async fn test_profile(&self, profile: &LlmProfile) -> Result<String> {
@@ -367,7 +394,7 @@ impl LlmPool {
         let status = resp.status();
         let raw_text = resp.text().await?;
         if !status.is_success() {
-            return Err(anyhow!("Anthropic HTTP {}: {}", status, raw_text));
+            return Err(http_error("Anthropic", status, &raw_text));
         }
 
         let v: Value = serde_json::from_str(&raw_text)?;
@@ -479,7 +506,7 @@ impl LlmPool {
         let status = resp.status();
         let raw_text = resp.text().await?;
         if !status.is_success() {
-            return Err(anyhow!("OpenAI HTTP {}: {}", status, raw_text));
+            return Err(http_error("OpenAI", status, &raw_text));
         }
         let v: Value = serde_json::from_str(&raw_text)?;
         let msg = v.pointer("/choices/0/message").cloned().unwrap_or(json!({}));
@@ -599,7 +626,7 @@ impl LlmPool {
         let status = resp.status();
         let raw_text = resp.text().await?;
         if !status.is_success() {
-            return Err(anyhow!("OpenAI Responses HTTP {}: {}", status, raw_text));
+            return Err(http_error("OpenAI Responses", status, &raw_text));
         }
 
         let v: Value = serde_json::from_str(&raw_text)?;
@@ -722,17 +749,30 @@ fn build_openai_messages(system_prompt: &str, messages: &[ChatMessage]) -> Vec<V
     oai_msgs
 }
 
-/// Whether the AI service may answer the same request later: it is busy, used
-/// up for now, too slow, or not running.
+/// The AI service refused for now: it is busy, or used up until later.
+#[derive(Debug)]
+struct Busy(String);
+
+impl std::fmt::Display for Busy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Busy {}
+
+fn http_error(service: &str, status: reqwest::StatusCode, answer: &str) -> anyhow::Error {
+    let why = format!("{service} HTTP {status}: {answer}");
+    let busy = matches!(status.as_u16(), 429 | 502 | 503 | 504 | 529) || ["rate_limit", "UNAVAILABLE"].iter().any(|sign| answer.contains(sign));
+    if busy { Busy(why).into() } else { anyhow!(why) }
+}
+
+/// Whether the AI service may answer the same request later: it is busy, used up
+/// for now, too slow, or not running. Never read from a text: the AI and the
+/// tested application write texts too.
 pub fn is_temporary(error: &anyhow::Error) -> bool {
     error.chain().any(|cause| {
-        if let Some(e) = cause.downcast_ref::<reqwest::Error>() {
-            return e.is_timeout() || e.is_connect();
-        }
-        let text = cause.to_string();
-        ["HTTP 429", "HTTP 502", "HTTP 503", "HTTP 504", "HTTP 529", "rate_limit", "UNAVAILABLE", "timed out"]
-            .iter()
-            .any(|sign| text.contains(sign))
+        cause.is::<Busy>() || cause.downcast_ref::<reqwest::Error>().is_some_and(|e| e.is_timeout() || e.is_connect())
     })
 }
 
@@ -808,5 +848,30 @@ mod tests {
         let built = build_openai_messages("sys", &[tool_result]);
         let tool_msg = built.iter().find(|m| m["role"] == "tool").unwrap();
         assert_eq!(tool_msg["name"].as_str(), Some("browser_navigate"));
+    }
+
+    /// Used up for today, with a second service that never works.
+    #[tokio::test]
+    async fn a_broken_second_service_does_not_hide_that_the_first_is_busy() {
+        use axum::{http::StatusCode, routing::post, Router};
+        let db = Database::open_in_memory(crate::crypto::SecretBox::from_bytes([5u8; 32])).unwrap();
+        let mut ids = Vec::new();
+        for (name, status, why) in [("main", 429, "quota: requests per day reached"), ("spare", 401, "bad key")] {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = format!("http://{}/v1", listener.local_addr().unwrap());
+            let app = Router::new().route("/v1/chat/completions", post(move || async move { (StatusCode::from_u16(status).unwrap(), why) }));
+            tokio::spawn(async move { axum::serve(listener, app).await });
+            let order = ids.len() as i32 + 1;
+            ids.push(db.upsert_llm_profile(name, "openai", &url, "", "m", "", order, order == 1, 200, 0).unwrap().id);
+        }
+        let pool = LlmPool::new(db).unwrap();
+        let ask = || pool.complete(None, "test", "s", &[], &[], false);
+        assert!(is_temporary(&ask().await.unwrap_err()));
+        // Later the spare is tried again while the main one still rests.
+        pool.cooldowns.lock().unwrap().remove(&ids[1]);
+        assert!(is_temporary(&ask().await.unwrap_err()));
+        // A service that only refuses is not busy.
+        pool.db.delete_llm_profile(ids[0]).unwrap();
+        assert!(!is_temporary(&ask().await.unwrap_err()));
     }
 }

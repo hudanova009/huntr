@@ -399,11 +399,20 @@ async fn run_patch_loop(
     })
 }
 
-/// Use what earlier scans already did about this finding. False when the AI has
-/// to look for a fix.
+/// Use what earlier scans already did about this finding, newest first. False when
+/// the AI has to look for a fix. What the owner declined or undid is not offered again.
 pub(super) async fn reuse_earlier_fix(db: &Database, source: &CodeSource, finding: &FindingRecord) -> Result<bool> {
+    let mut declined = Vec::new();
     for old in earlier_matches(db, finding)? {
-        for p in db.list_finding_patches(old.id)?.into_iter().filter(|p| !p.stale) {
+        for p in db.list_finding_patches(old.id)? {
+            let change = (p.file_path.clone(), p.search_block.clone(), p.replace_block.clone());
+            if matches!(p.status.as_str(), "rejected" | "rolled_back") {
+                declined.push(change);
+                continue;
+            }
+            if p.stale || (p.status == "proposed" && declined.contains(&change)) {
+                continue;
+            }
             let Ok(code) = source.read(&p.file_path).await else { continue };
             match p.status.as_str() {
                 "applied" | "verified_fixed" if revert_block(&code, &p.search_block, &p.replace_block).is_ok() => {
@@ -551,8 +560,8 @@ async fn mark_stale_proposals(db: &Database, source: &CodeSource, rel_path: &str
 
 /// The confirmed change is already written, so a failure here must not hide that:
 /// a proposal that does not fit is refused when it is confirmed anyway.
-async fn check_other_proposals(db: &Database, source: &CodeSource, changed: &FindingPatchRecord) {
-    if let Err(e) = mark_stale_proposals(db, source, &changed.file_path, changed.exploration_id).await {
+async fn check_other_proposals(db: &Database, source: &CodeSource, changed: &FindingPatchRecord, exploration_id: i64) {
+    if let Err(e) = mark_stale_proposals(db, source, &changed.file_path, exploration_id).await {
         tracing::warn!("Usulan lain untuk {} tidak bisa diperiksa: {}", changed.file_path, e);
     }
 }
@@ -585,7 +594,7 @@ pub async fn apply_patch(db: &Database, lock: &Mutex<()>, id: i64) -> PatchResul
     {
         WriteOutcome::Written { backup_rel } => {
             db.update_patch_status(id, "applied", Some(&backup_rel), None)?;
-            check_other_proposals(db, &source, &p).await;
+            check_other_proposals(db, &source, &p, p.exploration_id).await;
             load_patch(db, id)
         }
         WriteOutcome::Conflict(why) => Err(PatchActionError::Conflict(tr!(
@@ -608,10 +617,11 @@ pub async fn undo_patch(db: &Database, lock: &Mutex<()>, id: i64) -> PatchResult
     {
         WriteOutcome::Written { .. } => {
             db.update_patch_status(id, "rolled_back", None, Some(&tr!("Perbaikan dibatalkan", "Fix undone")))?;
-            if p.status == "verified_fixed" {
-                db.reopen_findings_of(id)?;
-            }
-            check_other_proposals(db, &source, &p).await;
+            db.reopen_findings_of(id)?;
+            // The newest scan may have counted on a fix of an older one.
+            let newest = db.newest_scan(db.website_id_of_task(p.exploration_id)?)?.unwrap_or(p.exploration_id);
+            db.recheck_fixes_in_code(newest)?;
+            check_other_proposals(db, &source, &p, newest).await;
             load_patch(db, id)
         }
         WriteOutcome::Conflict(why) => Err(PatchActionError::Conflict(tr!(
@@ -779,6 +789,18 @@ mod tests {
         assert_eq!(f.status(patch.id), "rolled_back");
         let again = apply_patch(&f.db, &lock, patch.id).await.unwrap();
         assert_eq!((again.retest_state.as_str(), again.retest_result.as_str()), ("", ""), "old results do not count");
+    }
+
+    /// A retest can prove the fix while it is being undone, so its status does not decide.
+    #[tokio::test]
+    async fn undoing_always_reopens() {
+        let f = fixture("a = 1\n");
+        let lock = tokio::sync::Mutex::new(());
+        let patch = f.propose("a = 1", "a = 10").await;
+        apply_patch(&f.db, &lock, patch.id).await.unwrap();
+        f.db.update_finding_status(f.finding, "fixed", None).unwrap();
+        undo_patch(&f.db, &lock, patch.id).await.unwrap();
+        assert_eq!(f.db.get_finding(f.finding).unwrap().unwrap().status, "open");
     }
 
     // ---- AI loop -----------------------------------------------------------

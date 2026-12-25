@@ -285,6 +285,10 @@ impl Engine {
     /// End the search now; the findings are still verified.
     pub fn finish_scan(&self, exploration_id: i64) -> Result<()> {
         let mut map = self.running.lock().unwrap();
+        if !map.contains_key(&exploration_id) {
+            // Its verification would share the test browser with the other scan.
+            self.refuse_other_scan(self.db.website_id_of_task(exploration_id)?, Some(exploration_id), &map)?;
+        }
         if !self.db.finish_task(exploration_id, "owner")? {
             return Err(Conflict(tr!(
                 "Hanya scan yang berjalan atau dijeda yang bisa diselesaikan.",
@@ -453,7 +457,8 @@ impl Engine {
                 tokio::time::sleep(Duration::from_secs(5)).await;
                 continue;
             }
-            if ledger.is_exhausted() {
+            // Workers stop a little before the limit; tasks that are left would wait forever.
+            if ledger.is_exhausted() || (!ledger.can_start_worker() && self.only_waiting_intents(exploration_id)) {
                 let _ = self.db.record_activity(
                     exploration_id,
                     None,
@@ -620,6 +625,12 @@ impl Engine {
     fn has_open_intents(&self, exploration_id: i64) -> bool {
         let intents = self.db.list_nodes(exploration_id, Some("intent")).unwrap_or_default();
         intents.iter().any(|n| n.state == "open" || n.state == "running")
+    }
+
+    /// Tasks are left and nobody works on any.
+    fn only_waiting_intents(&self, exploration_id: i64) -> bool {
+        let intents = self.db.list_nodes(exploration_id, Some("intent")).unwrap_or_default();
+        intents.iter().any(|n| n.state == "open") && !intents.iter().any(|n| n.state == "running")
     }
 
     async fn worker_loop(
@@ -1447,6 +1458,35 @@ mod tests {
         until("the scan stops", || eng.running.lock().unwrap().is_empty()).await;
         assert_eq!(end_of(&db, scan).1, "owner");
         assert_eq!(db.list_nodes(scan, Some("intent")).unwrap()[0].state, "open", "nobody works on it anymore");
+    }
+
+    /// Finishing starts the verification, which would share the browser with the other scan.
+    #[tokio::test]
+    async fn paused_scan_is_not_finished_beside_a_running_one() {
+        let (eng, db) = test_engine();
+        let (first, second) = (scan_of(&db, "http://a.id"), scan_of(&db, "http://a.id"));
+        eng.start_task(first).unwrap();
+        eng.pause_task(first).unwrap();
+        eng.start_task(second).unwrap();
+        let refused = eng.finish_scan(first).unwrap_err();
+        assert!(refused.is::<Conflict>() && refused.to_string().contains(&format!("Scan #{second}")), "{refused}");
+        assert_eq!(end_of(&db, first).0, "paused");
+        eng.finish_scan(second).unwrap();
+        until("the running one is done", || eng.running.lock().unwrap().is_empty()).await;
+        eng.finish_scan(first).unwrap();
+    }
+
+    /// Workers stop a little before the limit, so tasks that are left would wait forever.
+    #[tokio::test]
+    async fn scan_ends_when_no_worker_may_start_anymore() {
+        let (mut eng, db) = test_engine();
+        eng.cfg.budgets.task_tokens = 100_000;
+        use_ai(&db, |body| if is_first(body, PLANNER_PROMPT) { tool("add_intent", json!({"summary": "look"})) } else { text("done") }).await;
+        let scan = scan_of(&db, "http://a.id");
+        db.record_llm_usage(Some(scan), "fake", "m", "planner", 85_000, 0, 0).unwrap();
+        eng.start_task(scan).unwrap();
+        until("the scan ends", || end_of(&db, scan).0 == "achieved").await;
+        assert_eq!(end_of(&db, scan).1, "budget");
     }
 
     #[tokio::test]

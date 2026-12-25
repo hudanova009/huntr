@@ -143,8 +143,26 @@ impl Database {
         Ok(())
     }
 
-    /// Take the next job and mark it as being worked on. None while the scan or
-    /// its queue is paused.
+    /// Try the failed fixes of a scan again.
+    pub fn requeue_failed_fixes(&self, exploration_id: i64) -> Result<()> {
+        self.requeue_where("state='failed'", exploration_id)
+    }
+
+    /// Look again at findings whose fix was already in the code, after a fix was undone.
+    pub fn recheck_fixes_in_code(&self, exploration_id: i64) -> Result<()> {
+        self.requeue_where("state='ready' AND note='restart'", exploration_id)
+    }
+
+    fn requeue_where(&self, which: &str, exploration_id: i64) -> Result<()> {
+        self.conn.lock().unwrap().execute(
+            &format!("UPDATE fix_jobs SET state='queued', error='', note='', fresh=0, updated_at=?2 WHERE exploration_id=?1 AND {which}"),
+            params![exploration_id, now()],
+        )?;
+        Ok(())
+    }
+
+    /// Take the next job and mark it as being worked on: those that wait for the AI
+    /// service after the others. None while the scan or its queue is paused.
     pub fn next_fix(&self, exploration_id: i64) -> Result<Option<FixJob>> {
         let conn = self.conn.lock().unwrap();
         Ok(conn
@@ -156,7 +174,7 @@ impl Database {
                          JOIN explorations e ON e.id=j.exploration_id
                          WHERE j.exploration_id=?1 AND j.state='queued' AND f.status IN ('open','confirmed')
                            AND e.status<>'paused' AND e.fixes_paused=0
-                         ORDER BY j.fresh DESC, j.id LIMIT 1)
+                         ORDER BY j.fresh DESC, j.error<>'', CASE WHEN j.error<>'' THEN j.updated_at END, j.id LIMIT 1)
                      RETURNING {COLS}"
                 ),
                 params![exploration_id, now()],

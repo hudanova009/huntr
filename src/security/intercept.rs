@@ -7,7 +7,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
-use std::net::IpAddr;
+use std::net::{IpAddr, ToSocketAddrs};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use tokio::sync::oneshot;
 use tokio::time::{timeout, Duration};
@@ -58,13 +58,27 @@ impl Interceptor {
                 decided_by: "system".to_string(),
             });
         }
+        let command = shell_command(tool_name, input).unwrap_or_default();
+        if let Some(port) = own_port_in(command) {
+            return Ok(GateDecision::Deny {
+                reason: tr!(
+                    "Perintah ini menyebut port {} milik HAVEN sendiri. Tulis ulang tanpa angka itu.",
+                    "This command names port {}, which belongs to HAVEN itself. Write it without that number.",
+                    port
+                ),
+                decided_by: "system".to_string(),
+            });
+        }
 
         // 1. Target Scope Gate check for network-touching tools
         if target_gate {
             if let Some(eid) = exploration_id {
                 let scopes = self.db.list_task_scope(eid)?;
                 if !scopes.is_empty() {
-                    if let Some(outside) = targets.iter().find(|t| !target_matches_scope(&t.host, t.port, &scopes)) {
+                    let other_port = |t: &Target| target_matches_scope(&t.host, None, &scopes) && !target_matches_scope(&t.host, t.port, &scopes);
+                    let without_scheme = hosts_with_port(command).find(other_port);
+                    let outside = targets.into_iter().find(|t| !target_matches_scope(&t.host, t.port, &scopes)).or(without_scheme);
+                    if let Some(outside) = outside {
                         // Even in Turbo mode, NEVER auto-approve out-of-scope targets!
                         return self
                             .wait_for_human_or_deny(
@@ -272,11 +286,26 @@ pub fn own_ports() -> &'static [u16] {
 }
 
 pub fn is_haven(target: &Target) -> bool {
-    let here = match target.host.parse::<IpAddr>() {
-        Ok(ip) => ip.to_canonical().is_loopback() || ip.is_unspecified(),
-        Err(_) => target.host == "localhost" || target.host.ends_with(".localhost"),
+    let Some(port) = target.port.filter(|p| own_ports().contains(p)) else {
+        return false; // almost every call, so names are rarely looked up
     };
-    here && target.port.is_some_and(|p| own_ports().contains(&p))
+    let here = |ip: IpAddr| ip.to_canonical().is_loopback() || ip.is_unspecified();
+    match target.host.parse::<IpAddr>() {
+        Ok(ip) => here(ip),
+        Err(_) if target.host == "localhost" || target.host.ends_with(".localhost") => true,
+        Err(_) => (target.host.as_str(), port).to_socket_addrs().is_ok_and(|mut found| found.any(|a| here(a.ip()))),
+    }
+}
+
+/// A port of HAVEN in a shell command. The host does not matter: it can hide in a
+/// variable or be written in many ways. A number in the path of an address is no port.
+fn own_port_in(command: &str) -> Option<u16> {
+    static NUMBER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:^|[^\w./-]|/dev/(?:tcp|udp)/[^/\s]+/)(\d{1,5})\b").unwrap());
+    NUMBER.captures_iter(command).filter_map(|c| c[1].parse().ok()).find(|port| own_ports().contains(port))
+}
+
+fn shell_command<'a>(tool_name: &str, input: &'a Value) -> Option<&'a str> {
+    input.get("command").and_then(|c| c.as_str()).filter(|_| tool_name == "bash_exec")
 }
 
 /// Every address a tool call goes to.
@@ -290,15 +319,14 @@ fn extract_targets(tool_name: &str, input: &Value) -> Vec<Target> {
             .chain(input["requests"].as_array().into_iter().flatten().map(|r| r.get("url")))
             .filter_map(of)
             .collect(),
-        "bash_exec" => input.get("command").and_then(|c| c.as_str()).map(command_targets).unwrap_or_default(),
+        "bash_exec" => shell_command(tool_name, input).map(command_targets).unwrap_or_default(),
         _ => vec![],
     }
 }
 
 fn command_targets(command: &str) -> Vec<Target> {
     static URLS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?i)https?://[^\s'"`|;<>()]+"#).unwrap());
-    static HOST_PORT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)([a-z0-9.-]+|\[[0-9a-f:.]+\]):(\d{1,5})\b").unwrap());
-    let mut targets: Vec<Target> = URLS
+    URLS
         .find_iter(command)
         // A header that only names another site does not go there.
         .filter(|m| {
@@ -306,15 +334,14 @@ fn command_targets(command: &str) -> Vec<Target> {
             !before.ends_with("origin:") && !before.ends_with("referer:")
         })
         .filter_map(|m| Url::parse(m.as_str()).ok().as_ref().and_then(target_of))
-        .collect();
-    // curl and others accept an address without http://.
-    targets.extend(
-        HOST_PORT
-            .captures_iter(command)
-            .map(|c| Target { host: plain_host(&c[1]), port: c[2].parse().ok() })
-            .filter(is_haven),
-    );
-    targets
+        .collect()
+}
+
+/// Everything in a command that looks like `host:port`: curl and others accept an
+/// address without http://. It can also be a file and a line, such as `app.js:20`.
+fn hosts_with_port(command: &str) -> impl Iterator<Item = Target> + '_ {
+    static HOST_PORT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)([a-z0-9.-]+|\[[0-9a-f:.]+\]):(\d{1,5})\b").unwrap());
+    HOST_PORT.captures_iter(command).map(|c| Target { host: plain_host(&c[1]), port: c[2].parse().ok() })
 }
 
 /// `contoh.id:8443` limits a domain or IP to one port.
@@ -482,6 +509,11 @@ mod tests {
             ("raw_http", json!({"url": "http://2130706433:8787/"})),
             ("bash_exec", json!({"command": "curl -X POST 127.0.0.1:8787/api/patches/1/apply"})),
             ("bash_exec", json!({"command": "echo ok; curl http://localhost:8787"})),
+            ("bash_exec", json!({"command": "curl -X POST 127.1:8787/api/patches/1/apply"})),
+            ("bash_exec", json!({"command": "H=127.0.0.1; curl -X POST $H:8787/api/patches/1/apply"})),
+            ("bash_exec", json!({"command": "P=8787; curl -X POST 127.0.0.1:$P/api/patches/1/apply"})),
+            ("bash_exec", json!({"command": "printf 'POST / HTTP/1.1' | nc 127.0.0.1 8787"})),
+            ("bash_exec", json!({"command": "exec 3<>/dev/tcp/127.0.0.1/8787"})),
         ] {
             for scan in &scans {
                 for (target_gate, turbo) in [(true, false), (true, true), (false, true)] {
@@ -492,5 +524,34 @@ mod tests {
         }
         let near = json!({"command": "curl http://127.0.0.1:87870/ http://127.0.0.1:3000/8787"});
         assert!(matches!(gate.evaluate(Some(scans[1]), "w", "bash_exec", &near, true, false).await.unwrap(), GateDecision::Allow { .. }));
+    }
+
+    /// Any name can lead to this computer.
+    #[test]
+    fn haven_is_known_by_every_name() {
+        let at = |host: &str, port| is_haven(&Target { host: host.into(), port: Some(port) });
+        assert!(at("localhost.", 8787), "a name only the system resolves, as localtest.me");
+        assert!(!at("localhost.", 3000));
+        assert!(!at("10.0.0.5", 8787));
+        assert!(!at("no-such-name.invalid", 8787));
+    }
+
+    /// curl does not need http:// before an address.
+    #[tokio::test]
+    async fn commands_obey_the_port_without_a_scheme() {
+        let db = Database::open_in_memory(SecretBox::from_bytes([3u8; 32])).unwrap();
+        let gate = Interceptor::new(db.clone());
+        for (scope, command, ok) in [
+            ("http://127.0.0.1:3000", "curl -s 127.0.0.1:3000/a && node server.js:20", true),
+            ("http://127.0.0.1:3000", "curl 127.0.0.1:4350/admin", false),
+            ("https://contoh.id", "curl contoh.id:443/ www.contoh.id:80", true),
+            ("https://contoh.id", "curl contoh.id:8443/", false),
+        ] {
+            let scan = db.create_task("T", "", "g", &[("url".into(), scope.into())], true, false, false).unwrap().id;
+            let input = json!({"command": command});
+            let asked = gate.evaluate(Some(scan), "w", "bash_exec", &input, true, false);
+            let decided = timeout(Duration::from_millis(100), asked).await;
+            assert_eq!(decided.is_ok(), ok, "{command} within {scope}: {decided:?}");
+        }
     }
 }

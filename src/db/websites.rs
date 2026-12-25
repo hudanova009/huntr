@@ -292,6 +292,12 @@ impl Database {
             .optional()?)
     }
 
+    /// The scan whose fixes can be confirmed: the last one that was started.
+    pub fn newest_scan(&self, website_id: i64) -> Result<Option<i64>> {
+        let scans = self.list_website_scans(website_id)?;
+        Ok(scans.iter().find(|t| t.status != "open").or(scans.first()).map(|t| t.id))
+    }
+
     /// Whether the website was scanned again after this scan.
     pub fn has_newer_scan(&self, scan_id: i64) -> Result<bool> {
         let conn = self.conn.lock().unwrap();
