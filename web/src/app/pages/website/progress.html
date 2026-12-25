@@ -1,0 +1,153 @@
+@if (store.scan(); as scan) {
+  <header class="between head">
+    <div>
+      <h1>{{ t().pages.progres }}</h1>
+      <p class="muted">{{ scan.title }}</p>
+    </div>
+    @if (canContinue()) {
+      <button type="button" [disabled]="sending()" (click)="toggle()"><app-icon name="play" [size]="16" /> {{ t().progress.resume }}</button>
+    } @else if (scan.status === 'running') {
+      <button type="button" class="secondary" [disabled]="sending()" (click)="toggle()"><app-icon name="pause" [size]="16" /> {{ t().progress.pause }}</button>
+    }
+  </header>
+
+  @if (scan.pending_approvals) {
+    <p class="notice warn">
+      <app-icon name="hand" /> {{ t().progress.waiting(scan.pending_approvals) }}
+      <a [routerLink]="['/website', scan.website_id, 'scan', scan.id, 'persetujuan']">{{ t().progress.decide }}</a>
+    </p>
+  }
+
+  <section class="card status">
+    <div class="between">
+      <app-scan-badge [scan]="scan" />
+      @if (scan.progress?.findings_count; as count) {
+        <a [routerLink]="['/website', scan.website_id, 'scan', scan.id, 'temuan']">{{ t().progress.findings(count) }}</a>
+      }
+    </div>
+    <div class="percent">{{ scan.progress?.percent ?? 0 }}<small>%</small></div>
+    <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" [attr.aria-valuenow]="scan.progress?.percent ?? 0" [attr.aria-label]="t().pages.progres">
+      <div [class.moving]="active()" [style.width.%]="scan.progress?.percent ?? 0"></div>
+    </div>
+    <ol class="stages">
+      @for (stage of stages(); track $index) {
+        <li [class]="stage.state" [attr.aria-current]="stage.state === 'jalan' ? 'step' : null">
+          <span class="mark">
+            @switch (stage.state) {
+              @case ('selesai') {
+                <app-icon name="check" [size]="14" />
+              }
+              @case ('jalan') {
+                <span class="spinner"></span>
+              }
+              @case ('dijeda') {
+                <app-icon name="pause" [size]="13" />
+              }
+              @default {
+                {{ $index + 1 }}
+              }
+            }
+          </span>
+          {{ stage.label }}
+        </li>
+      }
+    </ol>
+  </section>
+
+  <div class="columns">
+    <div>
+      <section class="card now">
+        <h2>{{ t().progress.now }}</h2>
+        @for (n of working(); track n.id) {
+          <div class="work"><span class="spinner"></span> <span>{{ label(n) }}</span></div>
+        } @empty {
+          <p class="muted">{{ active() ? t().progress.planning : t().progress.idle }}</p>
+        }
+      </section>
+
+      @if (scan.status !== 'achieved') {
+        <section class="card">
+          <h2>{{ t().progress.hintTitle }}</h2>
+          <form novalidate (submit)="$event.preventDefault(); sendHint()">
+            <textarea name="hint" rows="3" [attr.aria-label]="t().progress.hintTitle" [placeholder]="t().progress.hintExample" [value]="hint()" (input)="hint.set(text($event))"></textarea>
+            <div class="row end">
+              <button type="submit" class="secondary" [disabled]="hinting() || !hint().trim()">{{ t().progress.send }}</button>
+            </div>
+          </form>
+          @for (h of hints(); track h.id) {
+            <p class="hint"><app-icon name="lightbulb" [size]="15" /> {{ label(h) }}</p>
+          }
+        </section>
+      }
+    </div>
+
+    <section class="card activity">
+      <div class="between">
+        <h2>{{ t().progress.activity }}</h2>
+        <div class="segmented">
+          <button type="button" [attr.aria-pressed]="!full()" (click)="full.set(false)">{{ t().progress.short }}</button>
+          <button type="button" [attr.aria-pressed]="full()" (click)="full.set(true)">{{ t().progress.full }}</button>
+        </div>
+      </div>
+      @if (activity.failed()) {
+        <p class="muted">{{ t().common.notLoaded }}</p>
+      } @else if (!activity.data()) {
+        <div class="skeleton"></div>
+      } @else {
+        <ul>
+          @for (item of shown(); track item.record.id) {
+            <li>
+              <span class="mark {{ item.line.tone }}"><app-icon [name]="item.line.icon" [size]="15" /></span>
+              <div>
+                <span class="what">{{ item.line.text }}</span>
+                @if (full()) {
+                  <small>{{ item.record.worker }} · {{ item.record.tool || item.record.kind }}</small>
+                  @if (item.record.detail || item.record.summary; as raw) {
+                    <details>
+                      <summary>{{ t().progress.raw }}</summary>
+                      <pre>{{ raw }}</pre>
+                    </details>
+                  }
+                }
+              </div>
+              <time [attr.datetime]="item.record.created_at">{{ ago(item.record.created_at) }}</time>
+            </li>
+          } @empty {
+            <li class="muted">{{ t().progress.noActivity }}</li>
+          }
+        </ul>
+        @if (hidden() > 0) {
+          <button type="button" class="ghost sm" (click)="all.set(true)">{{ t().progress.showMore(hidden()) }}</button>
+        }
+      }
+    </section>
+  </div>
+
+  <details class="card map">
+    <summary>{{ t().map.title }}</summary>
+    <p class="muted">{{ t().map.hint }}</p>
+    <div class="map-columns">
+      @for (column of map(); track column.kind) {
+        <section>
+          <h3><app-icon [name]="column.icon" [size]="16" /> {{ column.title }} <span class="muted">{{ column.nodes.length }}</span></h3>
+          @for (n of column.nodes; track n.id) {
+            <details class="node">
+              <summary>
+                <span>{{ label(n) }}</span>
+                <small>{{ state(n.state) }}</small>
+              </summary>
+              @if (detail(n); as text) {
+                <p>{{ text }}</p>
+              }
+              @if (n.owner) {
+                <small>{{ n.owner }}</small>
+              }
+            </details>
+          } @empty {
+            <p class="muted">{{ t().map.empty }}</p>
+          }
+        </section>
+      }
+    </div>
+  </details>
+}

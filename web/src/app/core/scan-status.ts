@@ -17,3 +17,26 @@ export function statusLabel(t: Dict, scan: TaskRecord): string {
 /** The page that matters most for a scan in this state. */
 export const landingPage = (scan: TaskRecord): ScanPage =>
   scan.status === 'achieved' && !isVerifying(scan) ? 'temuan' : 'progres';
+
+export interface ScanStage {
+  label: string;
+  state: 'selesai' | 'jalan' | 'dijeda' | 'menunggu';
+}
+
+/** The way of a scan from start to end, with the step it is on. */
+export function scanStages(t: Dict, scan: TaskRecord): ScanStage[] {
+  const p = scan.progress;
+  const achieved = scan.status === 'achieved';
+  const steps: [string, boolean][] = [
+    [t.stages.goals, achieved || (p?.total_goals ?? 0) > 0],
+    [t.stages.mapping, achieved || (p?.assets_count ?? 0) > 0],
+    [t.stages.testing, achieved],
+    [t.stages.verifying, achieved && !isVerifying(scan)],
+  ];
+  const current = steps.findIndex(([, done]) => !done);
+  const now = isActive(scan) ? 'jalan' : scan.status === 'paused' ? 'dijeda' : 'menunggu';
+  return steps.map(([label], i) => ({
+    label,
+    state: current < 0 || i < current ? 'selesai' : i === current ? now : 'menunggu',
+  }));
+}

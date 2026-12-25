@@ -543,12 +543,13 @@ export class HavenApi {
       nodes: ExplorationNode[];
       edges: { src_id: number; dst_id: number; rel: string }[];
       overview: unknown;
-    }>(`${this.baseUrl}/tasks/${id}/graph`);
+    }>(`${this.baseUrl}/tasks/${id}/graph`, quietly());
   }
 
   getTaskActivity(id: number): Observable<{ activity: ActivityRecord[]; total?: number }> {
     return this.http.get<{ activity: ActivityRecord[]; total?: number }>(
       `${this.baseUrl}/tasks/${id}/activity`,
+      quietly(),
     );
   }
 

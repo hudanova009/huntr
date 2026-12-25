@@ -1,0 +1,113 @@
+import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
+import { RouterLink } from '@angular/router';
+import { ActivityRecord, ExplorationNode, HavenApi } from '../../api/haven-api';
+import { ActivityLine, describeActivity } from '../../core/activity';
+import { relativeTime } from '../../core/labels';
+import { LanguageService } from '../../core/language.service';
+import { perScan } from '../../core/per-scan';
+import { isActive, scanStages } from '../../core/scan-status';
+import { WebsiteStore } from '../../core/website-store';
+import { fieldText } from '../../ui/code-source-form';
+import { Icon, IconName } from '../../ui/icon';
+import { ScanBadge } from '../../ui/scan-badge';
+
+const SHORT_LIST = 12;
+
+@Component({
+  selector: 'app-progress',
+  imports: [RouterLink, Icon, ScanBadge],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  templateUrl: './progress.html',
+  styleUrl: './progress.css',
+})
+export class Progress {
+  protected readonly store = inject(WebsiteStore);
+  private readonly api = inject(HavenApi);
+  private readonly language = inject(LanguageService);
+  protected readonly t = this.language.t;
+  protected readonly text = fieldText;
+
+  protected readonly active = computed(() => isActive(this.store.scan()!));
+  protected readonly stages = computed(() => scanStages(this.t(), this.store.scan()!));
+  protected readonly canContinue = computed(() => !this.active() && this.store.scan()!.status !== 'achieved');
+  protected readonly sending = signal(false);
+
+  protected readonly graph = perScan((id) => this.api.getTaskGraph(id));
+  private readonly nodes = computed(() => this.graph.data()?.nodes ?? []);
+  protected readonly working = computed(() => this.nodes().filter((n) => n.kind === 'intent' && n.state === 'running'));
+  protected readonly hints = computed(() => this.nodes().filter((n) => n.kind === 'hint'));
+  protected readonly map = computed(() => {
+    const m = this.t().map;
+    const columns: { kind: string; title: string; icon: IconName }[] = [
+      { kind: 'goal', title: m.goals, icon: 'target' },
+      { kind: 'intent', title: m.tasks, icon: 'list' },
+      { kind: 'fact', title: m.facts, icon: 'info' },
+      { kind: 'finding', title: m.findings, icon: 'shield' },
+    ];
+    return columns.map((c) => ({ ...c, nodes: this.nodes().filter((n) => n.kind === c.kind) }));
+  });
+
+  protected readonly activity = perScan((id) => this.api.getTaskActivity(id));
+  protected readonly full = signal(false);
+  protected readonly all = signal(false);
+  private readonly lines = computed<{ record: ActivityRecord; line: ActivityLine }[]>(() => {
+    const newest = [...(this.activity.data()?.activity ?? [])].reverse();
+    const url = this.store.website()?.url ?? '';
+    return newest.flatMap((record) => {
+      const line = describeActivity(this.t(), record, url);
+      if (this.full()) return [{ record, line: line ?? { icon: 'more' as const, text: record.summary ?? '' } }];
+      return line ? [{ record, line }] : [];
+    });
+  });
+  protected readonly shown = computed(() => (this.all() ? this.lines() : this.lines().slice(0, SHORT_LIST)));
+  protected readonly hidden = computed(() => this.lines().length - this.shown().length);
+
+  protected readonly hint = signal('');
+  protected readonly hinting = signal(false);
+
+  protected toggle(): void {
+    if (this.sending()) return;
+    const id = this.store.scan()!.id;
+    this.sending.set(true);
+    (this.canContinue() ? this.api.startTask(id) : this.api.pauseTask(id)).subscribe({
+      next: () => {
+        this.sending.set(false);
+        this.store.refresh();
+      },
+      error: () => this.sending.set(false),
+    });
+  }
+
+  protected sendHint(): void {
+    const text = this.hint().trim();
+    if (!text || this.hinting()) return;
+    this.hinting.set(true);
+    this.api.addHint(this.store.scan()!.id, text).subscribe({
+      next: () => {
+        this.hinting.set(false);
+        this.hint.set('');
+        this.graph.refresh();
+      },
+      error: () => this.hinting.set(false),
+    });
+  }
+
+  protected label(n: ExplorationNode): string {
+    const p = n.payload;
+    return String(p['summary'] ?? p['text'] ?? p['name'] ?? p['title'] ?? `#${n.id}`);
+  }
+
+  protected detail(n: ExplorationNode): string {
+    const p = n.payload;
+    const text = String((n.kind === 'finding' ? p['summary'] : (p['instructions'] ?? p['detail'])) ?? n.blocked_reason ?? '');
+    return text === this.label(n) ? '' : text;
+  }
+
+  protected state(value: string): string {
+    return (this.t().nodeState as Record<string, string>)[value] ?? value;
+  }
+
+  protected ago(iso: string): string {
+    return relativeTime(this.language.lang(), iso);
+  }
+}
