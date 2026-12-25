@@ -1,5 +1,8 @@
 pub(crate) mod migrate;
+mod fixes;
 mod websites;
+
+pub use fixes::FixJob;
 
 pub use websites::WebsiteRecord;
 
@@ -479,6 +482,9 @@ pub struct TaskRecord {
     /// Why the search ended: goals_met, nothing_left, budget, owner, or empty.
     #[serde(default)]
     pub end_reason: String,
+    /// The owner, or a newer scan, stopped the queue of fixes.
+    #[serde(default)]
+    pub fixes_paused: bool,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -800,6 +806,7 @@ impl Database {
     fn init(mut conn: Connection, secrets: SecretBox) -> Result<Self> {
         conn.execute_batch(SCHEMA_SQL)?;
         conn.execute_batch(FINDING_PATCHES_SQL)?;
+        conn.execute_batch(fixes::FIX_JOBS_SQL)?;
         Self::run_migrations(&conn);
         migrate::migrate(&mut conn)?;
         // Self-heal any URL scope entries accidentally stored as cidr
@@ -2050,6 +2057,17 @@ impl Database {
         Ok((tokens, turns, cost))
     }
 
+    /// What the search itself used. Verifying and preparing fixes have limits of their own.
+    pub fn search_usage_totals(&self, exploration_id: i64) -> Result<(i64, i64, i64)> {
+        let conn = self.conn.lock().unwrap();
+        Ok(conn.query_row(
+            "SELECT COALESCE(SUM(input_tokens + output_tokens), 0), COUNT(*), COALESCE(SUM(cost_micros), 0)
+             FROM llm_usage WHERE exploration_id=?1 AND role NOT IN ('remediation','verifier','functional')",
+            params![exploration_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )?)
+    }
+
     // -------------------------------------------------------------------------
     // Intercept Rules & Pending Approvals
     // -------------------------------------------------------------------------
@@ -2587,7 +2605,7 @@ impl Database {
     }
 }
 
-const TASK_COLS: &str = "id, title, description, goal, status, company_id, target_gate, turbo_mode, llm_rotate, round_no, verification_status, verification_summary, verified_at, created_at, updated_at, website_id, scan_type, end_reason";
+const TASK_COLS: &str = "id, title, description, goal, status, company_id, target_gate, turbo_mode, llm_rotate, round_no, verification_status, verification_summary, verified_at, created_at, updated_at, website_id, scan_type, end_reason, fixes_paused";
 
 fn map_task(r: &rusqlite::Row<'_>) -> rusqlite::Result<TaskRecord> {
     Ok(TaskRecord {
@@ -2609,6 +2627,7 @@ fn map_task(r: &rusqlite::Row<'_>) -> rusqlite::Result<TaskRecord> {
         website_id: r.get(15)?,
         scan_type: r.get(16)?,
         end_reason: r.get(17)?,
+        fixes_paused: r.get(18)?,
     })
 }
 

@@ -351,6 +351,8 @@ pub async fn execute_tool(ctx: &ToolContext, name: &str, args: &Value) -> Result
                 remediation,
             )?;
 
+            ctx.db.enqueue_fix(finding.id)?;
+
             // Bind any supplied traffic_refs with verbatim quote verification
             let mut verified_refs = 0usize;
             if let Some(refs) = args.get("traffic_refs").and_then(|v| v.as_array()) {
@@ -820,6 +822,7 @@ pub async fn execute_tool(ctx: &ToolContext, name: &str, args: &Value) -> Result
                 remediation,
                 severity,
             )?;
+            ctx.db.enqueue_fix(finding.id)?;
             Ok(json!({"finding_id": finding.id, "node_id": node.id}).to_string())
         }
         other => Err(anyhow!("unknown tool '{}'", other)),

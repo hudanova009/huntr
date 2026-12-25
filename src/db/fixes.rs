@@ -1,0 +1,194 @@
+//! The queue of fixes to prepare: one job per finding, kept across restarts.
+
+use super::Database;
+use anyhow::Result;
+use chrono::Utc;
+use rusqlite::{params, OptionalExtension, Row};
+use serde::Serialize;
+
+pub(super) const FIX_JOBS_SQL: &str = "
+CREATE TABLE IF NOT EXISTS fix_jobs (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    finding_id     INTEGER NOT NULL UNIQUE REFERENCES findings(id) ON DELETE CASCADE,
+    exploration_id INTEGER NOT NULL REFERENCES explorations(id) ON DELETE CASCADE,
+    state          TEXT NOT NULL DEFAULT 'queued' CHECK (state IN ('queued','working','ready','failed')),
+    error          TEXT NOT NULL DEFAULT '',
+    note           TEXT NOT NULL DEFAULT '',
+    fresh          INTEGER NOT NULL DEFAULT 0,
+    attempts       INTEGER NOT NULL DEFAULT 0,
+    created_at     TEXT NOT NULL,
+    updated_at     TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_fix_jobs_scan ON fix_jobs(exploration_id, state);
+";
+
+#[derive(Debug, Clone, Serialize)]
+pub struct FixJob {
+    pub id: i64,
+    pub finding_id: i64,
+    pub exploration_id: i64,
+    /// queued, working, ready or failed.
+    pub state: String,
+    /// Why it failed, or what a queued job waits for.
+    pub error: String,
+    /// What the owner should know about a ready job.
+    pub note: String,
+    /// The owner asked for a new fix.
+    pub fresh: bool,
+    pub attempts: i64,
+    pub updated_at: String,
+}
+
+const COLS: &str = "id, finding_id, exploration_id, state, error, note, fresh, attempts, updated_at";
+
+fn map_job(r: &Row<'_>) -> rusqlite::Result<FixJob> {
+    Ok(FixJob {
+        id: r.get(0)?,
+        finding_id: r.get(1)?,
+        exploration_id: r.get(2)?,
+        state: r.get(3)?,
+        error: r.get(4)?,
+        note: r.get(5)?,
+        fresh: r.get(6)?,
+        attempts: r.get(7)?,
+        updated_at: r.get(8)?,
+    })
+}
+
+fn now() -> String {
+    Utc::now().to_rfc3339()
+}
+
+impl Database {
+    /// Queue a fix for a finding. False when its website has no code source or
+    /// the fix is being prepared right now.
+    pub fn enqueue_fix(&self, finding_id: i64) -> Result<bool> {
+        self.queue_fix(finding_id, false)
+    }
+
+    /// The same at the owner's request: before the others, and never answered
+    /// with an earlier proposal.
+    pub fn ask_for_fix(&self, finding_id: i64) -> Result<bool> {
+        self.queue_fix(finding_id, true)
+    }
+
+    fn queue_fix(&self, finding_id: i64, fresh: bool) -> Result<bool> {
+        let conn = self.conn.lock().unwrap();
+        Ok(conn.execute(
+            "INSERT INTO fix_jobs(finding_id, exploration_id, fresh, created_at, updated_at)
+             SELECT f.id, f.exploration_id, ?2, ?3, ?3 FROM findings f JOIN explorations e ON e.id=f.exploration_id
+             WHERE f.id=?1 AND (e.website_id IN (SELECT website_id FROM website_local_code)
+                             OR e.website_id IN (SELECT website_id FROM website_ssh_targets))
+             ON CONFLICT(finding_id) DO UPDATE
+                SET state='queued', error='', note='', fresh=excluded.fresh, updated_at=excluded.updated_at
+                WHERE state<>'working'",
+            params![finding_id, fresh, now()],
+        )? > 0)
+    }
+
+    /// Queue every open finding of a scan that has neither a job nor a fix.
+    pub fn enqueue_missing_fixes(&self, exploration_id: i64) -> Result<()> {
+        let missing: Vec<i64> = {
+            let conn = self.conn.lock().unwrap();
+            let mut stmt = conn.prepare(
+                "SELECT id FROM findings f WHERE exploration_id=?1 AND status IN ('open','confirmed')
+                 AND NOT EXISTS (SELECT 1 FROM fix_jobs WHERE finding_id=f.id)
+                 AND NOT EXISTS (SELECT 1 FROM finding_patches WHERE finding_id=f.id)
+                 ORDER BY id",
+            )?;
+            let ids = stmt.query_map(params![exploration_id], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+            ids
+        };
+        for id in missing {
+            self.enqueue_fix(id)?;
+        }
+        Ok(())
+    }
+
+    /// Take the next job and mark it as being worked on. None while the scan or
+    /// its queue is paused.
+    pub fn next_fix(&self, exploration_id: i64) -> Result<Option<FixJob>> {
+        let conn = self.conn.lock().unwrap();
+        Ok(conn
+            .query_row(
+                &format!(
+                    "UPDATE fix_jobs SET state='working', error='', updated_at=?2 WHERE id=(
+                         SELECT j.id FROM fix_jobs j
+                         JOIN findings f ON f.id=j.finding_id
+                         JOIN explorations e ON e.id=j.exploration_id
+                         WHERE j.exploration_id=?1 AND j.state='queued' AND f.status IN ('open','confirmed')
+                           AND e.status<>'paused' AND e.fixes_paused=0
+                         ORDER BY j.fresh DESC, j.id LIMIT 1)
+                     RETURNING {COLS}"
+                ),
+                params![exploration_id, now()],
+                map_job,
+            )
+            .optional()?)
+    }
+
+    pub fn finish_fix(&self, id: i64, result: Result<(), String>) -> Result<()> {
+        let (state, error) = match result {
+            Ok(()) => ("ready", String::new()),
+            Err(why) => ("failed", why),
+        };
+        self.conn.lock().unwrap().execute(
+            "UPDATE fix_jobs SET state=?1, error=?2, attempts=attempts+1, updated_at=?3 WHERE id=?4",
+            params![state, error, now(), id],
+        )?;
+        Ok(())
+    }
+
+    /// Put a job back because the AI service cannot answer now.
+    pub fn requeue_fix(&self, id: i64, waiting_for: &str) -> Result<()> {
+        self.conn.lock().unwrap().execute(
+            "UPDATE fix_jobs SET state='queued', error=?1, updated_at=?2 WHERE id=?3 AND state='working'",
+            params![waiting_for, now(), id],
+        )?;
+        Ok(())
+    }
+
+    /// Put the interrupted job of a scan, or of every scan, back in the queue. A
+    /// job whose proposal was already stored is done.
+    pub fn requeue_interrupted_fixes(&self, exploration_id: Option<i64>) -> Result<()> {
+        self.conn.lock().unwrap().execute(
+            "UPDATE fix_jobs SET updated_at=?2, state=CASE WHEN EXISTS (
+                 SELECT 1 FROM finding_patches p
+                 WHERE p.finding_id=fix_jobs.finding_id AND p.status='proposed' AND p.created_at>=fix_jobs.updated_at
+             ) THEN 'ready' ELSE 'queued' END
+             WHERE state='working' AND (?1 IS NULL OR exploration_id=?1)",
+            params![exploration_id, now()],
+        )?;
+        Ok(())
+    }
+
+    /// Oldest first.
+    pub fn list_fix_jobs(&self, exploration_id: i64) -> Result<Vec<FixJob>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(&format!("SELECT {COLS} FROM fix_jobs WHERE exploration_id=?1 ORDER BY id"))?;
+        let jobs = stmt.query_map(params![exploration_id], map_job)?.collect::<rusqlite::Result<_>>()?;
+        Ok(jobs)
+    }
+
+    pub fn get_fix_job(&self, finding_id: i64) -> Result<Option<FixJob>> {
+        let conn = self.conn.lock().unwrap();
+        Ok(conn
+            .query_row(&format!("SELECT {COLS} FROM fix_jobs WHERE finding_id=?1"), params![finding_id], map_job)
+            .optional()?)
+    }
+
+    pub fn scans_with_queued_fixes(&self) -> Result<Vec<i64>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare("SELECT DISTINCT exploration_id FROM fix_jobs WHERE state='queued'")?;
+        let ids = stmt.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+        Ok(ids)
+    }
+
+    pub fn set_fixes_paused(&self, exploration_id: i64, paused: bool) -> Result<()> {
+        self.conn
+            .lock()
+            .unwrap()
+            .execute("UPDATE explorations SET fixes_paused=?1 WHERE id=?2", params![paused, exploration_id])?;
+        Ok(())
+    }
+}

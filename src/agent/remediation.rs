@@ -18,7 +18,7 @@ const MAX_STEPS: usize = 12;
 /// From this many remaining turns on, the AI is told to stop reading and decide.
 const DECIDE_STEPS: usize = 4;
 
-const REMEDIATION_PROMPT: &str = r#"You are HAVEN's Senior Security Code Remediation Engineer.
+pub(super) const REMEDIATION_PROMPT: &str = r#"You are HAVEN's Senior Security Code Remediation Engineer.
 A confirmed vulnerability or functional bug was found in the target application. You have READ-ONLY access to its source code (a local folder or a server over SSH). All paths are relative to the code root.
 
 Your mission:
@@ -70,6 +70,18 @@ impl CodeSource {
             CodeSource::Local(_) => "local",
             CodeSource::Ssh(_) => "ssh",
         }
+    }
+
+    /// Fails when the folder or server cannot be read.
+    pub async fn check(&self) -> Result<()> {
+        match self {
+            CodeSource::Ssh(s) => ssh::list_root(s).await.map(|_| ()),
+            CodeSource::Local(l) => localfs::validate_root(&l.app_root_path).map(|_| ()),
+        }
+        .map_err(|e| {
+            let text = tr!("Kode aplikasi tidak bisa dibaca di {}: {}", "The application's code cannot be read at {}: {}", self.root_label(), e);
+            e.context(text)
+        })
     }
 
     pub async fn search(&self, query: &str) -> Result<String> {
@@ -221,7 +233,10 @@ async fn run_patch_loop(
         let resp = llm
             .next(&localized(REMEDIATION_PROMPT), &messages, &tools)
             .await
-            .map_err(|e| anyhow!(tr!("Perbaikan belum dibuat karena layanan AI gagal menjawab: {}", "No fix yet because the AI service failed to answer: {}", e)))?;
+            .map_err(|e| {
+                let text = tr!("Perbaikan belum dibuat karena layanan AI gagal menjawab: {}", "No fix yet because the AI service failed to answer: {}", e);
+                e.context(text)
+            })?;
 
         if resp.tool_calls.is_empty() {
             // Near the end the AI is invited to explain why no safe fix exists.

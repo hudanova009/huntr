@@ -1,19 +1,32 @@
 //! A small AI service for tests: OpenAI format, on this computer, without a key.
 
+use crate::agent::engine::Engine;
+use crate::browser::BrowserClient;
+use crate::config::AppConfig;
 use crate::db::Database;
+use crate::egress::{EgressGovernor, NoiseProfile};
+use crate::llm::LlmPool;
+use crate::oob::OobStore;
+use crate::security::intercept::Interceptor;
+use crate::traffic::TrafficManager;
 use axum::{http::StatusCode, routing::post, Json, Router};
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 /// Registers a service that answers every request with the message `answer`
-/// makes of its JSON body; `None` is a server error.
+/// makes of its JSON body; `None` is a server error, `{"http": 429, "error": "…"}`
+/// another status.
 pub async fn use_ai(db: &Database, answer: impl FnMut(&Value) -> Option<Value> + Send + 'static) {
     let answer = Arc::new(Mutex::new(answer));
     let reply = move |Json(body): Json<Value>| {
         let message = (answer.lock().unwrap())(&body);
         async move {
             match message {
+                Some(busy) if busy["http"].is_u64() => {
+                    let status = StatusCode::from_u16(busy["http"].as_u64().unwrap() as u16).unwrap();
+                    (status, Json(json!({"error": busy["error"]})))
+                }
                 Some(message) => (StatusCode::OK, Json(json!({"choices": [{"message": message}]}))),
                 None => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": "down"}))),
             }
@@ -50,4 +63,22 @@ pub async fn until(what: &str, done: impl Fn() -> bool) {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     panic!("never happened: {what}");
+}
+
+pub fn test_engine() -> (Engine, Database) {
+    let db = Database::open_in_memory(crate::crypto::SecretBox::from_bytes([7u8; 32])).unwrap();
+    let tmp = std::env::temp_dir().join(format!("haven-eng-{}", uuid::Uuid::new_v4()));
+    let mut eng = Engine::new(
+        AppConfig::default(),
+        db.clone(),
+        LlmPool::new(db.clone()).unwrap(),
+        Interceptor::new(db.clone()),
+        TrafficManager::new(db.clone(), tmp.join("blob"), tmp.join("ev")).unwrap(),
+        EgressGovernor::new(NoiseProfile::by_name("quiet", None)),
+        OobStore::new(None),
+        BrowserClient::new(1, tmp.join("no-browser")).unwrap(), // nothing listens there
+    );
+    eng.idle_wait = Duration::from_millis(5);
+    eng.fix_wait = Duration::from_millis(5);
+    (eng, db)
 }

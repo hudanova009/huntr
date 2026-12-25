@@ -1,7 +1,7 @@
 //! Website endpoints: the site itself, its scans, code source and test accounts.
 
 use super::screenshots::{is_pending, screenshot_reason, start_capture};
-use super::{default_true, ApiError, AppState, CreateCredReq, UpsertLocalCodeReq, UpsertSshReq};
+use super::{default_true, start_missing_fixes, ApiError, AppState, CreateCredReq, UpsertLocalCodeReq, UpsertSshReq};
 use crate::db::{SshTargetRecord, TaskRecord, WebsiteRecord};
 use crate::tr;
 use crate::website::parse_site_url;
@@ -307,7 +307,9 @@ async fn put_ssh(
 ) -> Result<Json<Value>, ApiError> {
     load(&st, id)?;
     check_ssh(&req)?;
-    Ok(Json(json!({ "ssh": save_ssh(&st, id, &req).map_err(bad_request)? })))
+    let saved = save_ssh(&st, id, &req).map_err(bad_request)?;
+    start_missing_fixes(&st, id)?;
+    Ok(Json(json!({ "ssh": saved })))
 }
 
 async fn delete_ssh(State(st): State<AppState>, AxumPath(id): AxumPath<i64>) -> Result<Json<Value>, ApiError> {
@@ -331,6 +333,7 @@ async fn put_local_code(
     let saved = st
         .db
         .upsert_website_local_code(id, &req.app_root_path, req.auto_git_branch)?;
+    start_missing_fixes(&st, id)?;
     Ok(Json(json!({ "local_code": saved })))
 }
 
@@ -870,5 +873,37 @@ pub(super) mod tests {
         for action in ["start", "pause"] {
             assert_eq!(a.call("POST", &format!("/tasks/99/{action}"), Value::Null).await.0, StatusCode::NOT_FOUND);
         }
+    }
+
+    #[tokio::test]
+    async fn fixes_are_asked_for_and_shown() {
+        let a = app();
+        let site = a.add(json!({"name": "A", "url": "http://a.id"})).await;
+        let scan = a.state.db.create_website_scan(site, "S", "", "g", "custom", true, false, false).unwrap().id;
+        let finding = a.state.db.create_finding(scan, None, "x", "sqli", "High", "high", "executed-live", "s", "p", "", "").unwrap().id;
+        let list = format!("/findings?task_id={scan}");
+        let ask = format!("/findings/{finding}/fix");
+        assert_eq!(a.get(&list).await["findings"][0]["fix"], Value::Null);
+        assert_eq!(a.call("POST", "/findings/99/fix", Value::Null).await.0, StatusCode::NOT_FOUND);
+        let (status, reply) = a.call("POST", &ask, Value::Null).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert!(reply["error"].as_str().unwrap().contains("Sumber kode"), "{reply}");
+
+        // Setting the code folder starts the queue of the newest scan.
+        assert_eq!(a.call("POST", &format!("/tasks/{scan}/fixes/pause"), Value::Null).await.0, StatusCode::OK);
+        let folder = json!({"app_root_path": a.folder()});
+        assert_eq!(a.call("PUT", &format!("/websites/{site}/local-code"), folder.clone()).await.0, StatusCode::OK);
+        assert_eq!(a.get(&list).await["findings"][0]["fix"]["state"], "queued");
+        let (status, reply) = a.call("POST", &ask, Value::Null).await;
+        assert_eq!((status, &reply["fix"]["state"]), (StatusCode::ACCEPTED, &json!("queued")));
+
+        // Without an AI service the reason is kept, and saving the folder again changes nothing.
+        assert_eq!(a.call("POST", &format!("/tasks/{scan}/fixes/resume"), Value::Null).await.0, StatusCode::OK);
+        crate::agent::testing::until("the fix fails", || a.state.db.list_fix_jobs(scan).unwrap()[0].state == "failed").await;
+        assert_eq!(a.call("PUT", &format!("/websites/{site}/local-code"), folder).await.0, StatusCode::OK);
+        let fix = &a.get(&list).await["findings"][0]["fix"];
+        assert_eq!(fix["state"], "failed");
+        assert!(!fix["error"].as_str().unwrap().is_empty());
+        assert_eq!(a.call("POST", "/tasks/99/fixes/pause", Value::Null).await.0, StatusCode::NOT_FOUND);
     }
 }

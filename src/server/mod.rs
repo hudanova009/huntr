@@ -7,7 +7,7 @@ use crate::agent::tools::run_identity_diff_for_task;
 use crate::browser::BrowserClient;
 use crate::config::AppConfig;
 use crate::crypto::JwtSigner;
-use crate::db::{Database, NewAsset, TaskRecord};
+use crate::db::{Database, FindingRecord, NewAsset, TaskRecord};
 use crate::egress::{EgressGovernor, NoiseProfile};
 use crate::i18n::Lang;
 use crate::llm::LlmPool;
@@ -155,6 +155,9 @@ pub fn build_router(state: AppState, static_dir: Option<PathBuf>) -> Router {
         .route("/tasks/{id}/local-code/validate", post(validate_task_local_code))
         .route("/tasks/{id}/code-source", get(get_task_code_source))
         .route("/findings/{id}/patches", get(list_finding_patches))
+        .route("/findings/{id}/fix", post(ask_for_fix))
+        .route("/tasks/{id}/fixes/pause", post(pause_fixes))
+        .route("/tasks/{id}/fixes/resume", post(resume_fixes))
         .route("/findings/{id}/generate-patch", post(generate_finding_patch))
         .route("/patches/{id}/apply", post(apply_finding_patch))
         .route("/patches/{id}/reject", post(reject_finding_patch))
@@ -578,6 +581,10 @@ async fn list_findings(
         Some(tid) => st.db.list_finding_verifications(tid)?,
         None => Vec::new(),
     };
+    let fixes = match q.task_id {
+        Some(tid) => st.db.list_fix_jobs(tid)?,
+        None => Vec::new(),
+    };
     let enriched: Vec<Value> = findings
         .iter()
         .map(|f| {
@@ -597,6 +604,7 @@ async fn list_findings(
             let mut obj = serde_json::to_value(f).unwrap_or_else(|_| json!({}));
             if let Some(m) = obj.as_object_mut() {
                 m.insert("verifications".into(), json!(recs));
+                m.insert("fix".into(), json!(fixes.iter().find(|j| j.finding_id == f.id)));
             }
             obj
         })
@@ -617,11 +625,48 @@ async fn update_finding_status(
 ) -> Result<Json<Value>, ApiError> {
     st.db
         .update_finding_status(id, &req.status, req.verification_status.as_deref())?;
-    let finding = st
-        .db
-        .get_finding(id)?
-        .ok_or_else(|| ApiError::not_found(tr!("Temuan tidak ditemukan.", "Finding not found.")))?;
+    let finding = load_finding(&st, id)?;
+    st.engine.start_fixer(finding.exploration_id); // a reopened finding may still be queued
     Ok(Json(json!({ "finding": finding })))
+}
+
+fn load_finding(st: &AppState, id: i64) -> Result<FindingRecord, ApiError> {
+    st.db
+        .get_finding(id)?
+        .ok_or_else(|| ApiError::not_found(tr!("Temuan tidak ditemukan.", "Finding not found.")))
+}
+
+async fn ask_for_fix(
+    State(st): State<AppState>,
+    AxumPath(id): AxumPath<i64>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let finding = load_finding(&st, id)?;
+    resolve_code_source(&st.db, finding.exploration_id).map_err(|e| ApiError { status: StatusCode::CONFLICT, message: e.to_string() })?;
+    st.db.ask_for_fix(id)?;
+    let queued = st.db.get_fix_job(id)?;
+    st.engine.start_fixer(finding.exploration_id);
+    Ok((StatusCode::ACCEPTED, Json(json!({ "fix": queued }))))
+}
+
+async fn pause_fixes(State(st): State<AppState>, AxumPath(id): AxumPath<i64>) -> Result<Json<Value>, ApiError> {
+    load_task(&st, id)?;
+    st.engine.pause_fixes(id)?;
+    Ok(Json(json!({ "task": load_task(&st, id)? })))
+}
+
+async fn resume_fixes(State(st): State<AppState>, AxumPath(id): AxumPath<i64>) -> Result<Json<Value>, ApiError> {
+    load_task(&st, id)?;
+    st.engine.resume_fixes(id)?;
+    Ok(Json(json!({ "task": load_task(&st, id)? })))
+}
+
+/// A website that gets its first code source prepares the fixes its newest scan missed.
+fn start_missing_fixes(st: &AppState, website_id: i64) -> Result<(), ApiError> {
+    if let Some(scan) = st.db.list_website_scans(website_id)?.first() {
+        st.db.enqueue_missing_fixes(scan.id)?;
+        st.engine.start_fixer(scan.id);
+    }
+    Ok(())
 }
 
 #[derive(Deserialize)]

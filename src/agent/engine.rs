@@ -1,3 +1,4 @@
+use crate::agent::fixer::Fixer;
 use crate::agent::prompts::{
     localized, FUNCTIONAL_MAP_PROMPT, GOALS_PROMPT, PLANNER_PROMPT, VERIFY_PROMPT, WORKER_PROMPT,
 };
@@ -9,7 +10,7 @@ use crate::browser::BrowserClient;
 use crate::config::AppConfig;
 use crate::db::Database;
 use crate::egress::EgressGovernor;
-use crate::llm::{ChatMessage, ChatRole, LlmPool, ToolDefinition};
+use crate::llm::{is_temporary, ChatMessage, ChatRole, LlmPool, ToolDefinition};
 use crate::oob::OobStore;
 use crate::security::antipoll::LoopGuard;
 use crate::security::boundary::DataEnvelope;
@@ -65,8 +66,8 @@ pub struct EngineEvent {
 #[derive(Clone)]
 pub struct Engine {
     cfg: AppConfig,
-    db: Database,
-    llm: LlmPool,
+    pub(super) db: Database,
+    pub(super) llm: LlmPool,
     interceptor: Interceptor,
     traffic: TrafficManager,
     egress: EgressGovernor,
@@ -76,7 +77,11 @@ pub struct Engine {
     todos: Arc<Mutex<HashMap<i64, Vec<String>>>>,
     running: Arc<Mutex<HashMap<i64, RunningTask>>>,
     /// Longest wait between two planning rounds.
-    idle_wait: Duration,
+    pub(super) idle_wait: Duration,
+    /// Workers that prepare fixes, by scan.
+    pub(super) fixers: Arc<Mutex<HashMap<i64, Fixer>>>,
+    /// Wait before asking a busy AI service again.
+    pub(super) fix_wait: Duration,
 }
 
 struct RunningTask {
@@ -111,6 +116,8 @@ impl Engine {
             todos: Arc::new(Mutex::new(HashMap::new())),
             running: Arc::new(Mutex::new(HashMap::new())),
             idle_wait: Duration::from_secs(20),
+            fixers: Arc::new(Mutex::new(HashMap::new())),
+            fix_wait: Duration::from_secs(30),
         }
     }
 
@@ -162,7 +169,19 @@ impl Engine {
         // Re-arm the mandatory verification stage for this (re)run.
         let _ = self.db.set_task_verification(exploration_id, "pending", None);
         self.spawn_scan(&mut map, exploration_id, true);
+        self.start_fixes_with_scan(website_id, exploration_id)?;
         self.emit(exploration_id, "engine", "status", &tr!("Scan dimulai", "Scan started"));
+        Ok(())
+    }
+
+    /// The queue follows its scan; the queues of older scans stop.
+    fn start_fixes_with_scan(&self, website_id: i64, exploration_id: i64) -> Result<()> {
+        for old in self.db.list_website_scans(website_id)?.iter().filter(|t| t.id != exploration_id && !t.fixes_paused) {
+            self.pause_fixes(old.id)?;
+        }
+        self.db.enqueue_missing_fixes(exploration_id)?;
+        self.resume_fixes(exploration_id)?;
+        tokio::spawn(self.clone().check_code_source(exploration_id));
         Ok(())
     }
 
@@ -186,6 +205,7 @@ impl Engine {
     /// Resume the scans that were running when HAVEN stopped: per website only
     /// the newest one, the others wait for the owner.
     pub fn resume_running_tasks(&self) {
+        let _ = self.db.requeue_interrupted_fixes(None);
         let Ok(tasks) = self.db.list_tasks() else {
             return;
         };
@@ -202,6 +222,9 @@ impl Engine {
             } else {
                 tracing::info!("Auto-resumed running task #{} ({})", t.id, t.title);
             }
+        }
+        for scan in self.db.scans_with_queued_fixes().unwrap_or_default() {
+            self.start_fixer(scan);
         }
     }
 
@@ -238,6 +261,7 @@ impl Engine {
         if let Some(rt) = map.remove(&exploration_id) {
             rt.stop_search.notify_one();
         }
+        self.stop_fixer(exploration_id);
         self.emit(exploration_id, "engine", "status", &tr!("Scan dijeda", "Scan paused"));
         Ok(())
     }
@@ -256,6 +280,7 @@ impl Engine {
             Some(rt) => rt.stop_search.notify_one(),
             None => self.spawn_scan(&mut map, exploration_id, false),
         }
+        self.start_fixer(exploration_id); // a paused scan stopped it
         self.emit(exploration_id, "engine", "status", &tr!("Scan diselesaikan", "Scan finished by you"));
         Ok(())
     }
@@ -264,6 +289,7 @@ impl Engine {
         if let Some(rt) = self.running.lock().unwrap().remove(&exploration_id) {
             rt.handle.abort();
         }
+        self.stop_fixer(exploration_id);
         self.todos.lock().unwrap().remove(&exploration_id);
         self.emit(exploration_id, "engine", "status", &tr!("Scan dihapus", "Scan deleted"));
     }
@@ -320,7 +346,7 @@ impl Engine {
     /// Plan and test until the scan has an end or is stopped. Dropping this
     /// future stops its workers too.
     async fn search(&self, exploration_id: i64, wake: &Arc<Notify>) {
-        let (toks, turns, cost) = self.db.task_usage_totals(exploration_id).unwrap_or((0, 0, 0));
+        let (toks, turns, cost) = self.db.search_usage_totals(exploration_id).unwrap_or((0, 0, 0));
         let task_budget = Budget::new(
             self.cfg.budgets.task_tokens,
             self.cfg.budgets.task_turns,
@@ -644,11 +670,7 @@ impl Engine {
                 }
                 Err(e) => {
                     let reason = e.to_string();
-                    let is_transient = reason.contains("429")
-                        || reason.contains("rate_limit")
-                        || reason.contains("503")
-                        || reason.contains("UNAVAILABLE")
-                        || reason.contains("timed out");
+                    let is_transient = is_temporary(&e);
                     if is_transient {
                         // Return intent to open queue so it retries automatically instead of staying permanently blocked
                         let _ = self.db.update_node_state(intent.id, "open", None);
@@ -811,6 +833,10 @@ impl Engine {
                         Err(e) => (format!("Tool error: {}", e), true),
                     },
                 };
+
+                if !is_err && matches!(tc.name.as_str(), "report_finding" | "report_functional_bug") {
+                    self.start_fixer(exploration_id);
+                }
 
                 let _ = self.db.record_activity(
                     exploration_id,
@@ -1159,7 +1185,7 @@ pub fn classify_browser_blocked(tool_output: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agent::testing::{is_first, text, tool, until, use_ai};
+    use crate::agent::testing::{is_first, test_engine, text, tool, until, use_ai};
 
     #[test]
     fn test_decide_verify_plan() {
@@ -1181,25 +1207,6 @@ mod tests {
         assert!(!should_run_functional(false, true, 1)); // flag mati
         assert!(!should_run_functional(true, false, 1)); // tak ada LLM
         assert!(!should_run_functional(true, true, 0)); // tak ada kredensial
-    }
-
-    fn test_engine() -> (Engine, Database) {
-        let db = Database::open_in_memory(crate::crypto::SecretBox::from_bytes([7u8; 32])).unwrap();
-        let cfg = AppConfig::default();
-        let llm = LlmPool::new(db.clone()).unwrap();
-        let interceptor = Interceptor::new(db.clone());
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let tmp = std::env::temp_dir().join(format!("haven-eng-{}", nanos));
-        let traffic = TrafficManager::new(db.clone(), tmp.join("blob"), tmp.join("ev")).unwrap();
-        let egress = EgressGovernor::new(crate::egress::NoiseProfile::by_name("quiet", None));
-        let oob = OobStore::new(None);
-        let browser = BrowserClient::new(8789, std::path::PathBuf::from("browser-agent")).unwrap();
-        let mut eng = Engine::new(cfg, db.clone(), llm, interceptor, traffic, egress, oob, browser);
-        eng.idle_wait = Duration::from_millis(5);
-        (eng, db)
     }
 
     fn scan_of(db: &Database, address: &str) -> i64 {
@@ -1346,6 +1353,13 @@ mod tests {
         eng.start_task(scan).unwrap();
         until("the verification ends", || end_of(&db, scan).2 == "done").await;
         assert_eq!(end_of(&db, scan), ("achieved".into(), "budget".into(), "done".into()));
+
+        // Preparing fixes does not use up the search.
+        let other = scan_of(&db, "http://b.id");
+        db.record_llm_usage(Some(other), "fake", "m", "remediation", 20, 0, 0).unwrap();
+        eng.start_task(other).unwrap();
+        until("the scan ends", || end_of(&db, other).0 == "achieved").await;
+        assert_eq!(end_of(&db, other).1, "nothing_left");
     }
 
     #[tokio::test]

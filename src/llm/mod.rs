@@ -722,6 +722,20 @@ fn build_openai_messages(system_prompt: &str, messages: &[ChatMessage]) -> Vec<V
     oai_msgs
 }
 
+/// Whether the AI service may answer the same request later: it is busy, used
+/// up for now, too slow, or not running.
+pub fn is_temporary(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| {
+        if let Some(e) = cause.downcast_ref::<reqwest::Error>() {
+            return e.is_timeout() || e.is_connect();
+        }
+        let text = cause.to_string();
+        ["HTTP 429", "HTTP 502", "HTTP 503", "HTTP 504", "HTTP 529", "rate_limit", "UNAVAILABLE", "timed out"]
+            .iter()
+            .any(|sign| text.contains(sign))
+    })
+}
+
 fn parse_retry_delay_secs(msg: &str) -> Option<u64> {
     if let Some(idx) = msg.find("retry in ") {
         let tail = &msg[idx + 9..];
