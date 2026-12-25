@@ -430,55 +430,7 @@ impl LlmPool {
         };
         let url = format!("{}/chat/completions", base);
 
-        let mut oai_msgs = vec![json!({"role": "system", "content": system_prompt})];
-        for m in messages {
-            match m.role {
-                ChatRole::System => {}
-                ChatRole::User => oai_msgs.push(json!({"role": "user", "content": m.content})),
-                ChatRole::Assistant => {
-                    let mut obj = if m.content.is_empty() && !m.tool_calls.is_empty() {
-                        json!({"role": "assistant", "content": Value::Null})
-                    } else {
-                        json!({"role": "assistant", "content": m.content})
-                    };
-                    if !m.tool_calls.is_empty() {
-                        let tcs: Vec<Value> = m
-                            .tool_calls
-                            .iter()
-                            .map(|tc| {
-                                let mut item = json!({
-                                    "id": tc.id,
-                                    "type": "function",
-                                    "function": {
-                                        "name": tc.name,
-                                        "arguments": tc.arguments.to_string()
-                                    }
-                                });
-                                if let Some(ref ec) = tc.extra_content {
-                                    item["extra_content"] = ec.clone();
-                                }
-                                item
-                            })
-                            .collect();
-                        obj["tool_calls"] = Value::Array(tcs);
-                    }
-                    oai_msgs.push(obj);
-                }
-                ChatRole::Tool => {
-                    let mut obj = json!({
-                        "role": "tool",
-                        "tool_call_id": m.tool_call_id.clone().unwrap_or_default(),
-                        "content": m.content
-                    });
-                    if let Some(ref name) = m.tool_name {
-                        if !name.is_empty() {
-                            obj["name"] = json!(name);
-                        }
-                    }
-                    oai_msgs.push(obj);
-                }
-            }
-        }
+        let oai_msgs = build_openai_messages(system_prompt, messages);
 
         let oai_tools: Vec<Value> = tools
             .iter()
@@ -691,6 +643,83 @@ impl LlmPool {
     }
 }
 
+/// Build the `messages` array for an OpenAI-compatible `/chat/completions`
+/// request. Extracted so the tool-result encoding stays unit-testable: Gemini's
+/// OpenAI-compat layer maps a `tool` message's `name` to
+/// `function_response.name` and rejects it when empty.
+fn build_openai_messages(system_prompt: &str, messages: &[ChatMessage]) -> Vec<Value> {
+    // Map each tool_call id to its function name, taken from the assistant
+    // turns that issued the calls. Used to recover a tool-result's name when
+    // the message itself carries none (e.g. resumed/legacy conversations).
+    let mut id_to_name: HashMap<String, String> = HashMap::new();
+    for m in messages {
+        if matches!(m.role, ChatRole::Assistant) {
+            for tc in &m.tool_calls {
+                if !tc.id.is_empty() && !tc.name.is_empty() {
+                    id_to_name.insert(tc.id.clone(), tc.name.clone());
+                }
+            }
+        }
+    }
+
+    let mut oai_msgs = vec![json!({"role": "system", "content": system_prompt})];
+    for m in messages {
+        match m.role {
+            ChatRole::System => {}
+            ChatRole::User => oai_msgs.push(json!({"role": "user", "content": m.content})),
+            ChatRole::Assistant => {
+                let mut obj = if m.content.is_empty() && !m.tool_calls.is_empty() {
+                    json!({"role": "assistant", "content": Value::Null})
+                } else {
+                    json!({"role": "assistant", "content": m.content})
+                };
+                if !m.tool_calls.is_empty() {
+                    let tcs: Vec<Value> = m
+                        .tool_calls
+                        .iter()
+                        .map(|tc| {
+                            let mut item = json!({
+                                "id": tc.id,
+                                "type": "function",
+                                "function": {
+                                    "name": tc.name,
+                                    "arguments": tc.arguments.to_string()
+                                }
+                            });
+                            if let Some(ref ec) = tc.extra_content {
+                                item["extra_content"] = ec.clone();
+                            }
+                            item
+                        })
+                        .collect();
+                    obj["tool_calls"] = Value::Array(tcs);
+                }
+                oai_msgs.push(obj);
+            }
+            ChatRole::Tool => {
+                let call_id = m.tool_call_id.clone().unwrap_or_default();
+                // Always emit a non-empty name: prefer the message's own
+                // tool_name, else recover it from the matching tool_call,
+                // else fall back to a placeholder. Gemini's OpenAI-compat
+                // layer rejects an empty function_response.name.
+                let name = m
+                    .tool_name
+                    .clone()
+                    .filter(|n| !n.is_empty())
+                    .or_else(|| id_to_name.get(&call_id).cloned())
+                    .unwrap_or_else(|| "tool".to_string());
+                oai_msgs.push(json!({
+                    "role": "tool",
+                    "tool_call_id": call_id,
+                    "name": name,
+                    "content": m.content
+                }));
+            }
+        }
+    }
+    oai_msgs
+}
+
 fn parse_retry_delay_secs(msg: &str) -> Option<u64> {
     if let Some(idx) = msg.find("retry in ") {
         let tail = &msg[idx + 9..];
@@ -711,4 +740,57 @@ fn parse_retry_delay_secs(msg: &str) -> Option<u64> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn msg(role: ChatRole, content: &str) -> ChatMessage {
+        ChatMessage {
+            role,
+            content: content.to_string(),
+            tool_calls: vec![],
+            tool_call_id: None,
+            tool_name: None,
+        }
+    }
+
+    // A resumed/legacy task deserializes old tool-result messages with
+    // `tool_name: None`. Gemini's OpenAI-compat layer rejects an empty
+    // `function_response.name`, so the builder must always emit a non-empty
+    // name, recovered from the matching assistant tool_call when needed.
+    #[test]
+    fn tool_result_always_has_nonempty_name() {
+        let mut assistant = msg(ChatRole::Assistant, "");
+        assistant.tool_calls = vec![ToolCall {
+            id: "call_1".into(),
+            name: "raw_http".into(),
+            arguments: json!({"method": "GET"}),
+            extra_content: None,
+        }];
+        let mut tool_result = msg(ChatRole::Tool, "HTTP/1.1 200 OK");
+        tool_result.tool_call_id = Some("call_1".into());
+        tool_result.tool_name = None; // legacy / resumed message
+
+        let built = build_openai_messages("sys", &[msg(ChatRole::User, "hi"), assistant, tool_result]);
+        let tool_msg = built
+            .iter()
+            .find(|m| m["role"] == "tool")
+            .expect("a tool message should be present");
+        let name = tool_msg["name"].as_str().unwrap_or("");
+        assert!(!name.is_empty(), "function_response.name must not be empty");
+        assert_eq!(name, "raw_http", "name should be recovered from the tool_call id");
+    }
+
+    // When tool_name is present it is used directly.
+    #[test]
+    fn tool_result_uses_explicit_tool_name() {
+        let mut tool_result = msg(ChatRole::Tool, "ok");
+        tool_result.tool_call_id = Some("call_9".into());
+        tool_result.tool_name = Some("browser_navigate".into());
+        let built = build_openai_messages("sys", &[tool_result]);
+        let tool_msg = built.iter().find(|m| m["role"] == "tool").unwrap();
+        assert_eq!(tool_msg["name"].as_str(), Some("browser_navigate"));
+    }
 }
