@@ -366,6 +366,7 @@ export class HavenApi {
   getWebsite(id: number): Observable<{ website: WebsiteSummary; scans: TaskRecord[] }> {
     return this.http.get<{ website: WebsiteSummary; scans: TaskRecord[] }>(
       `${this.baseUrl}/websites/${id}`,
+      quietly(),
     );
   }
 
@@ -400,7 +401,7 @@ export class HavenApi {
       auto_start?: boolean;
     },
   ): Observable<{ task: TaskRecord }> {
-    return this.http.post<{ task: TaskRecord }>(`${this.baseUrl}/websites/${id}/scans`, payload);
+    return this.http.post<{ task: TaskRecord }>(`${this.baseUrl}/websites/${id}/scans`, payload, quietly());
   }
 
   getWebsiteSsh(id: number): Observable<{ ssh: SshTargetConfig | null }> {
@@ -713,7 +714,7 @@ export class HavenApi {
   // Findings & GitLab-Style Code Patches
   listFindings(taskId?: number): Observable<{ findings: FindingRecord[] }> {
     const q = taskId ? `?task_id=${taskId}` : '';
-    return this.http.get<{ findings: FindingRecord[] }>(`${this.baseUrl}/findings${q}`);
+    return this.http.get<{ findings: FindingRecord[] }>(`${this.baseUrl}/findings${q}`, quietly());
   }
 
   updateFindingStatus(id: number, status: string): Observable<{ finding: FindingRecord }> {

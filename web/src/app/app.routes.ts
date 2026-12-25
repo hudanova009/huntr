@@ -24,6 +24,29 @@ export const routes: Routes = [
     pathMatch: 'full',
   },
   {
+    path: 'website/:wid',
+    loadComponent: () => import('./pages/website/website-shell').then((m) => m.WebsiteShell),
+    children: [
+      { path: '', pathMatch: 'full', loadComponent: () => import('./pages/website/landing').then((m) => m.Landing) },
+      { path: 'riwayat', loadComponent: () => import('./pages/website/soon').then((m) => m.Soon) },
+      { path: 'atur', loadComponent: () => import('./pages/website/soon').then((m) => m.Soon) },
+      {
+        path: 'scan/:sid',
+        loadComponent: () => import('./pages/website/scan-view').then((m) => m.ScanView),
+        children: [
+          { path: 'ringkasan', loadComponent: () => import('./pages/website/overview').then((m) => m.Overview) },
+          { path: 'progres', loadComponent: () => import('./pages/website/soon').then((m) => m.Soon) },
+          { path: 'temuan', loadComponent: () => import('./pages/website/soon').then((m) => m.Soon) },
+          { path: 'browser', loadComponent: () => import('./pages/website/soon').then((m) => m.Soon) },
+          { path: 'lalu-lintas', loadComponent: () => import('./pages/website/soon').then((m) => m.Soon) },
+          { path: 'persetujuan', loadComponent: () => import('./pages/website/soon').then((m) => m.Soon) },
+          { path: '**', redirectTo: 'ringkasan' },
+        ],
+      },
+      { path: '**', redirectTo: '' },
+    ],
+  },
+  {
     path: 'pengaturan',
     loadComponent: () => import('./pages/settings/settings').then((m) => m.Settings),
   },

@@ -1,0 +1,136 @@
+.sep {
+  color: var(--muted);
+  opacity: 0.7;
+}
+.crumb {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 0.88rem;
+  font-weight: 600;
+  text-decoration: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.crumb:hover {
+  color: var(--text-strong);
+}
+.crumb.home {
+  flex: none;
+}
+.current {
+  background: rgba(99, 102, 241, 0.12) !important;
+}
+.scan-item {
+  flex: 1;
+  min-width: 0;
+}
+.scan-item small {
+  display: block;
+  overflow: hidden;
+  max-width: 280px;
+  margin-top: 0.15rem;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.layout {
+  display: grid;
+  grid-template-columns: 224px minmax(0, 1fr);
+  max-width: 1500px;
+  margin: 0 auto;
+}
+.side {
+  position: sticky;
+  top: 60px;
+  align-self: start;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  padding: 1.5rem 0.75rem;
+}
+.side a {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  padding: 0.58rem 0.75rem;
+  border-radius: 10px;
+  color: var(--muted);
+  font-size: 0.89rem;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.side a:hover {
+  background: rgba(99, 102, 241, 0.08);
+  color: var(--text-strong);
+}
+.side a.active {
+  background: rgba(99, 102, 241, 0.15);
+  color: var(--link);
+}
+.side hr {
+  width: 100%;
+  margin: 0.5rem 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+}
+.count {
+  margin-left: auto;
+  padding: 0.05rem 0.48rem;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.18);
+  color: var(--text);
+  font-size: 0.73rem;
+}
+.count.alert {
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+
+main {
+  min-height: calc(100vh - 60px);
+  min-width: 0;
+  padding: 1.7rem 1.75rem 3.5rem;
+  border-left: 1px solid var(--border);
+}
+.line {
+  width: 240px;
+  height: 30px;
+  margin-bottom: 1.2rem;
+  border-radius: 8px;
+}
+.block {
+  height: 280px;
+  border-radius: 14px;
+}
+
+@media (max-width: 860px) {
+  .layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .side {
+    top: 60px;
+    z-index: 20;
+    flex-direction: row;
+    overflow-x: auto;
+    padding: 0.5rem 0.75rem;
+    border-bottom: 1px solid var(--border);
+    background: var(--panel);
+  }
+  .side hr {
+    width: 1px;
+    height: auto;
+    margin: 0.3rem 0.4rem;
+    border-top: 0;
+    border-left: 1px solid var(--border);
+  }
+  main {
+    padding: 1.2rem 1rem 3rem;
+    border-left: 0;
+  }
+  .crumb.home,
+  .sep:first-child {
+    display: none;
+  }
+}

@@ -1,0 +1,75 @@
+<app-topbar>
+  <app-icon class="sep" name="chevron-right" [size]="15" />
+  <a class="crumb home" routerLink="/">{{ t().topbar.home }}</a>
+  @if (store.website(); as site) {
+    <app-icon class="sep" name="chevron-right" [size]="15" />
+    <a class="crumb" [routerLink]="['/website', site.id]">{{ site.name }}</a>
+    @if (store.scan(); as scan) {
+      <app-icon class="sep" name="chevron-right" [size]="15" />
+      <app-menu class="from-left" look="ghost sm" [label]="t().scan.number(scan.id)">
+        @for (s of store.scans(); track s.id) {
+          <button type="button" [class.current]="s.id === scan.id" (click)="choose(s)">
+            <span class="scan-item">
+              <span class="between"><b>{{ t().scan.number(s.id) }}</b> <app-scan-badge [scan]="s" /></span>
+              <small>{{ s.title }} · {{ ago(s.created_at) }}</small>
+            </span>
+          </button>
+        }
+      </app-menu>
+    }
+  }
+</app-topbar>
+
+@switch (store.state()) {
+  @case ('tidak-ada') {
+    <app-empty kind="scan" [title]="t().site.missingTitle" [text]="t().site.missingText">
+      <a class="btn" routerLink="/">{{ t().site.backHome }}</a>
+    </app-empty>
+  }
+  @case ('gagal') {
+    <app-empty kind="scan" [title]="t().home.offlineTitle" [text]="t().errors.offline">
+      <button type="button" (click)="store.refresh()"><app-icon name="refresh" [size]="16" /> {{ t().common.retry }}</button>
+    </app-empty>
+  }
+  @default {
+    <div class="layout">
+      <nav class="side" [attr.aria-label]="t().site.menu">
+        @if (store.scan(); as scan) {
+          @for (p of pages; track p.page) {
+            <a [routerLink]="['/website', store.website()!.id, 'scan', scan.id, p.page]" routerLinkActive="active" ariaCurrentWhenActive="page">
+              <app-icon [name]="p.icon" />
+              <span>{{ t().pages[p.page] }}</span>&ngsp;
+              @if (badges()[p.page]; as count) {
+                <span class="count" [class.alert]="p.page === 'persetujuan'">{{ count }}</span>
+              }
+            </a>
+          }
+          <hr />
+        }
+        @if (store.website(); as site) {
+          <a [routerLink]="['/website', site.id, 'riwayat']" routerLinkActive="active" ariaCurrentWhenActive="page">
+            <app-icon name="history" /> <span>{{ t().pages.riwayat }}</span>
+          </a>
+          <a [routerLink]="['/website', site.id, 'atur']" routerLinkActive="active" ariaCurrentWhenActive="page">
+            <app-icon name="settings" /> <span>{{ t().pages.atur }}</span>
+          </a>
+        }
+      </nav>
+      <main>
+        @if (store.offline()) {
+          <p class="notice warn" role="status"><app-icon name="alert" /> {{ t().site.offline }}</p>
+        }
+        @if (store.website()) {
+          <router-outlet />
+        } @else {
+          <div class="skeleton line"></div>
+          <div class="skeleton block"></div>
+        }
+      </main>
+    </div>
+  }
+}
+
+@if (store.starting() && store.website(); as site) {
+  <app-start-scan [website]="site" (closed)="store.starting.set(false)" />
+}

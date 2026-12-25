@@ -2,30 +2,8 @@ import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { NEVER, Observable, of, throwError } from 'rxjs';
 import { HavenApi, WebsiteSummary } from '../../api/haven-api';
+import { NO_FINDINGS, scan, site } from '../../testing';
 import { Home } from './home';
-
-const NONE = { Critical: 0, High: 0, Medium: 0, Low: 0, Info: 0 };
-
-export function site(over: object = {}): WebsiteSummary {
-  return {
-    id: 1,
-    name: 'SP-Lapor',
-    url: 'http://127.0.0.1:3000/',
-    extra_scope: [],
-    has_screenshot: false,
-    screenshot_at: null,
-    screenshot_pending: false,
-    screenshot_error: '',
-    created_at: '2026-12-25T00:00:00Z',
-    updated_at: '2026-12-25T00:00:00Z',
-    scan_count: 0,
-    last_scan: null,
-    open_findings: NONE,
-    code_source: { configured: false, kind: 'none', root: '' },
-    ...over,
-  };
-}
-const scan = (over: object) => ({ id: 3, title: 'Scan', status: 'achieved', updated_at: '2026-12-25T00:00:00Z', ...over });
 
 describe('Home', () => {
   let answer: Observable<{ websites: WebsiteSummary[] }>;
@@ -77,8 +55,8 @@ describe('Home', () => {
 
   it('tells how each website is doing, in every view', () => {
     const list = sites(
-      site({ last_scan: scan({ status: 'running', progress: { percent: 60, phase: 'Menguji' }, pending_approvals: 1 }), scan_count: 1 }),
-      site({ id: 2, name: 'B', last_scan: scan({}), scan_count: 1, open_findings: { ...NONE, High: 1, Low: 3 } }),
+      site({ last_scan: scan({ status: 'running', progress: { percent: 60 }, pending_approvals: 1 }), scan_count: 1 }),
+      site({ id: 2, name: 'B', last_scan: scan({}), scan_count: 1, open_findings: { ...NO_FINDINGS, High: 1, Low: 3 } }),
       site({ id: 3, name: 'C' }),
     );
     const { text, press, el } = render(list);
