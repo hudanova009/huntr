@@ -1,7 +1,7 @@
 //! Website endpoints: the site itself, its scans, code source and test accounts.
 
 use super::screenshots::{is_pending, screenshot_reason, start_capture};
-use super::{code_place, default_true, start_missing_fixes, ApiError, AppState, CreateCredReq, UpsertLocalCodeReq, UpsertSshReq};
+use super::{code_place, default_true, start_missing_fixes, start_new_scan, ApiError, AppState, CreateCredReq, UpsertLocalCodeReq, UpsertSshReq};
 use crate::db::{SshTargetRecord, TaskRecord, WebsiteRecord};
 use crate::tr;
 use crate::website::parse_site_url;
@@ -20,6 +20,7 @@ const SEVERITIES: [&str; 5] = ["Critical", "High", "Medium", "Low", "Info"];
 
 pub(super) fn routes() -> Router<AppState> {
     Router::new()
+        .route("/scan-limit", get(get_scan_limit).put(put_scan_limit))
         .route("/websites", get(list).post(create))
         .route("/websites/{id}", get(detail).put(update).delete(remove))
         .route("/websites/{id}/scans", post(create_scan))
@@ -278,7 +279,7 @@ async fn create_scan(
         return Err(bad_request(tr!("Isi alamat website ini sebelum memulai scan.", "Enter this website's address before starting a scan.")));
     }
     if req.auto_start {
-        st.engine.ensure_website_free(id)?;
+        st.engine.ensure_can_start(id)?;
     }
     let task = st.db.create_website_scan(
         id,
@@ -291,9 +292,23 @@ async fn create_scan(
         req.llm_rotate,
     )?;
     if req.auto_start {
-        st.engine.start_task(task.id)?;
+        start_new_scan(&st, task.id)?;
     }
     Ok((StatusCode::CREATED, Json(json!({ "task": task }))))
+}
+
+async fn get_scan_limit(State(st): State<AppState>) -> Json<Value> {
+    Json(json!({ "limit": st.db.scan_limit() }))
+}
+
+#[derive(Deserialize)]
+struct ScanLimitReq {
+    limit: i64,
+}
+
+async fn put_scan_limit(State(st): State<AppState>, Json(req): Json<ScanLimitReq>) -> Result<Json<Value>, ApiError> {
+    st.db.set_scan_limit(req.limit.try_into().unwrap_or(0)).map_err(bad_request)?;
+    Ok(get_scan_limit(State(st)).await)
 }
 
 async fn get_ssh(State(st): State<AppState>, AxumPath(id): AxumPath<i64>) -> Result<Json<Value>, ApiError> {
@@ -570,6 +585,42 @@ pub(super) mod tests {
         let detail = a.get(&format!("/websites/{id}")).await;
         assert_eq!(detail["scans"][0]["id"], second);
         assert!(detail["scans"][1]["progress"]["percent"].is_number());
+    }
+
+    #[tokio::test]
+    async fn refused_scan_leaves_nothing_behind() {
+        let a = app();
+        let mut ids = Vec::new();
+        for name in ["a", "b", "c"] {
+            ids.push(a.add(json!({"name": name, "url": format!("http://{name}.id")})).await);
+        }
+        let start = json!({"title": "S", "goal": "g", "scan_type": "custom"});
+        let paths = [0, 1, 2].map(|i| format!("/websites/{}/scans", ids[i]));
+        assert_eq!(a.call("POST", &paths[0], start.clone()).await.0, StatusCode::CREATED);
+        // Two clicks for the last place.
+        let (b, c) = tokio::join!(a.call("POST", &paths[1], start.clone()), a.call("POST", &paths[2], start.clone()));
+        let mut codes = [b.0, c.0];
+        codes.sort();
+        assert_eq!(codes, [StatusCode::CREATED, StatusCode::CONFLICT]);
+        assert_eq!(a.get("/tasks").await["tasks"].as_array().unwrap().len(), 2);
+        // The older address refuses the same way.
+        let old = json!({"title": "S", "goal": "g", "auto_start": true, "scope": [{"kind": "url", "value": "http://d.id"}]});
+        let (status, said) = a.call("POST", "/tasks", old).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert!(said["error"].as_str().unwrap().contains("a (Scan #"), "{said}");
+        assert_eq!(a.get("/tasks").await["tasks"].as_array().unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn scan_limit_is_read_and_set() {
+        let a = app();
+        assert_eq!(a.get("/scan-limit").await, json!({"limit": 2}));
+        assert_eq!(a.call("PUT", "/scan-limit", json!({"limit": 3})).await, (StatusCode::OK, json!({"limit": 3})));
+        for wrong in [json!(0), json!(5), json!(-1)] {
+            let (status, said) = a.call("PUT", "/scan-limit", json!({"limit": wrong})).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{said}");
+        }
+        assert_eq!(a.get("/scan-limit").await, json!({"limit": 3}));
     }
 
     #[tokio::test]

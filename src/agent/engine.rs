@@ -10,7 +10,7 @@ use crate::agent::tools::{
 use crate::browser::BrowserClient;
 use crate::compare::is_dismissed;
 use crate::config::AppConfig;
-use crate::db::Database;
+use crate::db::{Database, TaskRecord};
 use crate::egress::EgressGovernor;
 use crate::llm::{is_temporary, ChatMessage, ChatRole, LlmPool, ToolDefinition};
 use crate::oob::OobStore;
@@ -142,22 +142,60 @@ impl Engine {
         });
     }
 
-    /// Refuses while another scan of the website searches or verifies.
-    pub fn ensure_website_free(&self, website_id: i64) -> Result<()> {
-        self.refuse_other_scan(website_id, None, &self.running.lock().unwrap())
+    /// The scans that fill a place, newest first.
+    pub fn active_scans(&self) -> Result<Vec<TaskRecord>> {
+        self.scans_at_work(&self.running.lock().unwrap())
+    }
+
+    /// The optional function test still uses the browser after a scan is verified.
+    fn scans_at_work(&self, running: &HashMap<i64, RunningTask>) -> Result<Vec<TaskRecord>> {
+        let mut scans = self.db.active_scans()?;
+        for id in running.keys() {
+            if !scans.iter().any(|t| t.id == *id) {
+                scans.extend(self.db.get_task(*id)?);
+            }
+        }
+        scans.sort_by_key(|t| std::cmp::Reverse(t.id));
+        Ok(scans)
+    }
+
+    /// Refuses while a new scan of the website could not start.
+    pub fn ensure_can_start(&self, website_id: i64) -> Result<()> {
+        let running = self.running.lock().unwrap();
+        self.refuse_other_scan(website_id, None, &running)?;
+        self.refuse_above_limit(None, &running)
+    }
+
+    /// Refuses when all places for scans are taken by others.
+    fn refuse_above_limit(&self, own: Option<i64>, running: &HashMap<i64, RunningTask>) -> Result<()> {
+        let mut others = self.scans_at_work(running)?;
+        others.retain(|t| Some(t.id) != own);
+        if others.len() < self.db.scan_limit() {
+            return Ok(());
+        }
+        let mut names = Vec::new();
+        for t in &others {
+            let site = self.db.get_website(t.website_id)?.map(|w| w.name).unwrap_or_default();
+            names.push(format!("{site} (Scan #{})", t.id));
+        }
+        Err(Conflict(tr!(
+            "Sudah ada {} scan berjalan: {}. Tunggu, jeda, atau selesaikan salah satunya, atau ubah batasnya di Pengaturan.",
+            "Scans already running ({}): {}. Wait for one, pause or finish it, or change the limit in Settings.",
+            others.len(),
+            names.join(", ")
+        ))
+        .into())
     }
 
     pub(super) fn refuse_other_scan(&self, website_id: i64, own: Option<i64>, running: &HashMap<i64, RunningTask>) -> Result<()> {
-        // The optional function test still uses the browser after a scan is verified.
-        let working = running.keys().copied().find(|id| self.db.website_id_of_task(*id).is_ok_and(|w| w == website_id));
-        match self.db.active_scan_of_website(website_id)?.or(working) {
-            Some(id) if Some(id) != own => Err(Conflict(tr!(
+        match self.scans_at_work(running)?.iter().find(|t| t.website_id == website_id && Some(t.id) != own) {
+            Some(t) => Err(Conflict(tr!(
                 "Scan #{} website ini masih berjalan.",
                 "Scan #{} of this website is still running.",
-                id
+                t.id
             ))
             .into()),
-            _ => Ok(()),
+            None => Ok(()),
         }
     }
 
@@ -171,6 +209,7 @@ impl Engine {
         // A scan marked running without any work was left so by a restart.
         let own = (status == "running").then_some(exploration_id);
         self.refuse_other_scan(website_id, own, &map)?;
+        self.refuse_above_limit(own, &map)?;
         self.release_intents(exploration_id);
         self.db.update_task_status(exploration_id, "running")?;
         // Re-arm the mandatory verification stage for this (re)run.
@@ -218,16 +257,21 @@ impl Engine {
     }
 
     /// Resume the scans that were running when HAVEN stopped: per website only
-    /// the newest one, the others wait for the owner.
+    /// the newest one and not more than the limit, the others wait for the owner.
     pub fn resume_running_tasks(&self) {
         let _ = self.db.requeue_interrupted_fixes(None);
         let _ = self.db.cancel_retests(None);
         let Ok(tasks) = self.db.list_tasks() else {
             return;
         };
+        // Interrupted verifications always go on and keep their places.
+        let verifying = self.db.active_scans().map_or(0, |all| all.iter().filter(|t| t.status != "running").count());
+        let places = self.db.scan_limit().saturating_sub(verifying);
         let mut websites = std::collections::HashSet::new();
-        let (newest, older): (Vec<_>, Vec<_>) =
-            tasks.into_iter().filter(|t| t.status == "running").partition(|t| websites.insert(t.website_id));
+        let (newest, older): (Vec<_>, Vec<_>) = tasks
+            .into_iter()
+            .filter(|t| t.status == "running")
+            .partition(|t| websites.len() < places && websites.insert(t.website_id));
         for t in older {
             let _ = self.db.pause_running_task(t.id);
         }
@@ -286,8 +330,9 @@ impl Engine {
     pub fn finish_scan(&self, exploration_id: i64) -> Result<()> {
         let mut map = self.running.lock().unwrap();
         if !map.contains_key(&exploration_id) {
-            // Its verification would share the test browser with the other scan.
+            // Its verification shares the test browser and takes a place.
             self.refuse_other_scan(self.db.website_id_of_task(exploration_id)?, Some(exploration_id), &map)?;
+            self.refuse_above_limit(Some(exploration_id), &map)?;
         }
         if !self.db.finish_task(exploration_id, "owner")? {
             return Err(Conflict(tr!(
@@ -1314,17 +1359,17 @@ mod tests {
     async fn verifying_scan_counts_as_active() {
         let (eng, db) = test_engine();
         let (scan, next) = (scan_of(&db, "http://a.id"), scan_of(&db, "http://a.id"));
-        let site = db.website_id_of_task(scan).unwrap();
-        assert_eq!(db.active_scan_of_website(site).unwrap(), None);
+        let active = || db.active_scans().unwrap().iter().map(|t| t.id).collect::<Vec<_>>();
+        assert!(active().is_empty());
         db.update_task_status(scan, "achieved").unwrap();
         for state in ["pending", "running"] {
             db.set_task_verification(scan, state, None).unwrap();
-            assert_eq!(db.active_scan_of_website(site).unwrap(), Some(scan), "{state}");
+            assert_eq!(active(), [scan], "{state}");
             assert!(eng.start_task(next).is_err());
             assert!(eng.start_task(scan).is_err(), "a scan cannot search and verify at once");
         }
         db.set_task_verification(scan, "done", None).unwrap();
-        assert_eq!(db.active_scan_of_website(site).unwrap(), None);
+        assert!(active().is_empty());
         eng.start_task(next).unwrap();
     }
 
@@ -1345,6 +1390,118 @@ mod tests {
         eng.resume_running_tasks();
         assert_eq!(scans.map(|s| end_of(&db, s).0), ["paused", "running", "running"]);
         assert_eq!(eng.running.lock().unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn third_scan_is_refused_by_name() {
+        let (eng, db) = test_engine();
+        let [a, b, c] = ["http://a.id", "http://b.id", "http://c.id"].map(|w| scan_of(&db, w));
+        eng.start_task(a).unwrap();
+        eng.start_task(b).unwrap();
+        let refused = eng.start_task(c).unwrap_err();
+        assert!(refused.is::<Conflict>());
+        let said = refused.to_string();
+        for part in [format!("a.id (Scan #{a})"), format!("b.id (Scan #{b})"), "Pengaturan".into()] {
+            assert!(said.contains(&part), "{part} in {said}");
+        }
+        assert_eq!(end_of(&db, c).0, "open");
+        db.set_scan_limit(3).unwrap();
+        eng.start_task(c).unwrap();
+    }
+
+    #[tokio::test]
+    async fn paused_scans_and_fix_queues_take_no_place() {
+        let (eng, db) = test_engine();
+        let [running, paused, finished, next] = ["http://a.id", "http://b.id", "http://c.id", "http://d.id"].map(|w| scan_of(&db, w));
+        eng.start_task(running).unwrap();
+        db.update_task_status(paused, "paused").unwrap();
+        db.update_task_status(finished, "achieved").unwrap();
+        db.set_task_verification(finished, "done", None).unwrap();
+        let hole = db.create_finding(finished, None, "SQLi", "sqli", "High", "high", "executed-live", "s", "p", "", "").unwrap();
+        db.enqueue_fix(hole.id).unwrap();
+        eng.start_task(next).unwrap();
+        assert_eq!(eng.active_scans().unwrap().iter().map(|t| t.id).collect::<Vec<_>>(), [next, running]);
+    }
+
+    #[tokio::test]
+    async fn verifying_scan_takes_a_place() {
+        let (eng, db) = test_engine();
+        let [running, verifying, next] = ["http://a.id", "http://b.id", "http://c.id"].map(|w| scan_of(&db, w));
+        eng.start_task(running).unwrap();
+        db.update_task_status(verifying, "achieved").unwrap();
+        db.set_task_verification(verifying, "running", None).unwrap();
+        assert!(eng.start_task(next).unwrap_err().to_string().contains(&format!("b.id (Scan #{verifying})")));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn two_starts_at_once_fill_one_place() {
+        for _ in 0..20 {
+            let (eng, db) = test_engine();
+            let [a, b, c] = ["http://a.id", "http://b.id", "http://c.id"].map(|w| scan_of(&db, w));
+            eng.start_task(a).unwrap();
+            let at_once = Arc::new(tokio::sync::Barrier::new(2));
+            let [b, c] = [b, c].map(|scan| {
+                let (eng, at_once) = (eng.clone(), at_once.clone());
+                tokio::spawn(async move {
+                    at_once.wait().await;
+                    eng.start_task(scan).is_ok()
+                })
+            });
+            assert_ne!(b.await.unwrap(), c.await.unwrap());
+        }
+    }
+
+    #[tokio::test]
+    async fn restart_resumes_only_what_fits() {
+        for (limit, expected) in [(2, ["paused", "running", "running"]), (1, ["paused", "paused", "running"])] {
+            let (eng, db) = test_engine();
+            let scans = ["http://a.id", "http://b.id", "http://c.id"].map(|w| scan_of(&db, w));
+            for scan in scans {
+                db.update_task_status(scan, "running").unwrap();
+            }
+            db.set_scan_limit(limit).unwrap();
+            eng.resume_running_tasks();
+            assert_eq!(scans.map(|s| end_of(&db, s).0), expected, "limit {limit}");
+            assert_eq!(eng.running.lock().unwrap().len(), limit);
+        }
+        // An interrupted verification always goes on and takes its place first.
+        let (eng, db) = test_engine();
+        let [verifying, older, newer] = ["http://a.id", "http://b.id", "http://c.id"].map(|w| scan_of(&db, w));
+        db.update_task_status(verifying, "achieved").unwrap();
+        db.set_task_verification(verifying, "running", None).unwrap();
+        for scan in [older, newer] {
+            db.update_task_status(scan, "running").unwrap();
+        }
+        eng.resume_running_tasks();
+        assert_eq!([older, newer].map(|s| end_of(&db, s).0), ["paused", "running"]);
+    }
+
+    #[tokio::test]
+    async fn finishing_a_paused_scan_needs_a_place() {
+        let (eng, db) = test_engine();
+        let [a, b, paused] = ["http://a.id", "http://b.id", "http://c.id"].map(|w| scan_of(&db, w));
+        db.update_task_status(paused, "paused").unwrap();
+        eng.start_task(a).unwrap();
+        eng.start_task(b).unwrap();
+        let refused = eng.finish_scan(paused).unwrap_err();
+        assert!(refused.is::<Conflict>() && refused.to_string().contains("a.id"), "{refused}");
+        assert_eq!(end_of(&db, paused).0, "paused");
+        eng.finish_scan(a).unwrap(); // a running one keeps its place
+        eng.pause_task(b).unwrap();
+        eng.finish_scan(paused).unwrap();
+    }
+
+    #[tokio::test]
+    async fn lowering_the_limit_stops_nothing() {
+        let (eng, db) = test_engine();
+        let [a, b, c] = ["http://a.id", "http://b.id", "http://c.id"].map(|w| scan_of(&db, w));
+        eng.start_task(a).unwrap();
+        eng.start_task(b).unwrap();
+        db.set_scan_limit(1).unwrap();
+        eng.start_task(a).unwrap(); // already running
+        assert_eq!([a, b].map(|s| end_of(&db, s).0), ["running", "running"]);
+        eng.pause_task(a).unwrap();
+        assert!(eng.start_task(c).is_err() && eng.start_task(a).is_err());
     }
 
     #[tokio::test]

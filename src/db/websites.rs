@@ -24,6 +24,9 @@ pub struct WebsiteRecord {
     pub updated_at: String,
 }
 
+/// What the owner can choose in the settings.
+const SCAN_LIMITS: std::ops::RangeInclusive<usize> = 1..=4;
+
 const WEBSITE_COLS: &str =
     "id, name, url, extra_scope, screenshot IS NOT NULL, screenshot_at, screenshot_error, created_at, updated_at";
 
@@ -260,18 +263,34 @@ impl Database {
             .collect())
     }
 
-    /// The scan of this website that searches or verifies now.
-    pub fn active_scan_of_website(&self, website_id: i64) -> Result<Option<i64>> {
+    /// The scans that search or verify now, newest first.
+    pub fn active_scans(&self) -> Result<Vec<TaskRecord>> {
         let conn = self.conn.lock().unwrap();
-        Ok(conn
-            .query_row(
-                "SELECT id FROM explorations WHERE website_id=?1
-                 AND (status='running' OR (status='achieved' AND verification_status IN ('pending','running')))
-                 ORDER BY id DESC LIMIT 1",
-                params![website_id],
-                |r| r.get(0),
-            )
-            .optional()?)
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {TASK_COLS} FROM explorations
+             WHERE status='running' OR (status='achieved' AND verification_status IN ('pending','running'))
+             ORDER BY id DESC"
+        ))?;
+        let scans = stmt.query_map([], map_task)?.collect::<rusqlite::Result<_>>()?;
+        Ok(scans)
+    }
+
+    /// How many scans may be active at the same time.
+    pub fn scan_limit(&self) -> usize {
+        let saved = self.get_setting("max_active_scans").ok().flatten();
+        saved.and_then(|v| v.parse().ok()).filter(|n| SCAN_LIMITS.contains(n)).unwrap_or(2)
+    }
+
+    pub fn set_scan_limit(&self, limit: usize) -> Result<()> {
+        if !SCAN_LIMITS.contains(&limit) {
+            return Err(anyhow!(tr!(
+                "Jumlah scan bersamaan harus {} sampai {}.",
+                "The number of scans at the same time must be {} to {}.",
+                SCAN_LIMITS.start(),
+                SCAN_LIMITS.end()
+            )));
+        }
+        self.set_setting("max_active_scans", &limit.to_string())
     }
 
     /// The finished scan this one is compared with: the last one before it of the
@@ -867,5 +886,22 @@ mod tests {
         assert!(rec.auto_git_branch);
         assert!(db.delete_website_local_code(site.id).unwrap());
         assert!(db.get_website_local_code(site.id).unwrap().is_none());
+    }
+
+    #[test]
+    fn limit_defaults_to_two_and_stays_in_range() {
+        let db = db();
+        assert_eq!(db.scan_limit(), 2);
+        for broken in ["abc", "9", "0", ""] {
+            db.set_setting("max_active_scans", broken).unwrap();
+            assert_eq!(db.scan_limit(), 2, "{broken:?}");
+        }
+        for wrong in [0, 5] {
+            assert!(db.set_scan_limit(wrong).is_err(), "{wrong}");
+        }
+        for right in [1, 4, 3] {
+            db.set_scan_limit(right).unwrap();
+            assert_eq!(db.scan_limit(), right);
+        }
     }
 }

@@ -337,7 +337,7 @@ async fn create_task(
         req.llm_rotate,
     )?;
     if req.auto_start {
-        let _ = st.engine.start_task(task.id);
+        start_new_scan(&st, task.id)?;
     }
     Ok((StatusCode::CREATED, Json(json!({ "task": task }))))
 }
@@ -421,6 +421,14 @@ fn load_task(st: &AppState, id: i64) -> Result<TaskRecord, ApiError> {
     st.db
         .get_task(id)?
         .ok_or_else(|| ApiError::not_found(tr!("Scan tidak ditemukan.", "Scan not found.")))
+}
+
+/// Starts a scan that was just created. One that may not start leaves nothing behind.
+fn start_new_scan(st: &AppState, id: i64) -> Result<(), ApiError> {
+    st.engine.start_task(id).inspect_err(|_| {
+        let _ = st.db.delete_task(id);
+    })?;
+    Ok(())
 }
 
 async fn start_task(
