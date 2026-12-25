@@ -1399,7 +1399,12 @@ async fn apply_finding_patch(
     State(st): State<AppState>,
     AxumPath(id): AxumPath<i64>,
 ) -> Result<Json<Value>, ApiError> {
-    let p = finish_even_if_disconnected(async move { apply_patch(&st.db, &st.patch_lock, id).await }).await?;
+    let p = finish_even_if_disconnected(async move {
+        let applied = apply_patch(&st.db, &st.patch_lock, id).await?;
+        st.engine.start_fixer(applied.exploration_id); // other proposals may need a new one
+        Ok::<_, PatchActionError>(applied)
+    })
+    .await?;
     Ok(Json(json!({ "ok": true, "status": p.status, "backup_path": p.backup_path })))
 }
 
@@ -1441,7 +1446,12 @@ async fn rollback_finding_patch(
     State(st): State<AppState>,
     AxumPath(id): AxumPath<i64>,
 ) -> Result<Json<Value>, ApiError> {
-    let p = finish_even_if_disconnected(async move { undo_patch(&st.db, &st.patch_lock, id).await }).await?;
+    let p = finish_even_if_disconnected(async move {
+        let undone = undo_patch(&st.db, &st.patch_lock, id).await?;
+        st.engine.start_fixer(undone.exploration_id);
+        Ok::<_, PatchActionError>(undone)
+    })
+    .await?;
     Ok(Json(json!({ "ok": true, "status": p.status })))
 }
 

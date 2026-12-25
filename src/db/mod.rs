@@ -775,6 +775,9 @@ pub struct FindingPatchRecord {
     /// The other findings this fix counts for.
     #[serde(default)]
     pub shared_with: Vec<i64>,
+    /// The code changed under a waiting proposal; a new one is prepared.
+    #[serde(default)]
+    pub stale: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -2641,7 +2644,7 @@ fn map_task(r: &rusqlite::Row<'_>) -> rusqlite::Result<TaskRecord> {
 }
 
 const PATCH_COLS: &str = "id, finding_id, exploration_id, file_path, root_cause, original_code, patched_code, unified_diff, status, backup_path, retest_result, created_at, updated_at, search_block, replace_block,
-    (SELECT json_group_array(l.finding_id) FROM patch_findings l WHERE l.patch_id=finding_patches.id)";
+    (SELECT json_group_array(l.finding_id) FROM patch_findings l WHERE l.patch_id=finding_patches.id), stale";
 
 fn map_patch(r: &rusqlite::Row<'_>) -> rusqlite::Result<FindingPatchRecord> {
     Ok(FindingPatchRecord {
@@ -2661,6 +2664,7 @@ fn map_patch(r: &rusqlite::Row<'_>) -> rusqlite::Result<FindingPatchRecord> {
         search_block: r.get(13)?,
         replace_block: r.get(14)?,
         shared_with: serde_json::from_str(&r.get::<_, String>(15)?).unwrap_or_default(),
+        stale: r.get(16)?,
     })
 }
 

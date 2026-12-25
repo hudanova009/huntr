@@ -34,7 +34,7 @@ CREATE INDEX IF NOT EXISTS idx_patch_findings_finding ON patch_findings(finding_
 ";
 
 /// Fixes that wait for the owner or are in the code.
-const OPEN_PATCH: &str = "status IN ('proposed','applied','verified_fixed')";
+const OPEN_PATCH: &str = "status IN ('proposed','applied','verified_fixed') AND stale=0";
 
 #[derive(Debug, Clone, Serialize)]
 pub struct FixJob {
@@ -208,6 +208,33 @@ impl Database {
         ))?;
         let patches = stmt.query_map(params![exploration_id, limit as i64], map_patch)?.collect::<rusqlite::Result<_>>()?;
         Ok(patches)
+    }
+
+    /// Proposals of a scan that still wait for the owner and fitted the code so far.
+    pub fn list_waiting_proposals(&self, exploration_id: i64) -> Result<Vec<FindingPatchRecord>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {PATCH_COLS} FROM finding_patches WHERE exploration_id=?1 AND status='proposed' AND stale=0 ORDER BY id"
+        ))?;
+        let patches = stmt.query_map(params![exploration_id], map_patch)?.collect::<rusqlite::Result<_>>()?;
+        Ok(patches)
+    }
+
+    /// Set a proposal aside and queue its findings, except those another open fix
+    /// covers. Returns the queued findings.
+    pub fn set_proposal_aside(&self, patch: &FindingPatchRecord) -> Result<Vec<i64>> {
+        self.conn.lock().unwrap().execute("UPDATE finding_patches SET stale=1 WHERE id=?1", params![patch.id])?;
+        let mut queued = Vec::new();
+        for id in std::iter::once(patch.finding_id).chain(patch.shared_with.iter().copied()) {
+            let covered = self
+                .list_finding_patches(id)?
+                .iter()
+                .any(|p| !p.stale && matches!(p.status.as_str(), "proposed" | "applied" | "verified_fixed"));
+            if !covered && self.enqueue_fix(id)? {
+                queued.push(id);
+            }
+        }
+        Ok(queued)
     }
 
     /// Tell the owner something about the fix of a finding.

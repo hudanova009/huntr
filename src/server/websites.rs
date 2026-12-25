@@ -906,4 +906,26 @@ pub(super) mod tests {
         assert!(!fix["error"].as_str().unwrap().is_empty());
         assert_eq!(a.call("POST", "/tasks/99/fixes/pause", Value::Null).await.0, StatusCode::NOT_FOUND);
     }
+
+    /// Two proposals for the same line: confirming one prepares the other again.
+    #[tokio::test]
+    async fn overlapping_proposal_is_prepared_again() {
+        use crate::agent::testing::{tool, until, use_ai};
+        let a = app();
+        let first = proposed_patch(&a).await;
+        let db = &a.state.db;
+        let scan = db.get_finding_patch(first).unwrap().unwrap().exploration_id;
+        let finding = db.create_finding(scan, None, "y", "xss", "High", "high", "executed-live", "s", "p", "", "").unwrap().id;
+        let old = db.create_finding_patch(finding, scan, "server.js", "r", "a = 1\n", "a = 3\n", "d", "a = 1", "a = 3").unwrap().id;
+        use_ai(db, |_| tool("propose_code_patch", json!({"file_path": "server.js", "root_cause": "r", "search_block": "a = 2", "replace_block": "a = 4"}))).await;
+
+        assert_eq!(a.call("POST", &format!("/patches/{first}/apply"), Value::Null).await.0, StatusCode::OK);
+        until("a new proposal is there", || db.list_fix_jobs(scan).unwrap().iter().any(|j| j.finding_id == finding && j.state == "ready")).await;
+        let patches = a.get(&format!("/findings/{finding}/patches")).await["patches"].clone();
+        assert_eq!((&patches[0]["status"], &patches[0]["stale"], &patches[0]["replace_block"]), (&json!("proposed"), &json!(false), &json!("a = 4")));
+        assert_eq!((&patches[1]["id"], &patches[1]["stale"]), (&json!(old), &json!(true)));
+        assert_eq!(std::fs::read_to_string(a.dir.path().join("server.js")).unwrap(), "a = 2\n", "the new proposal waits for a click");
+        let (status, reply) = a.call("POST", &format!("/patches/{old}/apply"), Value::Null).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{reply}");
+    }
 }

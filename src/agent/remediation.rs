@@ -493,11 +493,44 @@ fn require_status(p: &FindingPatchRecord, allowed: &[&str], action: String) -> s
     )))
 }
 
+/// Find waiting proposals for a changed file that no longer fit it and queue their
+/// findings for a new one. Returns the queued findings.
+async fn mark_stale_proposals(db: &Database, source: &CodeSource, rel_path: &str, exploration_id: i64) -> Result<Vec<i64>> {
+    let name = |path: &str| path.replace('\\', "/").to_lowercase();
+    let mut waiting = db.list_waiting_proposals(exploration_id)?;
+    waiting.retain(|p| name(&p.file_path) == name(rel_path));
+    if waiting.is_empty() {
+        return Ok(Vec::new());
+    }
+    let code = source.read(rel_path).await?;
+    let mut queued = Vec::new();
+    for p in waiting {
+        if validate_proposal(&code, &p.search_block, &p.replace_block).is_err() {
+            queued.extend(db.set_proposal_aside(&p)?);
+        }
+    }
+    Ok(queued)
+}
+
+/// The confirmed change is already written, so a failure here must not hide that:
+/// a proposal that does not fit is refused when it is confirmed anyway.
+async fn check_other_proposals(db: &Database, source: &CodeSource, changed: &FindingPatchRecord) {
+    if let Err(e) = mark_stale_proposals(db, source, &changed.file_path, changed.exploration_id).await {
+        tracing::warn!("Usulan lain untuk {} tidak bisa diperiksa: {}", changed.file_path, e);
+    }
+}
+
 /// Write a confirmed patch into the project, keeping every other change in the file.
 pub async fn apply_patch(db: &Database, lock: &Mutex<()>, id: i64) -> PatchResult {
     let _one_at_a_time = lock.lock().await;
     let p = load_patch(db, id)?;
     require_status(&p, &["proposed", "rolled_back"], tr!("diterapkan", "applied"))?;
+    if p.stale {
+        return Err(PatchActionError::Conflict(tr!(
+            "Usulan ini tidak cocok lagi karena perbaikan lain sudah mengubah kode yang sama. File tidak disentuh; tunggu usulan barunya atau siapkan ulang.",
+            "This proposal no longer fits because another fix changed the same code. The file was not touched; wait for the new proposal or prepare it again."
+        )));
+    }
     let source = resolve_code_source(db, p.exploration_id)?;
     match source
         .apply_block(&p.file_path, &p.search_block, &p.replace_block, p.exploration_id)
@@ -505,6 +538,7 @@ pub async fn apply_patch(db: &Database, lock: &Mutex<()>, id: i64) -> PatchResul
     {
         WriteOutcome::Written { backup_rel } => {
             db.update_patch_status(id, "applied", Some(&backup_rel), None)?;
+            check_other_proposals(db, &source, &p).await;
             load_patch(db, id)
         }
         WriteOutcome::Conflict(why) => Err(PatchActionError::Conflict(tr!(
@@ -527,6 +561,7 @@ pub async fn undo_patch(db: &Database, lock: &Mutex<()>, id: i64) -> PatchResult
     {
         WriteOutcome::Written { .. } => {
             db.update_patch_status(id, "rolled_back", None, Some(&tr!("Perbaikan dibatalkan", "Fix undone")))?;
+            check_other_proposals(db, &source, &p).await;
             load_patch(db, id)
         }
         WriteOutcome::Conflict(why) => Err(PatchActionError::Conflict(tr!(
@@ -761,6 +796,63 @@ mod tests {
         fn fixes(&self, finding: i64) -> Vec<(i64, String, Vec<i64>)> {
             self.db.list_finding_patches(finding).unwrap().into_iter().map(|p| (p.id, p.status, p.shared_with)).collect()
         }
+    }
+
+    // ---- proposals that no longer fit --------------------------------------
+    #[tokio::test]
+    async fn untouched_proposals_stay() {
+        let f = fixture("a = 1\nb = 2\nc = 3\n");
+        let lock = tokio::sync::Mutex::new(());
+        let first = f.propose("a = 1\nb = 2", "a = 10\nb = 2").await;
+        let same_lines = f.propose("b = 2\nc = 3", "b = 20\nc = 3").await;
+        let other_lines = f.propose("c = 3", "c = 4").await;
+        let rejected = f.propose("a = 1", "a = 11").await;
+        reject_patch(&f.db, &lock, rejected.id).await.unwrap();
+        let stale = |id: i64| f.db.get_finding_patch(id).unwrap().unwrap().stale;
+        apply_patch(&f.db, &lock, first.id).await.unwrap();
+        assert!([same_lines.id, other_lines.id, rejected.id].into_iter().all(|id| !stale(id)), "all still fit");
+
+        apply_patch(&f.db, &lock, other_lines.id).await.unwrap();
+        assert!(stale(same_lines.id));
+        assert!(!stale(rejected.id), "only proposals that wait are checked");
+    }
+
+    #[tokio::test]
+    async fn stale_proposal_cannot_be_confirmed() {
+        let f = fixture("a = 1\nb = 2\n");
+        let lock = tokio::sync::Mutex::new(());
+        let first = f.propose("a = 1", "a = 10").await;
+        let second = f.propose("a = 1\nb = 2", "a = 1\nb = 20").await;
+        let other_finding = f.another().id;
+        assert!(f.db.link_patch(second.id, other_finding).unwrap());
+        f.db.enqueue_fix(f.finding).unwrap();
+        apply_patch(&f.db, &lock, first.id).await.unwrap();
+        // The code fits again, but the finding is already waiting for a new proposal.
+        undo_patch(&f.db, &lock, first.id).await.unwrap();
+        assert!(conflict_text(apply_patch(&f.db, &lock, second.id).await).contains("perbaikan lain"));
+        assert_eq!((f.text().as_str(), f.status(second.id).as_str()), ("a = 1\nb = 2\n", "proposed"));
+        assert!(!f.db.link_patch(second.id, other_finding).unwrap(), "nor offered to other findings");
+        assert!(f.db.list_open_patches(f.scan, 9).unwrap().is_empty());
+        // It can still be declined.
+        reject_patch(&f.db, &lock, second.id).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn every_finding_of_a_stale_proposal_is_queued() {
+        let f = fixture("a = 1\nb = 2\n");
+        let lock = tokio::sync::Mutex::new(());
+        let (second, third, covered) = (f.another().id, f.another().id, f.another().id);
+        let first = f.propose("a = 1", "a = 10").await;
+        let make = |finding: i64| {
+            f.db.create_finding_patch(finding, f.scan, "server.js", "r", "", "", "", "a = 1\nb = 2", "a = 1\nb = 20").unwrap().id
+        };
+        let shared = make(second);
+        make(covered);
+        assert!(f.db.link_patch(shared, third).unwrap());
+        assert!(f.db.link_patch(first.id, covered).unwrap());
+        apply_patch(&f.db, &lock, first.id).await.unwrap();
+        let queued: Vec<i64> = f.db.list_fix_jobs(f.scan).unwrap().iter().map(|j| j.finding_id).collect();
+        assert_eq!(queued, [second, third], "the applied fix already covers the others");
     }
 
     // ---- one fix for several findings --------------------------------------
