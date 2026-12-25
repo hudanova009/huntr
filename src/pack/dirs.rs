@@ -11,7 +11,16 @@ pub fn base_dir() -> Result<PathBuf> {
     if !is_packaged() {
         return Ok(PathBuf::from("."));
     }
-    let local = env::var("LOCALAPPDATA").unwrap_or_default();
+    base_dir_from(env::var_os("LOCALAPPDATA"))
+}
+
+/// Resolve the packaged data home from a given LOCALAPPDATA value. Split out so
+/// the tests exercise the logic without mutating the process-global environment
+/// — other tests read LOCALAPPDATA concurrently (via `bootstrap_runtime` →
+/// `bundle::ensure_extracted`), so a test that cleared it would break them.
+fn base_dir_from(localappdata: Option<std::ffi::OsString>) -> Result<PathBuf> {
+    let local = localappdata.unwrap_or_default();
+    let local = local.to_string_lossy();
     let local = local.trim();
     if local.is_empty() {
         return Err(anyhow!(tr!(
@@ -83,29 +92,19 @@ pub fn version_string() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Mutex;
-
-    // base_dir / default_* read the process-global LOCALAPPDATA; serialize the
-    // tests that mutate it.
-    static ENV_LOCK: Mutex<()> = Mutex::new(());
 
     #[cfg(feature = "packaged")]
     #[test]
     fn packaged_data_home_is_localappdata_huntr() {
-        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        std::env::set_var("LOCALAPPDATA", r"C:\Users\x\AppData\Local");
-        let base = base_dir().unwrap();
+        let base = base_dir_from(Some(r"C:\Users\x\AppData\Local".into())).unwrap();
         assert_eq!(base, PathBuf::from(r"C:\Users\x\AppData\Local").join("HUNTR"));
-        assert_eq!(default_data_dir(), base.join("data").to_string_lossy().into_owned());
-        assert_eq!(default_key_dir(), base.join("keys").to_string_lossy().into_owned());
     }
 
     #[cfg(feature = "packaged")]
     #[test]
     fn packaged_missing_localappdata_is_error_not_panic() {
-        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        std::env::remove_var("LOCALAPPDATA");
-        assert!(base_dir().is_err(), "base_dir must be an error, not a panic, when LOCALAPPDATA is unset");
+        assert!(base_dir_from(None).is_err(), "unset must be an error, not a panic");
+        assert!(base_dir_from(Some("".into())).is_err(), "empty must be an error too");
     }
 
     #[cfg(not(feature = "packaged"))]

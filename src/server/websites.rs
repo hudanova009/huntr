@@ -482,7 +482,7 @@ pub(super) mod tests {
             ..Default::default()
         };
         let mut state = crate::bootstrap_runtime(&cfg).unwrap();
-        state.browser = BrowserClient::new(port, dir.path().join("no-browser")).unwrap();
+        state.browser = BrowserClient::new(port, dir.path().join("no-browser"), None).unwrap();
         App { router: build_router(state.clone(), None), state, dir }
     }
 

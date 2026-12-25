@@ -1705,7 +1705,7 @@ mod tests {
         let traffic = TrafficManager::new(db.clone(), tmp.join("blob"), tmp.join("ev")).unwrap();
         let egress = EgressGovernor::new(crate::egress::NoiseProfile::by_name("quiet", None));
         let oob = OobStore::new(None);
-        let browser = BrowserClient::new(8789, std::path::PathBuf::from("browser-agent")).unwrap();
+        let browser = BrowserClient::new(8789, std::path::PathBuf::from("browser-agent"), None).unwrap();
         let task = db
             .create_task("vt", "", "g", &[("url".into(), address.into())], true, false, false)
             .unwrap();

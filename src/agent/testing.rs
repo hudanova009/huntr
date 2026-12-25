@@ -76,7 +76,7 @@ pub fn test_engine() -> (Engine, Database) {
         TrafficManager::new(db.clone(), tmp.join("blob"), tmp.join("ev")).unwrap(),
         EgressGovernor::new(NoiseProfile::by_name("quiet", None)),
         OobStore::new(None),
-        BrowserClient::new(1, tmp.join("no-browser")).unwrap(), // nothing listens there
+        BrowserClient::new(1, tmp.join("no-browser"), None).unwrap(), // nothing listens there
     );
     eng.idle_wait = Duration::from_millis(5);
     eng.busy_wait = Duration::from_millis(5);

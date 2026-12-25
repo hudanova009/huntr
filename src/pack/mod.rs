@@ -3,6 +3,7 @@
 //! and the version string live here; the Windows GUI shell and the packaging build
 //! come in later modules, behind `#[cfg(feature = "packaged")]`.
 
+pub mod bundle;
 pub mod dirs;
 
 // Re-export the helpers used so far; later tasks (bundle, shell, build) extend

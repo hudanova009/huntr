@@ -34,17 +34,21 @@ pub struct BrowserClient {
     base_url: String,
     client: Client,
     sidecar_dir: PathBuf,
+    /// The Node binary to launch. `None` uses `node` from PATH (default build);
+    /// the packaged build passes the extracted bundle's `node.exe`.
+    node_exe: Option<PathBuf>,
     spawn_lock: Arc<Mutex<()>>,
 }
 
 impl BrowserClient {
-    pub fn new(port: u16, sidecar_dir: PathBuf) -> Result<Self> {
+    pub fn new(port: u16, sidecar_dir: PathBuf, node_exe: Option<PathBuf>) -> Result<Self> {
         let client = Client::builder().timeout(Duration::from_secs(45)).build()?;
         Ok(Self {
             port,
             base_url: format!("http://127.0.0.1:{}", port),
             client,
             sidecar_dir,
+            node_exe,
             spawn_lock: Arc::new(Mutex::new(())),
         })
     }
@@ -80,7 +84,10 @@ impl BrowserClient {
             self.sidecar_dir.display(),
             self.port
         );
-        let mut cmd = Command::new("node");
+        let mut cmd = match &self.node_exe {
+            Some(node) => Command::new(node),
+            None => Command::new("node"),
+        };
         cmd.arg("server.mjs")
             .current_dir(&self.sidecar_dir)
             .env("HUNTR_BROWSER_PORT", self.port.to_string())
@@ -272,7 +279,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir.join("node_modules"));
 
         // Port nothing is listening on, so is_healthy() is false and we reach the checks.
-        let client = BrowserClient::new(8793, dir.clone()).unwrap();
+        let client = BrowserClient::new(8793, dir.clone(), None).unwrap();
         let err = client.ensure_running().await.expect_err("should fail without deps");
         let msg = err.to_string().to_lowercase();
         assert!(
@@ -294,7 +301,7 @@ mod tests {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         tokio::spawn(async move { axum::serve(listener, Router::new().route("/requests", get(move || async move { Json(seen) }))).await });
-        let browser = BrowserClient::new(port, PathBuf::new()).unwrap();
+        let browser = BrowserClient::new(port, PathBuf::new(), None).unwrap();
         let since = browser.requests_since(1, "2026-01-02T00:00:00Z".parse().unwrap()).await;
         let seen: Vec<_> = since.iter().map(|s| (s.status, s.method.as_str(), s.url.as_str(), s.body.as_deref())).collect();
         assert_eq!(seen, [(302, "POST", "http://a.id/login", Some("user=a")), (200, "GET", "http://a.id/", None)]);

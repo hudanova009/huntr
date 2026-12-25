@@ -178,7 +178,15 @@ fn bootstrap_runtime(cfg: &AppConfig) -> Result<AppState> {
         cfg.target_user_agent.clone(),
     ));
     let oob = OobStore::new(cfg.oob_public_url.clone());
-    let browser = BrowserClient::new(cfg.browser_port, PathBuf::from("browser-agent"))?;
+    // Default build: the browser-agent folder beside the exe, `node` from PATH.
+    // Packaged build: extract the bundled Node + agent once and launch that node.
+    #[cfg(not(feature = "packaged"))]
+    let browser = BrowserClient::new(cfg.browser_port, PathBuf::from("browser-agent"), None)?;
+    #[cfg(feature = "packaged")]
+    let browser = {
+        let bundle = pack::bundle::ensure_extracted()?;
+        BrowserClient::new(cfg.browser_port, bundle.agent_dir, Some(bundle.node_exe))?
+    };
     let engine = Engine::new(
         cfg.clone(),
         db.clone(),
