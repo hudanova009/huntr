@@ -136,6 +136,7 @@ State lives in an embedded **SQLite database in WAL mode** — tasks, the dual g
 ### Control without slowing down
 
 - **Scope lock.** Workers may only touch hosts and ports inside the authorized scope; everything else is denied at the interceptor.
+- **Shell commands are the exception to watch.** A command that names one of HAVEN's own ports is denied and one that names a host outside the scope waits for your approval, but the shell itself runs with your user rights and can hide an address. For the strongest protection, add an *ask* rule for `bash_exec` and keep Turbo off, because Turbo approves *ask* rules by itself.
 - **Approvals + Turbo.** Risky actions pause for approval by default; Turbo auto-approves in-scope *ask* rules while *deny* rules still block.
 - **Budgets + circuit breaker.** Per-task budgets and a multi-LLM circuit breaker keep a run from spiralling in cost or stalling on a dead provider.
 
@@ -143,8 +144,8 @@ State lives in an embedded **SQLite database in WAL mode** — tasks, the dual g
 
 - **Fixes prepare themselves.** Set a code folder or an SSH server, and HAVEN looks up the code behind every finding while the scan is still running. One fix can close several findings with the same cause.
 - **Only you change the code.** Every fix is a side-by-side red/green diff. Nothing is written until you confirm it, one click undoes it, and a proposal that no longer fits the file is prepared again.
-- **"Closed" needs proof.** *Test again* repeats the attack in the browser. A fix only counts as proven when the attack fails and the page still works; an application that is down or answers with errors gives "not certain".
-- **Scans you can compare.** Scan again and see what is new, what is still there, and what is no longer seen, on screen and in the reports. What you marked as "not a vulnerability" stays that way.
+- **"Closed" needs proof.** *Test again* repeats the attack on the running application, and HAVEN compares the requests that were really made with the proof. A fix only counts as proven when that attack was sent and fails, and the page still works; an application that is down or answers with errors, or a proof without an address, gives "not certain".
+- **Scans you can compare.** Scan again and see what is new, what is still there, and what is no longer seen, on screen and in the reports. What you marked as "not a vulnerability" stays that way when it is surely the same finding, and the card says in which scan you decided it.
 - **A scan that ends.** It stops when all goals are proven, when nothing is left to test, at the AI limit, or when you finish it, and it says which one it was.
 
 ### Assets and coverage

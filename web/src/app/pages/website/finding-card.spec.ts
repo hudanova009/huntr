@@ -183,6 +183,14 @@ describe('FindingCard', () => {
     expect(text()).not.toMatch(/Baru|Masih ada/);
   });
 
+  it('says in which scan a decision was made', () => {
+    expect(open({ status: 'false_positive', carried_from: 4 }).text()).toContain('Diputuskan di Scan #4');
+  });
+
+  it('does not name a scan for a decision made here', () => {
+    expect(open({ status: 'false_positive', carried_from: null }).text()).not.toContain('Diputuskan');
+  });
+
   it('shows how far a retest is and what it proved', () => {
     const show = (over: Partial<FindingPatchRecord>) => {
       patches = [patch({ status: 'applied', ...over })];

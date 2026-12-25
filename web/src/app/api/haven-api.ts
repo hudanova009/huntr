@@ -133,6 +133,8 @@ export interface FindingRecord {
   proof_basis: string;
   status: string;
   verification_status: string;
+  /** The earlier scan its status was taken over from; null once decided here. */
+  carried_from?: number | null;
   summary: string;
   poc: string;
   measured_impact: string;

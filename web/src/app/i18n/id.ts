@@ -305,6 +305,7 @@ export const id = {
     functional: 'Fungsional',
     unverified: 'Belum diverifikasi',
     compared: { new: 'Baru', still: 'Masih ada' },
+    decidedIn: (scan: number) => `Diputuskan di Scan #${scan}`,
     gone: 'Tidak muncul lagi',
     goneText: (scan: number) => `Ditemukan di Scan #${scan}, tetapi tidak di scan ini. Ini bukan bukti sudah diperbaiki.`,
     showAside: (n: number) => `Tampilkan yang diabaikan (${n})`,

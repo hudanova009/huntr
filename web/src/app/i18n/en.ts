@@ -308,6 +308,7 @@ export const en: Dict = {
     functional: 'Functional',
     unverified: 'Not verified yet',
     compared: { new: 'New', still: 'Still there' },
+    decidedIn: (scan: number) => `Decided in Scan #${scan}`,
     gone: 'No longer seen',
     goneText: (scan) => `Found in Scan #${scan}, but not in this one. This is no proof that it was fixed.`,
     showAside: (n) => `Show ignored ones (${n})`,

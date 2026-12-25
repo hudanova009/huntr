@@ -71,7 +71,7 @@ pub struct Engine {
     pub(super) db: Database,
     pub(super) llm: LlmPool,
     interceptor: Interceptor,
-    traffic: TrafficManager,
+    pub(super) traffic: TrafficManager,
     pub(super) egress: EgressGovernor,
     oob: OobStore,
     pub(super) browser: BrowserClient,

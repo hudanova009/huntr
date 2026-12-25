@@ -34,6 +34,8 @@ export class Progress {
   protected readonly stages = computed(() => scanStages(this.t(), this.store.scan()!));
   protected readonly canContinue = computed(() => canResume(this.store.scan()!));
   protected readonly canFinish = computed(() => ['running', 'paused'].includes(this.store.scan()!.status));
+  /** Both would use the test browser at once. */
+  protected readonly waits = computed(() => !this.active() && this.store.busy());
   protected readonly ended = computed(() => endReason(this.t(), this.store.scan()!));
   protected readonly fixesPaused = computed(() => fixesPaused(this.store.scan()!));
   protected readonly sending = signal(false);

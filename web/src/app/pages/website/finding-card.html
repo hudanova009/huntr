@@ -9,6 +9,9 @@
           <span class="pill {{ label }}">{{ t().findings.compared[label] }}</span>
         }
         <span class="state" [class.done]="f.status === 'fixed'">{{ findingStatus(t(), f.status) }}</span>
+        @if (f.carried_from; as scan) {
+          <span class="state">{{ t().findings.decidedIn(scan) }}</span>
+        }
         @if (f.verification_status === 'unverified' && !closed()) {
           <span class="pill warn">{{ t().findings.unverified }}</span>
         }

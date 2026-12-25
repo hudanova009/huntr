@@ -86,6 +86,7 @@ function attachNetworkListener(page, state) {
         state.network.push({
           method: req.method(),
           url: req.url(),
+          body: req.postData(), // may hold a password: only for /requests
           status: resp.status(),
           resource_type: rt,
           at: new Date().toISOString(),
@@ -213,7 +214,7 @@ function serializeState(st) {
     takeover: st.takeover,
     headed: Boolean(st.headed),
     actions: st.actions,
-    network: st.network.slice(-30),
+    network: st.network.slice(-30).map(({ body, ...shown }) => shown),
     screenshot_b64: st.screenshotB64,
   };
 }

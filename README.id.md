@@ -136,6 +136,7 @@ Status tersimpan di **database SQLite mode WAL** tertanam — task, graf ganda, 
 ### Kendali tanpa memperlambat
 
 - **Scope lock.** Worker hanya boleh menyentuh host dan port di dalam scope yang diizinkan; selebihnya ditolak di interceptor.
+- **Perintah shell perlu perhatian khusus.** Perintah yang menyebut port milik HAVEN sendiri ditolak dan yang menyebut host di luar scope menunggu persetujuan Anda, tetapi shell-nya berjalan dengan hak pengguna Anda dan bisa menyembunyikan alamat. Untuk perlindungan terkuat, tambahkan aturan *tanya* untuk `bash_exec` dan biarkan Turbo mati, karena Turbo menyetujui sendiri aturan *tanya*.
 - **Persetujuan + Turbo.** Aksi berisiko berhenti untuk persetujuan secara bawaan; Turbo menyetujui otomatis aturan *tanya* yang dalam scope, sementara aturan *tolak* tetap memblokir.
 - **Budget + circuit breaker.** Budget per-task dan circuit breaker multi-LLM menjaga sebuah run agar tak membengkak biaya atau macet pada penyedia yang mati.
 
@@ -143,8 +144,8 @@ Status tersimpan di **database SQLite mode WAL** tertanam — task, graf ganda, 
 
 - **Perbaikan disiapkan sendiri.** Atur folder kode atau server SSH, lalu HAVEN mencari kode penyebab setiap temuan selagi scan masih berjalan. Satu perbaikan bisa menutup beberapa temuan yang sebabnya sama.
 - **Hanya Anda yang mengubah kode.** Setiap perbaikan tampil sebagai diff merah/hijau berdampingan. Tidak ada yang ditulis sebelum Anda konfirmasi, satu klik membatalkannya, dan usulan yang tidak cocok lagi dengan filenya disiapkan ulang.
-- **"Sudah tertutup" harus terbukti.** *Uji ulang* mengulang serangannya di browser. Perbaikan baru dianggap terbukti bila serangannya gagal dan halamannya tetap berfungsi; aplikasi yang mati atau menjawab error menghasilkan "Tidak pasti".
-- **Scan yang bisa dibandingkan.** Scan ulang lalu lihat mana yang baru, masih ada, dan tidak muncul lagi, di layar maupun di laporan. Yang sudah Anda tandai "Bukan celah" tetap begitu.
+- **"Sudah tertutup" harus terbukti.** *Uji ulang* mengulang serangannya pada aplikasi yang berjalan, lalu HAVEN mencocokkan permintaan yang benar-benar dikirim dengan buktinya. Perbaikan baru dianggap terbukti bila serangan itu dikirim dan gagal, dan halamannya tetap berfungsi; aplikasi yang mati atau menjawab error, atau bukti tanpa alamat, menghasilkan "Tidak pasti".
+- **Scan yang bisa dibandingkan.** Scan ulang lalu lihat mana yang baru, masih ada, dan tidak muncul lagi, di layar maupun di laporan. Yang sudah Anda tandai "Bukan celah" tetap begitu bila temuannya pasti sama, dan kartunya menyebut di scan mana Anda memutuskannya.
 - **Scan yang benar-benar selesai.** Scan berhenti saat semua tujuan terbukti, saat tidak ada lagi yang bisa diuji, saat batas pemakaian AI habis, atau saat Anda menyelesaikannya, dan sebabnya ditampilkan.
 
 ### Aset dan cakupan

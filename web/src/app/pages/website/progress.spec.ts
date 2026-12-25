@@ -160,11 +160,22 @@ describe('Progress', () => {
     expect(open({}).buttons()).not.toContain('Selesaikan scan');
   });
 
+  it('cannot finish a paused scan while another one runs', () => {
+    const { el } = open({ status: 'paused' }, [], [], [{ id: 9, status: 'running' }]);
+    const finish = [...el.querySelectorAll('button')].find((b) => textOf(b) === 'Selesaikan scan')!;
+    expect([finish.disabled, finish.title]).toEqual([true, 'Tunggu sampai scan yang berjalan selesai.']);
+  });
+
+  it('says why a scan ended', () => {
+    const { el } = open({ status: 'achieved', verification_status: 'done', end_reason: 'owner' });
+    expect(textOf(el.querySelector('.status .between')!)).toMatch(/^Selesai · \S/);
+  });
+
   it('counts prepared fixes apart from the search, and pauses only them', () => {
     const fixes = { total: 5, ready: 2, failed: 1, pending: 2, retesting: 0 };
     const { api, fixture, el, text } = open({ progress: { percent: 100 }, fixes });
     expect(textOf(el.querySelector('.fixes')!)).toContain('Perbaikan disiapkan 2 dari 5');
-    expect(textOf(el.querySelector('.fixes')!)).toContain('1 gagal');
+    expect(textOf(el.querySelector('.fixes')!)).toContain('2 dari 5 · 1 gagal');
     expect(textOf(el.querySelector('.percent')!)).toBe('100%');
     api.getWebsite.mockReturnValue(of({ website: site(), scans: [scan({ fixes, fixes_paused: true })] }));
     press(fixture, 'Jeda perbaikan');

@@ -12,6 +12,7 @@ mod llm;
 mod localfs;
 mod oob;
 mod patching;
+mod poc;
 mod report;
 mod security;
 mod server;

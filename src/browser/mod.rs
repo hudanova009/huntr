@@ -1,3 +1,4 @@
+use crate::poc::Sent;
 use crate::security::intercept::own_ports;
 use crate::tr;
 use anyhow::{anyhow, Result};
@@ -220,8 +221,8 @@ impl BrowserClient {
             .await
     }
 
-    /// The pages and data a scan's browser asked for since `start`: status and address.
-    pub async fn requests_since(&self, task_id: i64, start: DateTime<Utc>) -> Vec<(u16, String)> {
+    /// The pages and data a scan's browser asked for since `start`.
+    pub async fn requests_since(&self, task_id: i64, start: DateTime<Utc>) -> Vec<Sent> {
         let address = format!("{}/requests?task_id={}", self.base_url, task_id);
         let reply = match self.client.get(address).timeout(Duration::from_secs(5)).send().await {
             Ok(reply) => reply.json::<Value>().await.unwrap_or_default(),
@@ -230,7 +231,14 @@ impl BrowserClient {
         let list = reply["requests"].as_array().cloned().unwrap_or_default();
         list.iter()
             .filter(|r| r["at"].as_str().and_then(|at| at.parse::<DateTime<Utc>>().ok()).is_some_and(|at| at >= start))
-            .filter_map(|r| Some((r["status"].as_u64()? as u16, r["url"].as_str()?.to_string())))
+            .filter_map(|r| {
+                Some(Sent {
+                    status: r["status"].as_u64()? as u16,
+                    method: r["method"].as_str()?.to_string(),
+                    url: r["url"].as_str()?.to_string(),
+                    body: r["body"].as_str().map(str::to_string),
+                })
+            })
             .collect()
     }
 
@@ -273,5 +281,22 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn requests_come_with_method_and_body() {
+        use axum::{routing::get, Json, Router};
+        let seen = json!({"requests": [
+            {"method": "GET", "url": "http://a.id/old", "status": 200, "at": "2026-01-01T00:00:00Z", "body": null},
+            {"method": "POST", "url": "http://a.id/login", "status": 302, "at": "2026-01-03T00:00:00Z", "body": "user=a"},
+            {"method": "GET", "url": "http://a.id/", "status": 200, "at": "2026-01-03T00:00:00Z", "body": null},
+        ]});
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move { axum::serve(listener, Router::new().route("/requests", get(move || async move { Json(seen) }))).await });
+        let browser = BrowserClient::new(port, PathBuf::new()).unwrap();
+        let since = browser.requests_since(1, "2026-01-02T00:00:00Z".parse().unwrap()).await;
+        let seen: Vec<_> = since.iter().map(|s| (s.status, s.method.as_str(), s.url.as_str(), s.body.as_deref())).collect();
+        assert_eq!(seen, [(302, "POST", "http://a.id/login", Some("user=a")), (200, "GET", "http://a.id/", None)]);
     }
 }

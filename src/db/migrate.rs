@@ -109,8 +109,8 @@ fn upgrade(conn: &Connection, version: i64) -> Result<()> {
     Ok(())
 }
 
-/// v2: why a scan ended, whether its queue of fixes is paused, and which
-/// proposals no longer fit the code, and the last retest of a fix.
+/// v2: why a scan ended, whether its queue of fixes is paused, which proposals no
+/// longer fit the code, the last retest of a fix, and where a decision came from.
 fn to_v2(conn: &Connection) -> Result<()> {
     if !column_exists(conn, "explorations", "end_reason")? {
         conn.execute_batch("ALTER TABLE explorations ADD COLUMN end_reason TEXT NOT NULL DEFAULT '';")?;
@@ -123,6 +123,9 @@ fn to_v2(conn: &Connection) -> Result<()> {
     }
     if !column_exists(conn, "finding_patches", "retest_state")? {
         conn.execute_batch("ALTER TABLE finding_patches ADD COLUMN retest_state TEXT NOT NULL DEFAULT '';")?;
+    }
+    if !column_exists(conn, "findings", "carried_from")? {
+        conn.execute_batch("ALTER TABLE findings ADD COLUMN carried_from INTEGER;")?;
     }
     Ok(())
 }

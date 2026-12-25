@@ -2,81 +2,10 @@
 //! AI gave it.
 
 use crate::db::{Database, FindingRecord, TaskRecord};
+use crate::poc::{input_names, poc_request};
 use anyhow::Result;
-use regex::Regex;
 use serde::Serialize;
-use std::collections::{BTreeMap, BTreeSet, HashSet};
-use std::sync::LazyLock;
-
-static REQUEST_LINE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\b(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+(https?://\S+|/\S*)").unwrap());
-static ADDRESS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"https?://[^\s'"`<>)\]]+"#).unwrap());
-static CURL_METHOD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:-X|--request)[\s=]*([A-Z]+)").unwrap());
-static CURL_BODY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s(?:-d|--data\S*|-F|--form)\s").unwrap());
-
-static HEADER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^[A-Za-z-]+: .*$").unwrap());
-static BODY_NAME: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(?m)(?:^|[&'"])([A-Za-z_][\w.\[\]-]*)=|"([A-Za-z_][\w.-]*)"\s*:"#).unwrap()
-});
-
-/// Method, address, and the text around them.
-fn split_request(poc: &str) -> Option<(String, &str, String)> {
-    if let Some(m) = REQUEST_LINE.captures(poc) {
-        let address = m.get(2)?;
-        return Some((m[1].to_string(), address.as_str(), poc[address.end()..].to_string()));
-    }
-    let address = ADDRESS.find(poc)?;
-    let method = match CURL_METHOD.captures(poc) {
-        Some(m) => m[1].to_string(),
-        None if CURL_BODY.is_match(poc) => "POST".into(),
-        None => "GET".into(),
-    };
-    Some((method, address.as_str(), format!("{} {}", &poc[..address.start()], &poc[address.end()..])))
-}
-
-/// The request a PoC sends: its method and its path as `clean_path` writes it.
-pub fn poc_request(poc: &str) -> Option<(String, String)> {
-    split_request(poc).map(|(method, address, _)| (method, clean_path(address)))
-}
-
-/// The names of the inputs a PoC sends, in its query and in its body.
-fn input_names(poc: &str) -> BTreeSet<String> {
-    let Some((method, address, rest)) = split_request(poc) else {
-        return BTreeSet::new();
-    };
-    let query = address.split_once('?').map_or("", |(_, q)| q);
-    let mut names: BTreeSet<String> = query
-        .split('&')
-        .filter_map(|pair| pair.split('=').next())
-        .filter(|name| name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_'))
-        .map(str::to_lowercase)
-        .collect();
-    if !matches!(method.as_str(), "GET" | "HEAD") {
-        let body = HEADER.replace_all(&rest, "");
-        names.extend(BODY_NAME.captures_iter(&body).filter_map(|m| Some(m.get(1).or(m.get(2))?.as_str().to_lowercase())));
-    }
-    names
-}
-
-/// The path of an address, the same for every record, payload and spelling:
-/// without host and query, numbers as `{n}`, and cut where it climbs out of a folder.
-pub fn clean_path(address: &str) -> String {
-    let after_host = match address.split_once("://") {
-        Some((_, rest)) => rest.find(['/', '?', '#']).map_or("", |at| &rest[at..]),
-        None => address,
-    };
-    let path = after_host.split(['?', '#']).next().unwrap_or_default();
-    let path = path.trim_end_matches(['.', ',', ';', ':', ')', '"', '\'', '`']);
-    let mut clean = String::new();
-    for part in path.split('/').filter(|p| !p.is_empty()) {
-        if part.to_lowercase().replace("%2e", ".").starts_with("..") {
-            break;
-        }
-        clean.push('/');
-        clean.push_str(if part.bytes().all(|b| b.is_ascii_digit()) { "{n}" } else { part });
-    }
-    if clean.is_empty() { "/".into() } else { clean }
-}
+use std::collections::{BTreeMap, HashSet};
 
 /// Kinds of holes: the phrases and the single words that name them. The first match counts.
 const GROUPS: [(&str, &[&str], &[&str]); 11] = [
@@ -142,9 +71,12 @@ pub fn compare(before: &[FindingRecord], now: &[FindingRecord]) -> Comparison {
             found.is_none()
         });
     }
-    let here: HashSet<String> = now.iter().filter_map(finding_key).collect();
     result.new = left.iter().map(|f| f.id).collect();
-    result.gone = before.iter().filter(|f| finding_key(f).is_none_or(|k| !here.contains(&k))).map(|f| f.id).collect();
+    // The same hole can be reported twice in one scan and once in the next.
+    let here = |f: &FindingRecord| Some((finding_key(f)?, input_names(&f.poc)));
+    let found: HashSet<_> = now.iter().filter_map(here).collect();
+    let paired: HashSet<i64> = result.still.iter().map(|(_, old)| *old).collect();
+    result.gone = before.iter().filter(|f| !paired.contains(&f.id) && here(f).is_none_or(|h| !found.contains(&h))).map(|f| f.id).collect();
     result.still.sort_unstable();
     result
 }
@@ -184,6 +116,24 @@ pub fn compare_with_previous(db: &Database, scan: &TaskRecord) -> Result<ScanCom
     })
 }
 
+/// Whether a match of `earlier_matches` is surely the same hole. One address can have
+/// several faults of a broad kind, so there the names must be alike too.
+fn is_surely_same(a: &FindingRecord, b: &FindingRecord) -> bool {
+    const PRECISE: [&str; 6] = ["xss", "ssrf", "csrf", "sqli", "rce", "path"];
+    let precise = a.finding_type != "fungsional" && PRECISE.contains(&vuln_group(&a.vuln_class, &a.name));
+    precise || alike(&a.name, &b.name)
+}
+
+/// Whether two names share at least half of their words.
+fn alike(a: &str, b: &str) -> bool {
+    let words = |name: &str| {
+        let name = name.to_lowercase();
+        name.split(|c: char| !c.is_alphanumeric()).filter(|w| w.chars().count() > 2).map(str::to_string).collect::<HashSet<_>>()
+    };
+    let (a, b) = (words(a), words(b));
+    2 * a.intersection(&b).count() >= a.union(&b).count()
+}
+
 /// The same finding, with the same inputs, in earlier scans of the website; newest first.
 pub fn earlier_matches(db: &Database, finding: &FindingRecord) -> Result<Vec<FindingRecord>> {
     let Some(key) = finding_key(finding) else {
@@ -200,11 +150,13 @@ pub fn earlier_matches(db: &Database, finding: &FindingRecord) -> Result<Vec<Fin
     Ok(found)
 }
 
-/// What the owner decided about a finding in an earlier scan also holds now.
+/// What the owner decided about a finding in an earlier scan also holds now, and
+/// the finding says where it was decided. In doubt the owner decides again: a hole
+/// that is hidden by mistake is worse.
 pub fn carry_judgement(db: &Database, finding: &FindingRecord) -> Result<()> {
     let earlier = earlier_matches(db, finding)?;
-    if let Some(judged) = earlier.first().filter(|f| is_dismissed(f)) {
-        db.update_finding_status(finding.id, &judged.status, None)?;
+    if let Some(judged) = earlier.iter().find(|f| is_surely_same(f, finding)).filter(|f| is_dismissed(f)) {
+        db.carry_finding_status(finding.id, &judged.status, judged.carried_from.unwrap_or(judged.exploration_id))?;
     }
     Ok(())
 }
@@ -217,26 +169,6 @@ pub fn is_dismissed(f: &FindingRecord) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn poc_names_a_method_and_a_path() {
-        for (poc, method, path) in [
-            ("GET /search?query=1'%20OR%20'1'='1 HTTP/1.1\nHost: 127.0.0.1:3000", "GET", "/search"),
-            ("GET http://h:1/search/?q=x", "GET", "/search"),
-            ("1. Login as staff\n2. Send POST /api/users/15/role with {\"role\":\"admin\"}", "POST", "/api/users/{n}/role"),
-            ("curl -s 'https://a.id/laporan?id=1 UNION SELECT 1'", "GET", "/laporan"),
-            ("curl http://a.id/login -d 'user=x'", "POST", "/login"),
-            ("curl -X DELETE \"http://a.id/api/laporan/7\".", "DELETE", "/api/laporan/{n}"),
-            ("Open http://a.id, then type the payload.", "GET", "/"),
-            ("GET /files/../../etc/passwd HTTP/1.1", "GET", "/files"),
-            ("GET /files/..%2f..%2fetc/passwd HTTP/1.1", "GET", "/files"),
-        ] {
-            assert_eq!(poc_request(poc), Some((method.to_string(), path.to_string())), "{poc}");
-        }
-        for poc in ["", "Log in as admin and press approve", "Content-Type: text/html", "please get /etc"] {
-            assert_eq!(poc_request(poc), None, "{poc}");
-        }
-    }
 
     fn finding(id: i64, name: &str, class: &str, poc: &str) -> FindingRecord {
         let db = Database::open_in_memory(crate::crypto::SecretBox::from_bytes([3u8; 32])).unwrap();
@@ -303,22 +235,16 @@ mod tests {
             Comparison { new: vec![], still: vec![(10, 1)], gone: vec![3] },
             "the second old one is not gone: the same hole is still there"
         );
+        assert_eq!(
+            compare(&[at(1, q), at(2, "GET /search?sort=1")], &[at(10, q)]),
+            Comparison { new: vec![], still: vec![(10, 1)], gone: vec![2] },
+            "another input is another hole"
+        );
         // The same parameter first; what is left over is new.
         assert_eq!(
             compare(&[at(1, q)], &[at(10, "GET /search?sort=1"), at(11, q)]),
             Comparison { new: vec![10], still: vec![(11, 1)], gone: vec![] }
         );
-    }
-
-    #[test]
-    fn input_names_come_from_the_query_and_the_body() {
-        let names = |poc: &str| input_names(poc).into_iter().collect::<Vec<_>>().join(",");
-        assert_eq!(names("GET /search?Q=' OR 1=1&page=2 HTTP/1.1\nCookie: sid=1"), "q");
-        assert_eq!(names("GET /search?q=1&page=2 HTTP/1.1"), "page,q");
-        assert_eq!(names("POST /login HTTP/1.1\nHost: a\nCookie: sid=1\n\nuser=admin' OR 1=1--&pass=x"), "pass,user");
-        assert_eq!(names("Send POST /api/users/15/role with {\"role\": \"admin\"}"), "role");
-        assert_eq!(names("curl http://a.id/login -d 'user=x'"), "user");
-        assert_eq!(names("press approve"), "");
     }
 
     /// Scans of one website: (kind, status, verification).
@@ -356,5 +282,45 @@ mod tests {
         let (db, ids) = scans(&[("quick", "achieved", "done"), ("full", "running", "pending")]);
         assert!(db.comparison_base(ids[0]).unwrap().is_none());
         assert!(db.comparison_base(ids[1]).unwrap().is_none());
+    }
+
+    /// A decision carries over only when it is surely about the same thing.
+    #[test]
+    fn decisions_stay_with_their_finding() {
+        let carried = |kind: &str, class: &str, old: (&str, &str), new: (&str, &str)| {
+            let (db, ids) = scans(&[("quick", "achieved", "done"), ("quick", "running", "pending")]);
+            let make = |scan, (name, poc): (&str, &str)| {
+                if kind == "fungsional" {
+                    db.create_functional_bug(scan, None, name, "s", poc, "", "", "High").unwrap()
+                } else {
+                    db.create_finding(scan, None, name, class, "High", "high", "executed-live", "s", poc, "", "").unwrap()
+                }
+            };
+            db.update_finding_status(make(ids[0], old).id, "false_positive", None).unwrap();
+            let found = make(ids[1], new);
+            carry_judgement(&db, &found).unwrap();
+            let after = db.get_finding(found.id).unwrap().unwrap();
+            let from = |f: &FindingRecord| serde_json::to_value(f).unwrap()["carried_from"].as_i64();
+            assert_eq!(from(&after), (after.status == "false_positive").then_some(ids[0]), "the owner sees where it was decided");
+            db.update_finding_status(found.id, "open", None).unwrap();
+            assert_eq!(from(&db.get_finding(found.id).unwrap().unwrap()), None, "now it was decided here");
+            after.status == "false_positive"
+        };
+        for (kind, class, old, new) in [
+            ("fungsional", "", ("Empty title is accepted", "POST /reports\n{\"title\": \"\"}"), ("Report is saved twice", "POST /reports\n{\"title\": \"a\"}")),
+            ("keamanan", "access", ("IDOR: staff reads reports of colleagues", "GET /api/reports/7"), ("Reports readable without login", "GET /api/reports/7")),
+            ("keamanan", "access", ("Staff sees the user list", "POST /login {\"u\":\"staf\"}\nGET /api/users"), ("Staff sees the user list", "POST /login {\"u\":\"staf\"}\nDELETE /api/reports/7")),
+            ("keamanan", "Security Misconfiguration", ("Missing CSP header", "GET /"), ("CORS allows every origin", "GET /")),
+            ("keamanan", "", ("Open redirect", "GET /go?next=//evil"), ("Mass assignment", "GET /go?next=1")),
+        ] {
+            assert!(!carried(kind, class, old, new), "{old:?} / {new:?}");
+        }
+        for (kind, class, old, new) in [
+            ("keamanan", "sqli", ("SQL injection in search", "GET /search?q='"), ("Pencarian bisa disuntik", "GET /search?q=1")),
+            ("keamanan", "Security Misconfiguration", ("Missing CSP header", "GET /"), ("CSP header missing", "GET /")),
+            ("fungsional", "", ("Empty title is accepted", "POST /reports\n{\"title\": \"\"}"), ("Empty title accepted", "POST /reports\n{\"title\": \"\"}")),
+        ] {
+            assert!(carried(kind, class, old, new), "{old:?} / {new:?}");
+        }
     }
 }

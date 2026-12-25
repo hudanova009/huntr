@@ -602,6 +602,9 @@ pub struct FindingRecord {
     pub report_md: String,
     #[serde(default)]
     pub finding_type: String,
+    /// The scan whose decision about it was taken over; none once decided here.
+    #[serde(default)]
+    pub carried_from: Option<i64>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -1591,8 +1594,7 @@ impl Database {
     pub fn get_finding(&self, id: i64) -> Result<Option<FindingRecord>> {
         let conn = self.conn.lock().unwrap();
         conn.query_row(
-            "SELECT id, exploration_id, node_id, name, vuln_class, severity, confidence, proof_basis, status, verification_status, summary, poc, measured_impact, remediation, report_md, created_at, updated_at, finding_type
-             FROM findings WHERE id=?1",
+            &format!("SELECT {FINDING_COLS} FROM findings WHERE id=?1"),
             params![id],
             map_finding,
         )
@@ -1604,18 +1606,12 @@ impl Database {
         let conn = self.conn.lock().unwrap();
         let mut out = Vec::new();
         if let Some(eid) = exploration_id {
-            let mut stmt = conn.prepare(
-                "SELECT id, exploration_id, node_id, name, vuln_class, severity, confidence, proof_basis, status, verification_status, summary, poc, measured_impact, remediation, report_md, created_at, updated_at, finding_type
-                 FROM findings WHERE exploration_id=?1 ORDER BY id DESC",
-            )?;
+            let mut stmt = conn.prepare(&format!("SELECT {FINDING_COLS} FROM findings WHERE exploration_id=?1 ORDER BY id DESC"))?;
             for r in stmt.query_map(params![eid], map_finding)? {
                 out.push(r?);
             }
         } else {
-            let mut stmt = conn.prepare(
-                "SELECT id, exploration_id, node_id, name, vuln_class, severity, confidence, proof_basis, status, verification_status, summary, poc, measured_impact, remediation, report_md, created_at, updated_at, finding_type
-                 FROM findings ORDER BY id DESC",
-            )?;
+            let mut stmt = conn.prepare(&format!("SELECT {FINDING_COLS} FROM findings ORDER BY id DESC"))?;
             for r in stmt.query_map([], map_finding)? {
                 out.push(r?);
             }
@@ -1628,15 +1624,24 @@ impl Database {
         let conn = self.conn.lock().unwrap();
         if let Some(v) = verification_status {
             conn.execute(
-                "UPDATE findings SET status=?1, verification_status=?2, updated_at=?3 WHERE id=?4",
+                "UPDATE findings SET status=?1, verification_status=?2, updated_at=?3, carried_from=NULL WHERE id=?4",
                 params![status, v, now, id],
             )?;
         } else {
             conn.execute(
-                "UPDATE findings SET status=?1, updated_at=?2 WHERE id=?3",
+                "UPDATE findings SET status=?1, updated_at=?2, carried_from=NULL WHERE id=?3",
                 params![status, now, id],
             )?;
         }
+        Ok(())
+    }
+
+    /// Take over what was decided about the same finding in an earlier scan.
+    pub fn carry_finding_status(&self, id: i64, status: &str, from_scan: i64) -> Result<()> {
+        self.conn.lock().unwrap().execute(
+            "UPDATE findings SET status=?1, updated_at=?2, carried_from=?3 WHERE id=?4",
+            params![status, Utc::now().to_rfc3339(), from_scan, id],
+        )?;
         Ok(())
     }
 
@@ -2703,6 +2708,9 @@ fn map_asset(r: &rusqlite::Row<'_>) -> rusqlite::Result<AssetRecord> {
     })
 }
 
+const FINDING_COLS: &str = "id, exploration_id, node_id, name, vuln_class, severity, confidence, proof_basis, status, verification_status,
+    summary, poc, measured_impact, remediation, report_md, created_at, updated_at, finding_type, carried_from";
+
 fn map_finding(r: &rusqlite::Row<'_>) -> rusqlite::Result<FindingRecord> {
     Ok(FindingRecord {
         id: r.get(0)?,
@@ -2721,6 +2729,7 @@ fn map_finding(r: &rusqlite::Row<'_>) -> rusqlite::Result<FindingRecord> {
         remediation: r.get(13)?,
         report_md: r.get(14)?,
         finding_type: r.get(17)?,
+        carried_from: r.get(18)?,
         created_at: r.get(15)?,
         updated_at: r.get(16)?,
     })

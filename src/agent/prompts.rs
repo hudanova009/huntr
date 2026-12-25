@@ -48,7 +48,7 @@ pub const RETEST_PROMPT: &str = r#"You are HAVEN's Retest Agent. A programmer ch
 
 Discipline:
 1. If a PoC needs a login, call `list_task_credentials` and use only `credential_id` (`browser_fill` or `auth_login`). Never request, type, or echo raw passwords.
-2. Repeat every PoC on its own address exactly as written. If it fails, try at most two close variants of the same payload on the same parameter (other quoting or encoding).
+2. Repeat every PoC exactly as written: every request of it, with the same method, address, parameter names and payload. If it fails, try at most two close variants of the same payload on the same parameter (other quoting or encoding). HAVEN compares your requests with the PoC; an attack you did not send counts as not tested.
 3. Then use the same page the normal way, as a legitimate user with harmless input, and look at whether it still gives a useful answer.
 4. Judge from the answers you received in this test, never from the description of the fix and never from a status code alone.
 5. Call `report_retest` once:
