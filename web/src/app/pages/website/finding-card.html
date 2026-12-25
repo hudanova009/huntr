@@ -5,6 +5,9 @@
       <div class="tags">
         <span class="state">#{{ f.id }}</span>
         <span class="pill {{ f.severity.toLowerCase() }}">{{ severity(t(), f.severity) }}</span>
+        @if (compared(); as label) {
+          <span class="pill {{ label }}">{{ t().findings.compared[label] }}</span>
+        }
         <span class="state" [class.done]="f.status === 'fixed'">{{ findingStatus(t(), f.status) }}</span>
         @if (f.verification_status === 'unverified' && !closed()) {
           <span class="pill warn">{{ t().findings.unverified }}</span>
@@ -94,27 +97,45 @@
             <p>{{ p.root_cause }}</p>
           }
           @if (alsoCloses(); as others) {
-            <p class="muted">{{ t().fix.alsoCloses(others) }} {{ fix()?.note }}</p>
+            <p class="muted">{{ t().fix.alsoCloses(others) }} {{ sharedBecause() }}</p>
           }
           @if (p.status === 'rejected') {
             <p class="muted">{{ t().fix.rejected }}</p>
           } @else {
             <app-diff-view [patch]="p" />
           }
-          @if (inCode()) {
-            <p class="notice ok"><app-icon name="check" /> {{ t().fix.restart }}</p>
+          @if (testing()) {
+            <p class="busy" role="status"><span class="spinner"></span> {{ t().fix.testing }}</p>
+          } @else if (inCode()) {
+            @if (retested(); as r) {
+              <p class="notice retest {{ r.tone }}" role="status">
+                <app-icon [name]="r.icon" /> <span><b>{{ r.label }}.</b> {{ p.retest_result }}</span>
+              </p>
+            }
+            @if (!retested() || p.retest_state === 'unsure') {
+              <p class="notice ok"><app-icon name="check" /> {{ t().fix.restart }}</p>
+            }
           }
-          @if (p.retest_result) {
-            <p class="muted">{{ t().fix.lastRetest }} {{ p.retest_result }}</p>
-          }
+        } @else if (restartOnly()) {
+          <p class="notice warn"><app-icon name="refresh" /> {{ t().fix.alreadyInCode }}</p>
         }
 
-        @if (failure(); as message) {
+        @if (newer() && !inCode()) {
+          <p class="notice warn">
+            <app-icon name="history" />
+            <span>
+              {{ t().fix.oldScan }}
+              <a [routerLink]="['/website', scan().website_id, 'scan', newer()!.id, 'temuan']">{{ t().fix.openNewest }}</a>
+            </span>
+          </p>
+        } @else if (failure(); as message) {
           <p class="notice bad" role="alert"><app-icon name="alert" /> {{ message }}</p>
         }
 
         <div class="row">
-          @if (patch() && waiting()) {
+          @if (newer() && !inCode()) {
+            <!-- only the newest scan can change the code -->
+          } @else if (patch() && waiting()) {
             <button type="button" class="confirm" [disabled]="!!doing()" (click)="apply(patch()!)">
               @if (doing() === 'apply') {
                 <span class="spinner"></span>
@@ -130,7 +151,7 @@
               <button type="button" class="secondary" [disabled]="!!doing()" (click)="prepare()"><app-icon name="sparkles" [size]="16" /> {{ t().fix.another }}</button>
             }
           } @else if (patch() && inCode()) {
-            <button type="button" class="secondary" [disabled]="!!doing()" (click)="retest(patch()!)">
+            <button type="button" class="secondary" [disabled]="!!doing() || testing()" (click)="retest(patch()!)">
               @if (doing() === 'retest') {
                 <span class="spinner"></span>
               } @else {
@@ -146,7 +167,7 @@
             </p>
           } @else if (loaded()) {
             <button type="button" class="secondary" [disabled]="!!doing()" (click)="prepare()">
-              <app-icon name="sparkles" [size]="16" /> {{ fix()?.state === 'failed' ? t().common.retry : t().fix.prepare }}
+              <app-icon name="sparkles" [size]="16" /> {{ fix()?.state === 'failed' ? t().common.retry : restartOnly() ? t().fix.another : t().fix.prepare }}
             </button>
           }
         </div>

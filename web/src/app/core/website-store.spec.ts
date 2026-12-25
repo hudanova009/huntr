@@ -28,6 +28,16 @@ describe('WebsiteStore', () => {
     expect(store.scan()?.id).toBe(4);
   });
 
+  it('knows whether the chosen scan was followed by another', () => {
+    answer = data(scan({ id: 9, status: 'open' }), scan({ id: 7 }), scan({ id: 5 }), scan({ id: 4 }));
+    store.open(1);
+    const newer = (id: number) => {
+      store.selectScan(id);
+      return store.newer()?.id;
+    };
+    expect([4, 7, 9].map(newer)).toEqual([7, undefined, undefined]);
+  });
+
   it('does not show a scan of another website', () => {
     answer = data(scan({ id: 1 }));
     store.open(1);

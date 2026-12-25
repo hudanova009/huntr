@@ -1,11 +1,11 @@
 //! Recognises the same finding in two scans by where it is, not by the name the
 //! AI gave it.
 
-use crate::db::{Database, FindingRecord};
+use crate::db::{Database, FindingRecord, TaskRecord};
 use anyhow::Result;
 use regex::Regex;
 use serde::Serialize;
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::LazyLock;
 
 static REQUEST_LINE: LazyLock<Regex> =
@@ -147,6 +147,41 @@ pub fn compare(before: &[FindingRecord], now: &[FindingRecord]) -> Comparison {
     result.gone = before.iter().filter(|f| finding_key(f).is_none_or(|k| !here.contains(&k))).map(|f| f.id).collect();
     result.still.sort_unstable();
     result
+}
+
+#[derive(Debug, Serialize)]
+pub struct BaseScan {
+    pub id: i64,
+    pub created_at: String,
+}
+
+/// A scan next to the finished one of the same kind before it.
+#[derive(Debug, Default, Serialize)]
+pub struct ScanComparison {
+    pub base: Option<BaseScan>,
+    /// Only then can anything count as no longer seen.
+    pub finished: bool,
+    /// "new" or "still", by finding id; empty without a base.
+    pub labels: BTreeMap<i64, &'static str>,
+    /// Findings of the base that are no longer seen, without those the owner dismissed.
+    pub gone: Vec<FindingRecord>,
+}
+
+pub fn compare_with_previous(db: &Database, scan: &TaskRecord) -> Result<ScanComparison> {
+    let finished = scan.status == "achieved" && matches!(scan.verification_status.as_str(), "done" | "skipped");
+    let Some(base) = db.comparison_base(scan.id)? else {
+        return Ok(ScanComparison { finished, ..Default::default() });
+    };
+    let mut gone = db.list_findings(Some(base.id))?;
+    let found = compare(&gone, &db.list_findings(Some(scan.id))?);
+    gone.retain(|f| finished && found.gone.contains(&f.id) && !is_dismissed(f));
+    let still = found.still.iter().map(|(now, _)| (*now, "still"));
+    Ok(ScanComparison {
+        base: Some(BaseScan { id: base.id, created_at: base.created_at }),
+        finished,
+        labels: found.new.iter().map(|id| (*id, "new")).chain(still).collect(),
+        gone,
+    })
 }
 
 /// The same finding, with the same inputs, in earlier scans of the website; newest first.

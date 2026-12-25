@@ -185,4 +185,11 @@ describe('Progress', () => {
     expect(text()).toContain('Perbaikan dijeda.');
     expect(buttons().join()).not.toContain('perbaikan');
   });
+
+  it('does not offer to go on with the fixes of an old scan', () => {
+    const fixes = { total: 5, ready: 2, failed: 0, pending: 3, retesting: 0 };
+    const { buttons, text } = open({ fixes, fixes_paused: true }, [], [], [{ id: 9 }]);
+    expect(buttons().join()).not.toContain('perbaikan');
+    expect(text()).toContain('Ini scan lama');
+  });
 });

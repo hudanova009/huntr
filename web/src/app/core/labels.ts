@@ -2,6 +2,8 @@ import { Severity } from '../api/haven-api';
 import { Dict } from '../i18n/id';
 import { DICTS, Lang } from './language.service';
 
+/** States of findings the owner decided not to deal with. */
+export const SET_ASIDE = ['false_positive', 'ignored', 'duplicate'];
 export const SEVERITIES: Severity[] = ['Critical', 'High', 'Medium', 'Low', 'Info'];
 
 /** Unknown values are shown as they are. */

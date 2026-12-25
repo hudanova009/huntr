@@ -1034,6 +1034,7 @@ pub(super) mod tests {
         let after = a.get(&path).await;
         let ids: Vec<_> = after["gone"].as_array().unwrap().iter().map(|f| f["id"].clone()).collect();
         assert_eq!((ids, &after["finished"]), (vec![json!(gone)], &json!(true)), "what was judged harmless is not listed");
+        assert_eq!(a.get(&format!("/tasks/{new}/report?format=json")).await["comparison"], after);
         assert_eq!(a.call("GET", "/tasks/99/comparison", Value::Null).await.0, StatusCode::NOT_FOUND);
     }
 }

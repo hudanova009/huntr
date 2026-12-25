@@ -113,6 +113,20 @@ p {
   gap: 0.6rem;
   align-items: center;
 }
+.fix > .notice.warn a {
+  white-space: nowrap;
+}
+.pill.new {
+  border: 1px solid currentColor;
+  color: var(--link);
+}
+.pill.still {
+  border: 1px solid var(--border);
+  color: var(--text);
+}
+.fix > .row:empty {
+  display: none;
+}
 .confirm {
   background: linear-gradient(135deg, #15803d, #16a34a);
 }

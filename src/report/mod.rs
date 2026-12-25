@@ -1,3 +1,4 @@
+use crate::compare::ScanComparison;
 use crate::db::{CoverageSummary, FindingRecord, TaskRecord};
 use crate::tr;
 use chrono::Utc;
@@ -51,6 +52,8 @@ fn value_name(value: &str) -> String {
         "executed-live" => tr!("Dijalankan pada website", "Executed on the website"),
         "executed-lab" => tr!("Dijalankan di lab", "Executed in a lab"),
         "static-analysis-unexecuted" => tr!("Dibaca dari kode, belum dijalankan", "Read from code, not executed"),
+        "new" => tr!("Baru", "New"),
+        "still" => tr!("Masih ada", "Still there"),
         "high" => tr!("Tinggi", "High"),
         "medium" => tr!("Sedang", "Medium"),
         "low" => tr!("Rendah", "Low"),
@@ -74,6 +77,7 @@ pub fn render_markdown(
     task: &TaskRecord,
     findings: &[FindingRecord],
     coverage: &CoverageSummary,
+    compared: &ScanComparison,
 ) -> String {
     let mut active: Vec<&FindingRecord> = findings
         .iter()
@@ -117,6 +121,20 @@ pub fn render_markdown(
             excluded
         ));
     }
+    if let Some(base) = &compared.base {
+        let count = |label| active.iter().filter(|f| compared.labels.get(&f.id) == Some(&label)).count();
+        add(tr!(
+            "- Dibanding Scan #{}: **{}** baru, **{}** masih ada",
+            "- Compared with Scan #{}: **{}** new, **{}** still there",
+            base.id,
+            count("new"),
+            count("still")
+        ));
+        if compared.finished {
+            add(tr!(", **{}** tidak muncul lagi", ", **{}** no longer seen", compared.gone.len()));
+        }
+        add("\n".into());
+    }
     add(tr!(
         "- Cakupan aset: **{}/{}** sudah diuji\n\n",
         "- Asset coverage: **{}/{}** tested\n\n",
@@ -159,6 +177,9 @@ pub fn render_markdown(
             value_name(&f.proof_basis),
             value_name(&f.confidence)
         ));
+        if let (Some(base), Some(label)) = (&compared.base, compared.labels.get(&f.id)) {
+            add(tr!("- **Dibanding Scan #{}**: {}\n\n", "- **Compared with Scan #{}**: {}\n\n", base.id, value_name(label)));
+        }
         if !f.summary.is_empty() {
             add(format!("{}\n\n", f.summary));
         }
@@ -173,22 +194,36 @@ pub fn render_markdown(
             add(tr!("**Rekomendasi**: {}\n\n", "**Recommendation**: {}\n\n", f.remediation));
         }
     }
+    if let (Some(base), false) = (&compared.base, compared.gone.is_empty()) {
+        add(tr!(
+            "## Tidak Muncul Lagi\n\nDitemukan di Scan #{}, tetapi tidak di scan ini. Ini bukan bukti sudah diperbaiki.\n\n",
+            "## No Longer Seen\n\nFound in Scan #{}, but not in this one. This is no proof that it was fixed.\n\n",
+            base.id
+        ));
+        for f in &compared.gone {
+            add(format!("- [{}] {}\n", severity_name(severity_rank(&f.severity)).to_uppercase(), safe_heading_name(&f.name)));
+        }
+    }
     out
 }
 
-pub fn render_csv(findings: &[FindingRecord]) -> String {
-    let mut out = String::from("id,severity,status,verification_status,vuln_class,name,proof_basis\n");
-    for f in findings {
+/// One row per finding, then those of the previous scan that are no longer seen.
+pub fn render_csv(findings: &[FindingRecord], compared: &ScanComparison) -> String {
+    let mut out = String::from("id,severity,status,verification_status,vuln_class,name,proof_basis,comparison\n");
+    let label = |f: &FindingRecord| compared.labels.get(&f.id).copied().unwrap_or("");
+    let rows = findings.iter().map(|f| (f, label(f))).chain(compared.gone.iter().map(|f| (f, "gone")));
+    for (f, comparison) in rows {
         let esc = |s: &str| format!("\"{}\"", s.replace('"', "\"\""));
         out.push_str(&format!(
-            "{},{},{},{},{},{},{}\n",
+            "{},{},{},{},{},{},{},{}\n",
             f.id,
             esc(&f.severity),
             esc(&f.status),
             esc(&f.verification_status),
             esc(&f.vuln_class),
             esc(&f.name),
-            esc(&f.proof_basis)
+            esc(&f.proof_basis),
+            comparison
         ));
     }
     out
@@ -199,6 +234,7 @@ mod tests {
     use super::*;
     use crate::crypto::SecretBox;
     use crate::db::Database;
+    use crate::compare::{compare_with_previous, ScanComparison};
     use crate::i18n::{set_current, Lang};
 
     #[test]
@@ -224,7 +260,7 @@ mod tests {
         db.create_finding(scan.id, None, "SQL Injection", "sqli", "High", "high", "executed-live", "ringkas", "poc", "dampak", "saran")
             .unwrap();
         let render = || {
-            render_markdown(&scan, &db.list_findings(None).unwrap(), &db.coverage_summary(scan.id).unwrap())
+            render_markdown(&scan, &db.list_findings(None).unwrap(), &db.coverage_summary(scan.id).unwrap(), &ScanComparison::default())
         };
         let id = render();
         for text in ["# Laporan Uji Keamanan", "## Temuan", "[TINGGI] SQL Injection", "**Dampak**: dampak", "**Rekomendasi**: saran", "Belum dimulai", "Terbuka"] {
@@ -238,5 +274,45 @@ mod tests {
         for text in ["Temuan", "Dampak", "Rekomendasi", "Tingkat"] {
             assert!(!en.contains(text), "{text}\n{en}");
         }
+    }
+
+    #[test]
+    fn report_shows_what_changed() {
+        let db = Database::open_in_memory(SecretBox::from_bytes([3u8; 32])).unwrap();
+        let site = db.create_website("A", "http://a.id", &[]).unwrap().id;
+        let scan = |findings: &[(&str, &str)]| {
+            let id = db.create_website_scan(site, "S", "", "g", "custom", true, false, false).unwrap().id;
+            for (name, poc) in findings {
+                db.create_finding(id, None, name, "sqli", "High", "high", "executed-live", "s", poc, "", "").unwrap();
+            }
+            db.update_task_status(id, "achieved").unwrap();
+            db.set_task_verification(id, "done", None).unwrap();
+            db.get_task(id).unwrap().unwrap()
+        };
+        let first = scan(&[("Lama", "GET /a"), ("Hilang", "GET /b")]);
+        let second = scan(&[("Tetap", "GET /a"), ("Segar", "GET /c")]);
+        let render = |task: &TaskRecord| {
+            let findings = db.list_findings(Some(task.id)).unwrap();
+            let compared = compare_with_previous(&db, task).unwrap();
+            (render_markdown(task, &findings, &db.coverage_summary(task.id).unwrap(), &compared), render_csv(&findings, &compared))
+        };
+        let (md, csv) = render(&second);
+        for text in [
+            "- Dibanding Scan #1: **1** baru, **1** masih ada, **1** tidak muncul lagi\n",
+            "**Dibanding Scan #1**: Masih ada",
+            "**Dibanding Scan #1**: Baru",
+            "## Tidak Muncul Lagi",
+            "Ini bukan bukti sudah diperbaiki.",
+            "- [TINGGI] Hilang\n",
+        ] {
+            assert!(md.contains(text), "{text}\n{md}");
+        }
+        let ends = |name: &str| csv.lines().find(|l| l.contains(name)).unwrap().rsplit(',').next().unwrap().to_string();
+        assert!(csv.lines().next().unwrap().ends_with(",comparison"), "{csv}");
+        assert_eq!([ends("Tetap"), ends("Segar"), ends("Hilang")], ["still", "new", "gone"]);
+
+        let (md, csv) = render(&first);
+        assert!(!md.contains("Dibanding") && !md.contains("Tidak Muncul Lagi"), "{md}");
+        assert!(csv.lines().nth(1).unwrap().ends_with(','), "{csv}");
     }
 }

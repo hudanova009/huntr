@@ -7,7 +7,7 @@ use crate::agent::tools::run_identity_diff_for_task;
 use crate::browser::BrowserClient;
 use crate::config::AppConfig;
 use crate::crypto::JwtSigner;
-use crate::compare::{compare, is_dismissed};
+use crate::compare::{compare_with_previous, ScanComparison};
 use crate::db::{Database, FindingRecord, NewAsset, TaskRecord};
 use crate::egress::{EgressGovernor, NoiseProfile};
 use crate::i18n::Lang;
@@ -526,19 +526,21 @@ async fn get_task_report(
     let task = load_task(&st, id)?;
     let findings = st.db.list_findings(Some(id))?;
     let coverage = st.db.coverage_summary(id)?;
+    let compared = compare_with_previous(&st.db, &task)?;
     match q.format.as_deref().unwrap_or("md") {
         "json" => Ok(Json(json!({
             "task": task,
             "findings": findings,
-            "coverage": coverage
+            "coverage": coverage,
+            "comparison": compared
         }))
         .into_response()),
         "csv" => {
-            let csv = render_csv(&findings);
+            let csv = render_csv(&findings, &compared);
             Ok(([(header::CONTENT_TYPE, "text/csv; charset=utf-8")], csv).into_response())
         }
         _ => {
-            let md = render_markdown(&task, &findings, &coverage);
+            let md = render_markdown(&task, &findings, &coverage, &compared);
             Ok(([(header::CONTENT_TYPE, "text/markdown; charset=utf-8")], md).into_response())
         }
     }
@@ -659,27 +661,8 @@ fn refuse_old_scan(st: &AppState, scan_id: i64) -> Result<(), ApiError> {
 }
 
 /// What is new, still there, or no longer seen since the previous scan of the same kind.
-async fn scan_comparison(State(st): State<AppState>, AxumPath(id): AxumPath<i64>) -> Result<Json<Value>, ApiError> {
-    let scan = load_task(&st, id)?;
-    let finished = scan.status == "achieved" && matches!(scan.verification_status.as_str(), "done" | "skipped");
-    let Some(base) = st.db.comparison_base(id)? else {
-        return Ok(Json(json!({ "base": null, "finished": finished, "labels": {}, "gone": [] })));
-    };
-    let mut before = st.db.list_findings(Some(base.id))?;
-    let found = compare(&before, &st.db.list_findings(Some(id))?);
-    let labels: serde_json::Map<String, Value> = found
-        .new
-        .iter()
-        .map(|id| (id.to_string(), json!("new")))
-        .chain(found.still.iter().map(|(id, _)| (id.to_string(), json!("still"))))
-        .collect();
-    before.retain(|f| finished && found.gone.contains(&f.id) && !is_dismissed(f));
-    Ok(Json(json!({
-        "base": { "id": base.id, "created_at": base.created_at },
-        "finished": finished,
-        "labels": labels,
-        "gone": before
-    })))
+async fn scan_comparison(State(st): State<AppState>, AxumPath(id): AxumPath<i64>) -> Result<Json<ScanComparison>, ApiError> {
+    Ok(Json(compare_with_previous(&st.db, &load_task(&st, id)?)?))
 }
 
 async fn pause_fixes(State(st): State<AppState>, AxumPath(id): AxumPath<i64>) -> Result<Json<Value>, ApiError> {

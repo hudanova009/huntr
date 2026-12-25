@@ -27,6 +27,8 @@ export class WebsiteStore {
   readonly scanId = computed(() => this.chosen() ?? this.scans()[0]?.id ?? null);
   /** Null when the chosen scan does not belong to this website. */
   readonly scan = computed(() => this.scans().find((s) => s.id === this.scanId()) ?? null);
+  /** The newest scan started after the chosen one, which makes that one an old scan. */
+  readonly newer = computed(() => this.scans().find((s) => s.id > (this.scanId() ?? s.id) && s.status !== 'open') ?? null);
   readonly busy = computed(() => this.scans().some(isActive));
 
   private id = 0;

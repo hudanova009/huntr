@@ -169,6 +169,76 @@ describe('FindingCard', () => {
     expect(open().text()).not.toContain('juga menutup');
   });
 
+  it('says that the code already has the fix', () => {
+    patches = [];
+    const { text, button } = open({ fix: fixJob({ note: 'restart' }) });
+    expect(text()).toContain('Perbaikannya sudah ada di kode. Jalankan ulang aplikasi Anda, lalu scan ulang.');
+    expect(button('Siapkan perbaikan lain')).toBeDefined();
+  });
+
+  it('tells new findings from known ones', () => {
+    expect(open({}, LOCAL, { compared: 'new' }).text()).toContain('Baru');
+    expect(open({}, LOCAL, { compared: 'still' }).text()).toContain('Masih ada');
+    const { text } = open();
+    expect(text()).not.toMatch(/Baru|Masih ada/);
+  });
+
+  it('shows how far a retest is and what it proved', () => {
+    const show = (over: Partial<FindingPatchRecord>) => {
+      patches = [patch({ status: 'applied', ...over })];
+      return open();
+    };
+    const running = show({ retest_state: 'running' });
+    expect(running.text()).toContain('Sedang diuji…');
+    expect(running.button('Uji ulang')!.disabled).toBe(true);
+    const cases = [
+      { retest_state: 'closed', tone: 'ok', label: 'Sudah tertutup' },
+      { retest_state: 'open', tone: 'bad', label: 'Masih terbuka' },
+      { retest_state: 'unsure', tone: 'warn', label: 'Tidak pasti' },
+    ] as const;
+    for (const { retest_state, tone, label } of cases) {
+      const { el, button } = show({ retest_state, retest_result: 'Karena begini.' });
+      expect(textOf(el.querySelector(`.retest.${tone}`)!)).toBe(`${label}. Karena begini.`);
+      expect(button('Uji ulang')!.disabled).toBe(false);
+    }
+    expect(show({}).el.querySelector('.retest')).toBeNull();
+  });
+
+  it('follows a retest until it ends', () => {
+    patches = [patch({ status: 'applied' })];
+    const { fixture, text } = open();
+    patches = [patch({ status: 'applied', retest_state: 'running' })];
+    press(fixture, 'Uji ulang');
+    expect(api['retestPatch'].mock.calls).toEqual([[7]]);
+    expect(text()).toContain('Sedang diuji…');
+    patches = [patch({ status: 'verified_fixed', retest_state: 'closed' })];
+    fixture.componentRef.setInput('finding', finding({ status: 'fixed' }));
+    fixture.detectChanges();
+    expect(text()).toContain('Sudah tertutup');
+    expect(text()).not.toContain('Jalankan ulang aplikasi Anda');
+  });
+
+  it('cannot confirm fixes of an old scan, only undo them', () => {
+    const old = { newer: scan({ id: 8, website_id: 2 }) };
+    for (const [list, fix] of [
+      [[patch()], fixJob()],
+      [[patch({ status: 'rolled_back' })], fixJob()],
+      [[], fixJob({ state: 'failed', error: 'x' })],
+      [[], fixJob({ state: 'queued' })],
+    ] as const) {
+      patches = [...list];
+      const { el, text } = open({ fix }, LOCAL, old);
+      expect(text()).toContain('Ini scan lama, jadi perbaikannya tidak bisa dikonfirmasi lagi.');
+      expect(el.querySelector('.fix a')!.getAttribute('href')).toBe('/website/2/scan/8/temuan');
+      expect([...el.querySelectorAll('.fix button')].map(textOf)).toEqual([]);
+      expect(text()).not.toContain('Mencari kode…');
+    }
+    patches = [patch({ status: 'applied' })];
+    const { button, text } = open({}, LOCAL, old);
+    expect(button('Batalkan perbaikan')).toBeDefined();
+    expect(text()).not.toContain('Ini scan lama');
+  });
+
   it('offers no fix for a finding that is closed', () => {
     patches = [];
     for (const status of ['false_positive', 'ignored', 'fixed']) {

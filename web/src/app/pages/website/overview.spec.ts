@@ -1,17 +1,18 @@
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { of } from 'rxjs';
-import { FindingRecord, HavenApi } from '../../api/haven-api';
+import { FindingRecord, HavenApi, ScanComparison } from '../../api/haven-api';
 import { LanguageService } from '../../core/language.service';
 import { WebsiteStore } from '../../core/website-store';
-import { scan, site, textOf } from '../../testing';
+import { finding, scan, site, textOf } from '../../testing';
 import { Overview } from './overview';
 
 describe('Overview', () => {
-  function open(over: object = {}, findings: FindingRecord[] = []) {
+  function open(over: object = {}, findings: FindingRecord[] = [], comparison?: Partial<ScanComparison>) {
     const api = {
       getWebsite: () => of({ website: site(), scans: [scan(over)] }),
       listFindings: () => of({ findings }),
+      getComparison: () => of({ base: null, finished: true, labels: {}, gone: [], ...comparison }),
       setLanguage: () => of({}),
     };
     TestBed.configureTestingModule({ providers: [provideRouter([]), WebsiteStore, { provide: HavenApi, useValue: api }] });
@@ -43,5 +44,18 @@ describe('Overview', () => {
       TestBed.resetTestingModule();
     }
     expect(open().text()).not.toContain('Berakhir karena');
+  });
+
+  it('sums up what changed since the scan before', () => {
+    const list = [1, 2, 3, 4, 5].map((id) => finding({ id })).concat(finding({ id: 6, status: 'false_positive' }));
+    const labels = { 1: 'new', 2: 'new', 3: 'still', 4: 'still', 5: 'still', 6: 'still' } as const;
+    const base = { id: 3, created_at: '' };
+    expect(open({ id: 4 }, list, { base, labels, gone: [finding({ id: 9 })] }).text()).toContain('2 baru, 3 masih ada, 1 tidak muncul lagi dibanding Scan #3');
+    TestBed.resetTestingModule();
+    const during = open({ id: 4, status: 'running' }, list, { base, labels, finished: false }).text();
+    expect(during).toContain('2 baru, 3 masih ada dibanding Scan #3');
+    expect(during).not.toContain('tidak muncul lagi');
+    TestBed.resetTestingModule();
+    expect(open({}, list).text()).not.toContain('dibanding');
   });
 });

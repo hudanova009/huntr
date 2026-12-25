@@ -12,6 +12,7 @@ import { Menu } from '../../ui/menu';
 import { DiffView } from './diff-view';
 
 const PROOF_LINES = 12;
+const RETESTS = { closed: { tone: 'ok', icon: 'check' }, open: { tone: 'bad', icon: 'alert' }, unsure: { tone: 'warn', icon: 'info' } } as const;
 const IN_CODE = ['applied', 'verified_fixed'];
 
 /** One finding: what is wrong, the proof, and the fix waiting for a decision. */
@@ -27,6 +28,10 @@ export class FindingCard {
   readonly codeSource = input.required<CodeSourceSummary>();
   /** The scan it was found in. */
   readonly scan = input.required<TaskRecord>();
+  /** A newer scan of the website; then this one's fixes can only be undone. */
+  readonly newer = input<TaskRecord | null>(null);
+  /** Against the scan before. */
+  readonly compared = input<'new' | 'still' | null>(null);
   /** Goes up when a fix changed, which may also count for this finding. */
   readonly version = input(0);
   readonly changed = output<void>();
@@ -49,6 +54,7 @@ export class FindingCard {
   });
   protected readonly older = computed(() => this.patches()?.filter((p) => this.preparing() || p !== this.patch()) ?? []);
   protected readonly inCode = computed(() => IN_CODE.includes(this.patch()?.status ?? ''));
+  protected readonly testing = computed(() => this.inCode() && this.patch()?.retest_state === 'running');
   /** The other findings this fix closes, as "#4, #9". */
   protected readonly alsoCloses = computed(() => {
     const p = this.patch();
@@ -60,9 +66,16 @@ export class FindingCard {
 
   protected readonly fix = linkedSignal(() => this.finding().fix ?? null);
   protected readonly closed = computed(() => !['open', 'confirmed'].includes(this.finding().status));
-  protected readonly preparing = computed(() => ['queued', 'working'].includes(this.fix()?.state ?? '') && !this.closed() && !this.inCode());
+  protected readonly preparing = computed(() => ['queued', 'working'].includes(this.fix()?.state ?? '') && !this.closed() && !this.inCode() && !this.newer());
   protected readonly paused = computed(() => fixesPaused(this.scan()));
   protected readonly replaced = computed(() => !!this.patches()?.[0]?.stale);
+  protected readonly restartOnly = computed(() => this.fix()?.state === 'ready' && this.fix()!.note === 'restart' && !this.patch());
+  /** Why one fix counts for several findings, as the AI put it. */
+  protected readonly sharedBecause = computed(() => (this.fix()?.note === 'restart' ? '' : (this.fix()?.note ?? '')));
+  protected readonly retested = computed(() => {
+    const state = this.patch()?.retest_state;
+    return state && state !== 'running' ? { ...RETESTS[state], label: this.t().fix.retests[state] } : null;
+  });
   protected readonly failure = computed(() => this.error() || (this.fix()?.state === 'failed' && !this.inCode() ? this.fix()!.error : ''));
 
   /** The fix the server refused to apply, mostly because the file changed meanwhile. */
@@ -82,6 +95,10 @@ export class FindingCard {
     effect(() => {
       stand();
       untracked(() => this.load());
+    });
+    effect(() => {
+      this.finding(); // new with every refresh of the page
+      if (untracked(this.testing)) untracked(() => this.load());
     });
   }
 

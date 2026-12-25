@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
+import { RouterLink } from '@angular/router';
 import { FindingRecord, HavenApi, Severity } from '../../api/haven-api';
-import { SEVERITIES } from '../../core/labels';
+import { SET_ASIDE, SEVERITIES, findingStatusLabel, severityLabel } from '../../core/labels';
 import { LanguageService } from '../../core/language.service';
 import { perScan } from '../../core/per-scan';
 import { isActive } from '../../core/scan-status';
@@ -9,7 +10,6 @@ import { Empty } from '../../ui/empty';
 import { Menu } from '../../ui/menu';
 import { FindingCard } from './finding-card';
 
-const SET_ASIDE = ['false_positive', 'ignored', 'duplicate'];
 const functional = (f: FindingRecord) => f.finding_type === 'fungsional';
 const rank = (f: FindingRecord) => {
   const i = SEVERITIES.indexOf(f.severity as Severity);
@@ -18,7 +18,7 @@ const rank = (f: FindingRecord) => {
 
 @Component({
   selector: 'app-findings',
-  imports: [Menu, Empty, FindingCard],
+  imports: [RouterLink, Menu, Empty, FindingCard],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (store.scan(); as scan) {
@@ -61,9 +61,27 @@ const rank = (f: FindingRecord) => {
           }
         </div>
         @for (f of shown(); track f.id) {
-          <app-finding-card [finding]="f" [codeSource]="store.website()!.code_source" [scan]="scan" [version]="version()" (changed)="reload()" />
+          <app-finding-card [finding]="f" [codeSource]="store.website()!.code_source" [scan]="scan" [newer]="store.newer()" [compared]="comparison.data()?.labels?.[f.id] ?? null" [version]="version()" (changed)="reload()" />
         } @empty {
           <p class="muted">{{ t().findings.nothingHere }}</p>
+        }
+      }
+
+      @if (data.data() && comparison.data(); as c) {
+        @if (c.gone.length) {
+          <section class="card gone">
+            <h2>{{ t().findings.gone }} <span class="muted">{{ c.gone.length }}</span></h2>
+            <p class="muted">{{ t().findings.goneText(c.base!.id) }}</p>
+            <ul>
+              @for (f of c.gone; track f.id) {
+                <li>
+                  <span class="pill {{ f.severity.toLowerCase() }}">{{ severity(t(), f.severity) }}</span>
+                  <a [routerLink]="['/website', scan.website_id, 'scan', c.base!.id, 'temuan']">{{ f.name }}</a>
+                  <span class="muted">#{{ f.id }} · {{ status(t(), f.status) }}</span>
+                </li>
+              }
+            </ul>
+          </section>
         }
       }
     }
@@ -80,6 +98,32 @@ const rank = (f: FindingRecord) => {
     }
     .filters:empty {
       display: none;
+    }
+    .gone {
+      margin-top: 1.6rem;
+    }
+    .gone h2 {
+      margin: 0;
+      font-size: 1.05rem;
+    }
+    .gone p {
+      margin: 0.35rem 0 0.9rem;
+      font-size: 0.87rem;
+    }
+    .gone ul {
+      margin: 0;
+      padding: 0;
+      list-style: none;
+    }
+    .gone li {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.35rem 0.7rem;
+      align-items: center;
+      padding: 0.55rem 0;
+      border-top: 1px solid var(--border);
+      font-size: 0.89rem;
+      overflow-wrap: anywhere;
     }
     .skeleton {
       height: 220px;
@@ -100,6 +144,9 @@ export class Findings {
   protected readonly kinds = ['semua', 'keamanan', 'fungsional'] as const;
 
   protected readonly data = perScan((id) => this.api.listFindings(id));
+  protected readonly comparison = perScan((id) => this.api.getComparison(id));
+  protected readonly severity = severityLabel;
+  protected readonly status = findingStatusLabel;
   protected readonly active = computed(() => isActive(this.store.scan()!));
   protected readonly all = computed(() => this.data.data()?.findings ?? []);
   protected readonly hasFunctional = computed(() => this.all().some(functional));

@@ -22,6 +22,7 @@ mod wire;
 
 use crate::agent::engine::Engine;
 use crate::browser::BrowserClient;
+use crate::compare::compare_with_previous;
 use crate::config::AppConfig;
 use crate::crypto::{JwtSigner, SecretBox};
 use crate::db::Database;
@@ -302,14 +303,16 @@ async fn main() -> Result<()> {
                 .ok_or_else(|| anyhow::anyhow!(tr!("Scan #{} tidak ditemukan.", "Scan #{} not found.", task_id)))?;
             let findings = state.db.list_findings(Some(task_id))?;
             let coverage = state.db.coverage_summary(task_id)?;
+            let compared = compare_with_previous(&state.db, &task)?;
             let content = match format.as_str() {
                 "json" => serde_json::to_string_pretty(&serde_json::json!({
                     "task": task,
                     "findings": findings,
-                    "coverage": coverage
+                    "coverage": coverage,
+                    "comparison": compared
                 }))?,
-                "csv" => render_csv(&findings),
-                _ => render_markdown(&task, &findings, &coverage),
+                "csv" => render_csv(&findings, &compared),
+                _ => render_markdown(&task, &findings, &coverage, &compared),
             };
             if let Some(path) = output {
                 std::fs::write(&path, &content)?;

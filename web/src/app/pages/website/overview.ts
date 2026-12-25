@@ -2,7 +2,7 @@ import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/c
 import { RouterLink } from '@angular/router';
 import { HavenApi, Severity } from '../../api/haven-api';
 import { scanTypeName } from '../../core/goal-templates';
-import { relativeTime } from '../../core/labels';
+import { SET_ASIDE, relativeTime } from '../../core/labels';
 import { LanguageService } from '../../core/language.service';
 import { perScan } from '../../core/per-scan';
 import { endReason, landingPage } from '../../core/scan-status';
@@ -34,6 +34,9 @@ import { SeverityCounts } from '../../ui/severity-counts';
             <div class="big">{{ total() }}</div>
             <p class="muted">{{ t().overview.openFindings }}</p>
             <app-severity-counts [counts]="c" />
+            @if (changes(); as text) {
+              <p class="changes">{{ text }}</p>
+            }
             <a class="btn" [routerLink]="['/website', scan.website_id, 'scan', scan.id, page()]">{{ page() === 'temuan' ? t().overview.seeFindings : t().overview.seeProgress }}</a>
           } @else if (findings.failed()) {
             <p class="muted">{{ t().common.notLoaded }}</p>
@@ -93,6 +96,10 @@ import { SeverityCounts } from '../../ui/severity-counts';
     .card p {
       margin: 0.35rem 0 0.9rem;
     }
+    .card .changes {
+      margin: 0.9rem 0 0;
+      font-size: 0.87rem;
+    }
     .card .btn {
       margin-top: 1.1rem;
       width: 100%;
@@ -140,6 +147,15 @@ export class Overview {
       if (['open', 'confirmed'].includes(f.status) && f.severity in counts) counts[f.severity as Severity]++;
     }
     return counts;
+  });
+  private readonly comparison = perScan((id) => this.api.getComparison(id));
+  /** What changed since the scan before, in one line. */
+  protected readonly changes = computed(() => {
+    const c = this.comparison.data();
+    const data = this.findings.data();
+    if (!c?.base || !data) return '';
+    const count = (label: string) => data.findings.filter((f) => c.labels[f.id] === label && !SET_ASIDE.includes(f.status)).length;
+    return this.t().overview.compared(count('new'), count('still'), c.finished ? c.gone.length : null, c.base.id);
   });
   protected readonly total = computed(() => Object.values(this.counts() ?? {}).reduce((a, b) => a + b, 0));
   protected readonly ended = computed(() => endReason(this.t(), this.store.scan()!));

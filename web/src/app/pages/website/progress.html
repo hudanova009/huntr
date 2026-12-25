@@ -74,7 +74,7 @@
             <span class="failed">· {{ t().progress.fixesFailed(fixes.failed) }}</span>
           }
         </div>
-        @if (fixes.pending && scan.status !== 'paused') {
+        @if (fixes.pending && scan.status !== 'paused' && !store.newer()) {
           <button type="button" class="secondary sm" [disabled]="sending()" (click)="toggleFixes()">
             <app-icon [name]="fixesPaused() ? 'play' : 'pause'" [size]="14" /> {{ fixesPaused() ? t().progress.resumeFixes : t().progress.pauseFixes }}
           </button>
@@ -83,7 +83,9 @@
       <div class="bar" role="progressbar" aria-valuemin="0" [attr.aria-valuemax]="fixes.total" [attr.aria-valuenow]="fixes.ready" [attr.aria-label]="t().fix.title">
         <div [class.moving]="fixes.pending && !fixesPaused()" [style.width.%]="(100 * fixes.ready) / fixes.total"></div>
       </div>
-      @if (fixes.pending && fixesPaused()) {
+      @if (store.newer()) {
+        <p class="muted">{{ t().fix.oldScan }}</p>
+      } @else if (fixes.pending && fixesPaused()) {
         <p class="muted">{{ t().fix.paused }}</p>
       }
     </section>

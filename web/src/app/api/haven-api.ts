@@ -145,6 +145,16 @@ export interface FindingRecord {
   created_at: string;
 }
 
+/** A scan next to the finished one of the same kind before it. */
+export interface ScanComparison {
+  base: { id: number; created_at: string } | null;
+  /** Only then can anything count as no longer seen. */
+  finished: boolean;
+  /** By finding id; empty without a base. */
+  labels: Record<number, 'new' | 'still'>;
+  gone: FindingRecord[];
+}
+
 export interface DiffLine {
   kind: 'context' | 'delete' | 'insert';
   old_line?: number;
@@ -651,6 +661,10 @@ export class HavenApi {
   listFindings(taskId?: number): Observable<{ findings: FindingRecord[] }> {
     const q = taskId ? `?task_id=${taskId}` : '';
     return this.http.get<{ findings: FindingRecord[] }>(`${this.baseUrl}/findings${q}`, quietly());
+  }
+
+  getComparison(scanId: number): Observable<ScanComparison> {
+    return this.http.get<ScanComparison>(`${this.baseUrl}/tasks/${scanId}/comparison`, quietly());
   }
 
   updateFindingStatus(id: number, status: string): Observable<{ finding: FindingRecord }> {

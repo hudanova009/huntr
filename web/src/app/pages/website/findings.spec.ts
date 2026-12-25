@@ -1,18 +1,21 @@
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { of } from 'rxjs';
-import { FindingPatchRecord, FindingRecord, HavenApi } from '../../api/haven-api';
+import { FindingPatchRecord, FindingRecord, HavenApi, ScanComparison } from '../../api/haven-api';
 import { WebsiteStore } from '../../core/website-store';
 import { finding, patch, press, scan, site, textOf } from '../../testing';
 import { Findings } from './findings';
 
+const NOTHING: ScanComparison = { base: null, finished: true, labels: {}, gone: [] };
+
 describe('Findings', () => {
   let patches: FindingPatchRecord[] = [];
-  function open(list: FindingRecord[], over: object = {}) {
+  function open(list: FindingRecord[], over: object = {}, comparison = NOTHING) {
     const listFindings = vi.fn((_task: number) => of({ findings: list }));
     const api = {
-      getWebsite: () => of({ website: site({ code_source: { configured: true, kind: 'local', root: 'D:/app' } }), scans: [scan({ id: 9 }), scan(over)] }),
+      getWebsite: () => of({ website: site({ code_source: { configured: true, kind: 'local', root: 'D:/app' } }), scans: [scan({ id: 9, status: 'open' }), scan(over)] }),
       listFindings,
+      getComparison: () => of(comparison),
       listFindingPatches: () => of({ patches }),
       applyPatch: () => {
         patches = [patch({ shared_with: [6], status: 'applied' })];
@@ -75,6 +78,31 @@ describe('Findings', () => {
     fixture.detectChanges();
     const cards = [...el.querySelectorAll('app-finding-card')].map(textOf);
     expect(cards.map((c) => c.includes('Diterapkan'))).toEqual([true, true]);
+  });
+
+  it('labels findings by the scan before', () => {
+    const base = { id: 2, created_at: '2026-12-24T00:00:00Z' };
+    const list = [finding({ id: 1, name: 'satu' }), finding({ id: 2, name: 'dua' })];
+    const { el } = open(list, {}, { base, finished: true, labels: { 1: 'new', 2: 'still' }, gone: [] });
+    const cards = [...el.querySelectorAll('app-finding-card')].map(textOf);
+    expect(cards.map((c) => /Baru|Masih ada/.exec(c)?.[0])).toEqual(['Masih ada', 'Baru']);
+    expect(el.querySelector('.gone')).toBeNull();
+    TestBed.resetTestingModule();
+    expect(open(list).text()).not.toMatch(/Baru|Masih ada/);
+  });
+
+  it('lists what is no longer seen, without calling it fixed', () => {
+    const gone = [finding({ id: 4, exploration_id: 2, name: 'hilang' })];
+    const comparison = { base: { id: 2, created_at: '' }, finished: true, labels: {}, gone };
+    for (const list of [[], [finding()]]) {
+      const { el } = open(list, {}, comparison);
+      const section = textOf(el.querySelector('.gone')!);
+      expect(section).toContain('Tidak muncul lagi');
+      expect(section).toContain('Ini bukan bukti sudah diperbaiki.');
+      expect(section).toContain('hilang');
+      expect(el.querySelector('.gone a')!.getAttribute('href')).toBe('/website/1/scan/2/temuan');
+      TestBed.resetTestingModule();
+    }
   });
 
   it('filters by kind', () => {
