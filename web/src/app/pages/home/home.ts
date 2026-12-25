@@ -10,6 +10,7 @@ import { Icon, IconName } from '../../ui/icon';
 import { ScanBadge } from '../../ui/scan-badge';
 import { SeverityCounts } from '../../ui/severity-counts';
 import { Topbar } from '../../ui/topbar';
+import { AddWebsite } from './add-website';
 
 const VIEWS = ['besar', 'kecil', 'detail'] as const;
 type View = (typeof VIEWS)[number];
@@ -19,7 +20,7 @@ const REFRESH_MS = 5000;
 
 @Component({
   selector: 'app-home',
-  imports: [NgTemplateOutlet, RouterLink, Topbar, Icon, Empty, ScanBadge, SeverityCounts],
+  imports: [NgTemplateOutlet, RouterLink, Topbar, Icon, Empty, ScanBadge, SeverityCounts, AddWebsite],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './home.html',
   styleUrl: './home.css',

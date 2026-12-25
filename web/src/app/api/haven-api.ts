@@ -376,7 +376,7 @@ export class HavenApi {
       credentials?: CredentialInput[];
     },
   ): Observable<{ website: WebsiteSummary }> {
-    return this.http.post<{ website: WebsiteSummary }>(`${this.baseUrl}/websites`, payload);
+    return this.http.post<{ website: WebsiteSummary }>(`${this.baseUrl}/websites`, payload, quietly());
   }
 
   updateWebsite(id: number, payload: WebsiteInput): Observable<{ website: WebsiteSummary }> {
@@ -451,14 +451,16 @@ export class HavenApi {
     );
   }
 
-  /** Try a code source without saving it. */
+  /** Try a code source without saving it; `website_id` lets an empty SSH secret mean the saved one. */
   checkCodeSource(payload: {
+    website_id?: number;
     local_code?: LocalCodeInput;
     ssh?: SshInput;
   }): Observable<{ ok: boolean; message: string; entries: string[] }> {
     return this.http.post<{ ok: boolean; message: string; entries: string[] }>(
       `${this.baseUrl}/code-source/check`,
       payload,
+      quietly(),
     );
   }
 

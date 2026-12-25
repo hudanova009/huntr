@@ -13,6 +13,9 @@ pub struct AppConfig {
     pub listen_addr: String,
     #[serde(default = "default_proxy_addr")]
     pub proxy_addr: String,
+    /// Port of the browser agent; a second HAVEN on this machine needs its own.
+    #[serde(default = "default_browser_port")]
+    pub browser_port: u16,
     #[serde(default = "default_data_dir")]
     pub data_dir: String,
     #[serde(default = "default_key_dir")]
@@ -85,6 +88,10 @@ fn default_proxy_addr() -> String {
     "127.0.0.1:8788".to_string()
 }
 
+fn default_browser_port() -> u16 {
+    8789
+}
+
 fn default_data_dir() -> String {
     "./data".to_string()
 }
@@ -110,6 +117,7 @@ impl Default for AppConfig {
         Self {
             listen_addr: default_listen_addr(),
             proxy_addr: default_proxy_addr(),
+            browser_port: default_browser_port(),
             data_dir: default_data_dir(),
             key_dir: default_key_dir(),
             worker_concurrency: default_worker_concurrency(),
@@ -162,6 +170,9 @@ impl AppConfig {
         }
         if let Some(v) = env_any(&["HAVEN_DATA_DIR", "ARTEX_DATA_DIR"]) {
             cfg.data_dir = v;
+        }
+        if let Some(v) = env_any(&["HAVEN_BROWSER_PORT"]).and_then(|v| v.parse().ok()) {
+            cfg.browser_port = v;
         }
         if let Some(v) = env_any(&["HAVEN_KEY_DIR", "ARTEX_JWT_KEY_DIR"]) {
             cfg.key_dir = v;

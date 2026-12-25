@@ -163,7 +163,7 @@ fn bootstrap_runtime(cfg: &AppConfig) -> Result<AppState> {
         cfg.target_user_agent.clone(),
     ));
     let oob = OobStore::new(cfg.oob_public_url.clone());
-    let browser = BrowserClient::new(8789, PathBuf::from("browser-agent"))?;
+    let browser = BrowserClient::new(cfg.browser_port, PathBuf::from("browser-agent"))?;
     let engine = Engine::new(
         cfg.clone(),
         db.clone(),
