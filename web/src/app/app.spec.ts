@@ -1,26 +1,22 @@
-import { provideHttpClient } from '@angular/common/http';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
+import { of } from 'rxjs';
 import { App } from './app';
+import { HavenApi } from './api/haven-api';
+import { ToastService } from './core/toast.service';
 
 describe('App', () => {
-  beforeEach(async () => {
-    await TestBed.configureTestingModule({
-      imports: [App],
-      providers: [provideRouter([]), provideHttpClient()],
-    }).compileComponents();
-  });
-
-  it('should create the app', () => {
+  it('loads the language and shows notifications on every page', async () => {
+    localStorage.clear();
+    TestBed.configureTestingModule({
+      providers: [provideRouter([]), { provide: HavenApi, useValue: { getLanguage: () => of({ language: 'en' }) } }],
+    });
     const fixture = TestBed.createComponent(App);
-    const app = fixture.componentInstance;
-    expect(app).toBeTruthy();
-  });
-
-  it('should render HAVEN brand title', async () => {
-    const fixture = TestBed.createComponent(App);
+    TestBed.inject(ToastService).error('Gagal menyimpan');
     await fixture.whenStable();
-    const compiled = fixture.nativeElement as HTMLElement;
-    expect(compiled.querySelector('.brand-title')?.textContent).toContain('HAVEN');
+    const el = fixture.nativeElement as HTMLElement;
+    expect(el.querySelector('.toast-item')?.textContent).toContain('Gagal menyimpan');
+    expect(el.querySelector('.toast-close')?.getAttribute('aria-label')).toBe('Close');
+    localStorage.clear();
   });
 });

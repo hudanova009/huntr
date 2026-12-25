@@ -1,40 +1,26 @@
 import { HttpErrorResponse, HttpInterceptorFn } from '@angular/common/http';
-import { inject } from '@angular/core';
+import { Injector, inject } from '@angular/core';
 import { catchError, throwError } from 'rxjs';
+import { Dict } from '../i18n/id';
+import { LanguageService } from './language.service';
+import { QUIET } from './quiet';
 import { ToastService } from './toast.service';
 
-/** Best human-readable message from a failed response body. */
-function extractMessage(err: HttpErrorResponse): string {
-  const body = err.error;
-  if (typeof body === 'string' && body.trim()) return body.trim();
-  if (body && typeof body === 'object') {
-    // App format: { error: "..." }  OR upstream: { error: { message: "..." } }
-    const e = (body as Record<string, unknown>)['error'];
-    if (typeof e === 'string' && e.trim()) return e.trim();
-    if (e && typeof e === 'object') {
-      const m = (e as Record<string, unknown>)['message'];
-      if (typeof m === 'string' && m.trim()) return m.trim();
-    }
-    const m = (body as Record<string, unknown>)['message'];
-    if (typeof m === 'string' && m.trim()) return m.trim();
-  }
-  return err.statusText || 'Terjadi kesalahan';
+/** What went wrong, in the server's words when it gave any. */
+export function errorText(t: Dict, err: unknown): string {
+  if (!(err instanceof HttpErrorResponse)) return String((err as Error)?.message ?? err);
+  if (err.status === 0) return t.errors.offline;
+  const said = err.error?.error?.message ?? err.error?.error ?? err.error?.message;
+  return typeof said === 'string' && said.trim() ? said.trim() : t.errors.unknown(err.status);
 }
 
-/**
- * Surfaces every failed HTTP request as a floating error toast so failures
- * (401, 500, …) are never silent on any page. Re-throws so callers can still
- * handle the error themselves.
- */
+/** Shows every failed request as a notification, unless the request is QUIET. */
 export const httpErrorInterceptor: HttpInterceptorFn = (req, next) => {
   const toast = inject(ToastService);
+  const injector = inject(Injector); // the language service itself sends requests
   return next(req).pipe(
     catchError((err: HttpErrorResponse) => {
-      if (err.status === 0) {
-        toast.error('Tidak dapat terhubung ke server HAVEN.');
-      } else {
-        toast.error(`HTTP ${err.status}: ${extractMessage(err)}`);
-      }
+      if (!req.context.get(QUIET)) toast.error(errorText(injector.get(LanguageService).t(), err));
       return throwError(() => err);
     }),
   );

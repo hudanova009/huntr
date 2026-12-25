@@ -24,6 +24,10 @@ export const routes: Routes = [
     pathMatch: 'full',
   },
   {
+    path: 'pengaturan',
+    loadComponent: () => import('./pages/settings/settings').then((m) => m.Settings),
+  },
+  {
     path: 'settings',
     loadComponent: () => import('./pages/settings/settings').then((m) => m.Settings),
   },

@@ -1,6 +1,7 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { Observable } from 'rxjs';
+import { quietly } from '../core/quiet';
 
 export interface HealthResponse {
   status: string;
@@ -49,6 +50,9 @@ export interface TaskRecord {
   verification_status?: string;
   verification_summary?: string;
   verified_at?: string | null;
+  /** Fixes of this scan now in the project files; undo needs the scan to exist. */
+  applied_patches?: number;
+  pending_approvals?: number;
 }
 
 export interface FindingVerification {
@@ -192,12 +196,14 @@ export interface WebsiteRecord {
   url: string;
   extra_scope: string[];
   has_screenshot: boolean;
+  screenshot_at: string | null;
   screenshot_error: string;
   created_at: string;
   updated_at: string;
 }
 
 export interface WebsiteSummary extends WebsiteRecord {
+  screenshot_pending: boolean;
   scan_count: number;
   last_scan: TaskRecord | null;
   open_findings: Record<Severity, number>;
@@ -331,7 +337,15 @@ export class HavenApi {
       : '/api';
 
   health(): Observable<HealthResponse> {
-    return this.http.get<HealthResponse>(`${this.baseUrl}/health`);
+    return this.http.get<HealthResponse>(`${this.baseUrl}/health`, quietly());
+  }
+
+  getLanguage(): Observable<{ language: 'id' | 'en' }> {
+    return this.http.get<{ language: 'id' | 'en' }>(`${this.baseUrl}/language`, quietly());
+  }
+
+  setLanguage(language: 'id' | 'en'): Observable<{ language: 'id' | 'en' }> {
+    return this.http.put<{ language: 'id' | 'en' }>(`${this.baseUrl}/language`, { language });
   }
 
   // Websites
@@ -355,8 +369,8 @@ export class HavenApi {
     return this.http.post<{ website: WebsiteSummary }>(`${this.baseUrl}/websites`, payload);
   }
 
-  updateWebsite(id: number, payload: WebsiteInput): Observable<{ website: WebsiteRecord }> {
-    return this.http.put<{ website: WebsiteRecord }>(`${this.baseUrl}/websites/${id}`, payload);
+  updateWebsite(id: number, payload: WebsiteInput): Observable<{ website: WebsiteSummary }> {
+    return this.http.put<{ website: WebsiteSummary }>(`${this.baseUrl}/websites/${id}`, payload);
   }
 
   deleteWebsite(id: number): Observable<{ ok: boolean }> {
