@@ -24,7 +24,7 @@ export class Traffic implements OnInit {
   }
 
   protected search(): void {
-    this.api.searchTraffic(this.hostFilter.trim(), this.queryFilter.trim()).subscribe({
+    this.api.searchTraffic({ host: this.hostFilter.trim(), q: this.queryFilter.trim() }).subscribe({
       next: (res) => this.exchanges.set(res.exchanges),
     });
   }

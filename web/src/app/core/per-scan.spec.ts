@@ -71,6 +71,14 @@ describe('perScan', () => {
     expect([page.data(), answers.length]).toEqual(['baru', 2]);
   });
 
+  it('takes newer data from elsewhere, but only for the chosen scan', () => {
+    reply(0, 'lama');
+    page.put(1, 'hasil tindakan');
+    expect(page.data()).toBe('hasil tindakan');
+    page.put(2, 'scan lain');
+    expect(page.data()).toBe('hasil tindakan');
+  });
+
   it('loads nothing without a scan', () => {
     current.set(null);
     TestBed.tick();

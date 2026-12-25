@@ -192,6 +192,7 @@ h3 {
   font-size: 0.83rem;
 }
 .node summary {
+  width: auto;
   display: block;
   cursor: pointer;
   font-weight: 500;

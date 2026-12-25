@@ -8,6 +8,8 @@ export interface PerScan<T> {
   /** The first load failed, so there is nothing to show. */
   readonly failed: Signal<boolean>;
   refresh(): void;
+  /** Newer data that came as the answer to an action; ignored for another scan. */
+  put(scanId: number, value: T): void;
 }
 
 /**
@@ -71,5 +73,8 @@ export function perScan<T>(load: (scanId: number) => Observable<T>): PerScan<T> 
     }),
     failed: computed(() => failedFor() !== null && failedFor() === scanId()),
     refresh: () => asked.update((n) => n + 1),
+    put: (scan, value) => {
+      if (scan === scanId()) held.set({ scan, value });
+    },
   };
 }

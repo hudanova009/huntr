@@ -605,19 +605,15 @@ export class HavenApi {
   // Live Playwright Browser
   getBrowserState(taskId: number, refresh = false): Observable<BrowserState> {
     const q = refresh ? '?refresh=1' : '';
-    return this.http.get<BrowserState>(`${this.baseUrl}/tasks/${taskId}/browser/state${q}`);
+    return this.http.get<BrowserState>(`${this.baseUrl}/tasks/${taskId}/browser/state${q}`, quietly());
   }
 
   browserNavigate(taskId: number, url: string): Observable<BrowserState> {
-    return this.http.post<BrowserState>(`${this.baseUrl}/tasks/${taskId}/browser/navigate`, {
-      url,
-    });
+    return this.http.post<BrowserState>(`${this.baseUrl}/tasks/${taskId}/browser/navigate`, { url }, quietly());
   }
 
   browserTakeover(taskId: number, takeover: boolean): Observable<BrowserState> {
-    return this.http.post<BrowserState>(`${this.baseUrl}/tasks/${taskId}/browser/takeover`, {
-      takeover,
-    });
+    return this.http.post<BrowserState>(`${this.baseUrl}/tasks/${taskId}/browser/takeover`, { takeover }, quietly());
   }
 
   browserInteract(
@@ -634,13 +630,12 @@ export class HavenApi {
     return this.http.post<BrowserState>(
       `${this.baseUrl}/tasks/${taskId}/browser/interact`,
       payload,
+      quietly(),
     );
   }
 
   browserSetHeaded(taskId: number, headed: boolean): Observable<BrowserState> {
-    return this.http.post<BrowserState>(`${this.baseUrl}/tasks/${taskId}/browser/headed`, {
-      headed,
-    });
+    return this.http.post<BrowserState>(`${this.baseUrl}/tasks/${taskId}/browser/headed`, { headed }, quietly());
   }
 
   // Dev Server SSH
@@ -800,12 +795,9 @@ export class HavenApi {
   }
 
   // Traffic & Intercept
-  searchTraffic(host?: string, q?: string): Observable<{ exchanges: TrafficExchange[] }> {
-    const params = new URLSearchParams();
-    if (host) params.set('host', host);
-    if (q) params.set('q', q);
-    const suffix = params.toString() ? `?${params.toString()}` : '';
-    return this.http.get<{ exchanges: TrafficExchange[] }>(`${this.baseUrl}/traffic${suffix}`);
+  searchTraffic(query: { task_id?: number; host?: string; q?: string }): Observable<{ exchanges: TrafficExchange[] }> {
+    const params = Object.fromEntries(Object.entries(query).filter(([, value]) => value));
+    return this.http.get<{ exchanges: TrafficExchange[] }>(`${this.baseUrl}/traffic`, { params, ...quietly() });
   }
 
   getTrafficDetail(
@@ -815,13 +807,14 @@ export class HavenApi {
       exchange: TrafficExchange;
       request_body: string;
       response_body: string;
-    }>(`${this.baseUrl}/traffic/${id}`);
+    }>(`${this.baseUrl}/traffic/${id}`, quietly());
   }
 
   replayTraffic(id: string): Observable<{ replayed: TrafficExchange }> {
     return this.http.post<{ replayed: TrafficExchange }>(
       `${this.baseUrl}/traffic/${id}/replay`,
       {},
+      quietly(),
     );
   }
 
@@ -840,10 +833,11 @@ export class HavenApi {
     return this.http.post<{ rule: InterceptRule }>(`${this.baseUrl}/intercept/rules`, rule);
   }
 
-  listPendingApprovals(all = false): Observable<{ pending: PendingApproval[] }> {
-    return this.http.get<{ pending: PendingApproval[] }>(
-      `${this.baseUrl}/intercept/pending?all=${all}`,
-    );
+  listPendingApprovals(query: { task_id?: number; all?: boolean }): Observable<{ pending: PendingApproval[] }> {
+    return this.http.get<{ pending: PendingApproval[] }>(`${this.baseUrl}/intercept/pending`, {
+      params: query,
+      ...quietly(),
+    });
   }
 
   decideApproval(id: number, approved: boolean, note?: string): Observable<{ ok: boolean }> {

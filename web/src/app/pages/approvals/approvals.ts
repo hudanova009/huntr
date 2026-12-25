@@ -25,7 +25,7 @@ export class Approvals implements OnInit {
   }
 
   protected load(): void {
-    this.api.listPendingApprovals(true).subscribe({
+    this.api.listPendingApprovals({ all: true }).subscribe({
       next: (r) => this.pending.set(r.pending),
     });
     this.api.listInterceptRules().subscribe({

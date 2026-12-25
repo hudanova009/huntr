@@ -1,0 +1,85 @@
+<header class="between head">
+  <div>
+    <h1>{{ t().pages.browser }}</h1>
+    <p class="muted">{{ t().browser.hint }}</p>
+  </div>
+  <div class="row">
+    <button type="button" [class.secondary]="!state()?.takeover" [disabled]="busy()" (click)="takeover()">
+      <app-icon [name]="state()?.takeover ? 'play' : 'hand'" [size]="16" /> {{ state()?.takeover ? t().browser.giveBack : t().browser.takeOver }}
+    </button>
+    <button type="button" class="secondary" [disabled]="busy()" (click)="realWindow()">
+      <app-icon name="external" [size]="16" /> {{ state()?.headed ? t().browser.closeWindow : t().browser.openWindow }}
+    </button>
+  </div>
+</header>
+
+@if (error()) {
+  <p class="notice bad" role="alert"><app-icon name="alert" /> {{ error() }}</p>
+}
+@if (state()?.takeover) {
+  <p class="notice ok" role="status"><app-icon name="hand" /> {{ t().browser.inControl }}</p>
+}
+
+<form class="address" novalidate (submit)="$event.preventDefault(); go()">
+  <button type="button" class="ghost icon" [attr.aria-label]="t().browser.back" [title]="t().browser.back" [disabled]="!open()" (click)="act({ kind: 'back' })"><app-icon name="back" /></button>
+  <button type="button" class="ghost icon flip" [attr.aria-label]="t().browser.forward" [title]="t().browser.forward" [disabled]="!open()" (click)="act({ kind: 'forward' })"><app-icon name="back" /></button>
+  <button type="button" class="ghost icon" [attr.aria-label]="t().browser.reload" [title]="t().browser.reload" [disabled]="!open()" (click)="act({ kind: 'reload' })"><app-icon name="refresh" /></button>
+  <input name="address" type="url" [attr.aria-label]="t().browser.address" [value]="address()" (input)="editAddress($event)" />
+  <button type="submit" [disabled]="busy()">
+    @if (busy()) {
+      <span class="spinner"></span>
+    }
+    {{ t().browser.go }}
+  </button>
+</form>
+
+<div class="columns">
+  <div>
+    <div class="screen" [class.mine]="state()?.takeover" tabindex="0" [attr.aria-label]="t().browser.screen" (keydown)="keydown($event)">
+      @if (state()?.screenshot_b64; as picture) {
+        <img [src]="'data:image/png;base64,' + picture" [alt]="state()?.title ?? ''" draggable="false" (click)="click($event)" (wheel)="wheel($event)" />
+        @if (marker(); as m) {
+          <span class="marker" [style.left.%]="m.x" [style.top.%]="m.y"></span>
+        }
+      } @else {
+        <div class="none">
+          <app-icon name="browser" [size]="34" />
+          <p>{{ t().browser.none }}</p>
+        </div>
+      }
+    </div>
+    @if (state()?.title; as title) {
+      <p class="muted title">{{ title }}</p>
+    }
+    <form class="row typing" novalidate (submit)="$event.preventDefault(); sendText()">
+      <input name="text" [attr.aria-label]="t().browser.typeHint" [placeholder]="t().browser.typeHint" [value]="toType()" (input)="toType.set(text($event))" />
+      <button type="submit" class="secondary sm" [disabled]="!open()">{{ t().browser.type }}</button>
+      @for (key of ['Enter', 'Tab', 'Backspace']; track key) {
+        <button type="button" class="ghost sm" [disabled]="!open()" (click)="act({ kind: 'key', key })">{{ key }}</button>
+      }
+    </form>
+  </div>
+
+  <div>
+    <section class="card">
+      <h2>{{ t().browser.actions }}</h2>
+      <ul>
+        @for (a of state()?.actions ?? []; track $index) {
+          <li><b>{{ a.action }}</b> {{ a.detail }}</li>
+        } @empty {
+          <li class="muted">{{ t().browser.noActions }}</li>
+        }
+      </ul>
+    </section>
+    <section class="card">
+      <h2>{{ t().browser.requests }}</h2>
+      <ul>
+        @for (r of state()?.network ?? []; track $index) {
+          <li><b>{{ r.method }} {{ r.status }}</b> {{ r.url }}</li>
+        } @empty {
+          <li class="muted">{{ t().browser.noRequests }}</li>
+        }
+      </ul>
+    </section>
+  </div>
+</div>

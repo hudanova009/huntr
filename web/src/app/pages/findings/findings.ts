@@ -245,7 +245,7 @@ export class Findings implements OnInit {
   }
 
   protected searchTraffic(): void {
-    this.api.searchTraffic(this.hostFilter.trim(), this.queryFilter.trim()).subscribe({
+    this.api.searchTraffic({ host: this.hostFilter.trim(), q: this.queryFilter.trim() }).subscribe({
       next: (r) => this.exchanges.set(r.exchanges),
     });
   }
@@ -266,7 +266,7 @@ export class Findings implements OnInit {
   }
 
   protected loadSafety(): void {
-    this.api.listPendingApprovals(true).subscribe({ next: (r) => this.pending.set(r.pending) });
+    this.api.listPendingApprovals({ all: true }).subscribe({ next: (r) => this.pending.set(r.pending) });
     this.api.listInterceptRules().subscribe({ next: (r) => this.rules.set(r.rules) });
   }
 

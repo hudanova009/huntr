@@ -51,7 +51,7 @@ export const textOf = (el: Element) => (el.textContent ?? '').replace(/\s+/g, ' 
 /** Presses the button or link with this text or label. */
 export function press(fixture: ComponentFixture<unknown>, text: string, root?: Element | null): void {
   const all = [...(root ?? (fixture.nativeElement as HTMLElement)).querySelectorAll<HTMLElement>('button, a')];
-  const found = all.find((b) => textOf(b).startsWith(text)) ?? all.find((b) => b.ariaLabel === text);
+  const found = all.find((b) => textOf(b) === text) ?? all.find((b) => textOf(b).startsWith(text)) ?? all.find((b) => b.ariaLabel === text);
   if (!found) throw new Error(`no button "${text}" in: ${all.map((b) => textOf(b) || b.ariaLabel).join(' | ')}`);
   found.click();
   fixture.detectChanges();
