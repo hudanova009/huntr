@@ -73,6 +73,18 @@ fn now() -> String {
     Utc::now().to_rfc3339()
 }
 
+/// Change the status of every finding a fix counts for, where `only` holds.
+fn set_status_of_findings(conn: &rusqlite::Connection, patch_id: i64, status: &str, only: &str) -> Result<()> {
+    conn.execute(
+        &format!(
+            "UPDATE findings SET status=?2 WHERE {only} AND (id=(SELECT finding_id FROM finding_patches WHERE id=?1)
+                OR id IN (SELECT finding_id FROM patch_findings WHERE patch_id=?1))"
+        ),
+        params![patch_id, status],
+    )?;
+    Ok(())
+}
+
 impl Database {
     /// Queue a fix for a finding. False when its website has no code source or
     /// the fix is being prepared right now.
@@ -235,6 +247,52 @@ impl Database {
             }
         }
         Ok(queued)
+    }
+
+    pub fn begin_retest(&self, patch_id: i64) -> Result<()> {
+        self.conn
+            .lock()
+            .unwrap()
+            .execute("UPDATE finding_patches SET retest_state='running', retest_result='' WHERE id=?1", params![patch_id])?;
+        Ok(())
+    }
+
+    /// Store the outcome of a retest: closed, open or unsure. A closed one proves
+    /// the fix and its findings, an open one takes that back. False when the retest
+    /// was cancelled meanwhile.
+    pub fn finish_retest(&self, patch_id: i64, state: &str, text: &str) -> Result<bool> {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        let stored = tx.execute(
+            "UPDATE finding_patches SET retest_state=?2, retest_result=?3, updated_at=?4,
+                status=CASE ?2 WHEN 'closed' THEN 'verified_fixed' WHEN 'open' THEN 'applied' ELSE status END
+             WHERE id=?1 AND retest_state='running' AND status IN ('applied','verified_fixed')",
+            params![patch_id, state, text, now()],
+        )? > 0;
+        let change = match state {
+            "closed" => Some(("fixed", "status IN ('open','confirmed')")),
+            "open" => Some(("open", "status='fixed'")),
+            _ => None,
+        };
+        if let (true, Some((status, only))) = (stored, change) {
+            set_status_of_findings(&tx, patch_id, status, only)?;
+        }
+        tx.commit()?;
+        Ok(stored)
+    }
+
+    /// Forget one unfinished retest, or all of them after a restart.
+    pub fn cancel_retests(&self, patch_id: Option<i64>) -> Result<()> {
+        self.conn.lock().unwrap().execute(
+            "UPDATE finding_patches SET retest_state='' WHERE retest_state='running' AND (?1 IS NULL OR id=?1)",
+            params![patch_id],
+        )?;
+        Ok(())
+    }
+
+    /// The proof of a fix is gone with the fix.
+    pub fn reopen_findings_of(&self, patch_id: i64) -> Result<()> {
+        set_status_of_findings(&self.conn.lock().unwrap(), patch_id, "open", "status='fixed'")
     }
 
     /// Tell the owner something about the fix of a finding.

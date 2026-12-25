@@ -1,3 +1,4 @@
+use crate::agent::retest::RetestClaim;
 use crate::browser::BrowserClient;
 use crate::db::{Database, NewAsset, NewFindingVerification};
 use crate::egress::EgressGovernor;
@@ -28,6 +29,8 @@ pub struct ToolContext {
     pub owner_node_id: Option<i64>,
     pub worker_name: String,
     pub todos: Arc<Mutex<HashMap<i64, Vec<String>>>>,
+    /// Answers of retests, by scan.
+    pub claims: Arc<Mutex<HashMap<i64, RetestClaim>>>,
 }
 
 pub fn goals_tools() -> Vec<ToolDefinition> {
@@ -61,6 +64,22 @@ pub fn verify_tools() -> Vec<ToolDefinition> {
         def_list_findings(),
         def_traffic_get(),
         def_verify_finding(),
+    ]
+}
+
+pub fn retest_tools() -> Vec<ToolDefinition> {
+    vec![
+        def_list_task_credentials(),
+        def_auth_login(),
+        def_browser_navigate(),
+        def_browser_snapshot(),
+        def_browser_click(),
+        def_browser_fill(),
+        def_identity_diff(),
+        def_web_fetch(),
+        def_raw_http(),
+        def_traffic_get(),
+        def_report_retest(),
     ]
 }
 
@@ -780,6 +799,23 @@ pub async fn execute_tool(ctx: &ToolContext, name: &str, args: &Value) -> Result
             })?;
             Ok(json!({"verification_id": id, "finding_id": finding_id, "outcome": outcome}).to_string())
         }
+        "report_retest" => {
+            let flag = |name: &str| {
+                let value = args.get(name).ok_or_else(|| anyhow!("missing '{}'", name))?;
+                value
+                    .as_bool()
+                    .or_else(|| value.as_str().and_then(|s| s.trim().to_lowercase().parse().ok()))
+                    .ok_or_else(|| anyhow!("'{}' must be true or false", name))
+            };
+            let notes = args.get("notes").and_then(|v| v.as_str()).unwrap_or("");
+            let claim = RetestClaim {
+                poc_works: flag("poc_works")?,
+                page_works: flag("page_works")?,
+                notes: notes.chars().take(800).collect(),
+            };
+            ctx.claims.lock().unwrap().insert(ctx.exploration_id, claim);
+            Ok(json!({"ok": true}).to_string())
+        }
         "report_functional_bug" => {
             let name = args
                 .get("name")
@@ -1325,6 +1361,22 @@ fn def_browser_click() -> ToolDefinition {
     }
 }
 
+fn def_report_retest() -> ToolDefinition {
+    ToolDefinition {
+        name: "report_retest".into(),
+        description: "Report once whether the attack still works after the fix and whether the page still works for normal use.".into(),
+        input_schema: json!({
+            "type": "object",
+            "properties": {
+                "poc_works": {"type": "boolean"},
+                "page_works": {"type": "boolean"},
+                "notes": {"type": "string", "description": "What you sent and what came back"}
+            },
+            "required": ["poc_works", "page_works", "notes"]
+        }),
+    }
+}
+
 fn def_verify_finding() -> ToolDefinition {
     ToolDefinition {
         name: "verify_finding".into(),
@@ -1637,7 +1689,8 @@ mod tests {
             exploration_id: task.id,
             owner_node_id: None,
             worker_name: "verifier".into(),
-            todos: std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+            todos: Default::default(),
+            claims: Default::default(),
         }
     }
 

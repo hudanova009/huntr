@@ -266,6 +266,11 @@ impl EgressGovernor {
         None
     }
 
+    /// Forget every stored answer: the application may have changed.
+    pub fn cache_clear(&self) {
+        self.inner.read().unwrap().get_cache.lock().unwrap().clear();
+    }
+
     pub fn cache_put(&self, cache_key: String, value: String) {
         let r = self.inner.read().unwrap();
         if r.profile.is_off() || r.profile.cache_ttl_secs == 0 {

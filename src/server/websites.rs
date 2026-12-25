@@ -671,13 +671,38 @@ pub(super) mod tests {
     }
 
     #[tokio::test]
-    async fn retest_result_keeps_a_newer_status() {
+    async fn only_applied_fixes_are_retested() {
         let a = app();
         let patch = proposed_patch(&a).await;
-        a.state.db.update_patch_status(patch, "rolled_back", None, None).unwrap();
-        a.state.db.set_patch_retest_result(patch, "hasil").unwrap();
-        let p = a.state.db.get_finding_patch(patch).unwrap().unwrap();
-        assert_eq!((p.status.as_str(), p.retest_result.as_str()), ("rolled_back", "hasil"));
+        let retest = format!("/patches/{patch}/retest");
+        assert_eq!(a.call("POST", "/patches/99/retest", Value::Null).await.0, StatusCode::NOT_FOUND);
+        let (status, reply) = a.call("POST", &retest, Value::Null).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert!(reply["error"].as_str().unwrap().contains("belum diterapkan"), "{reply}");
+        a.state.db.update_patch_status(patch, "applied", None, None).unwrap();
+        let (status, reply) = a.call("POST", &retest, Value::Null).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert!(reply["error"].as_str().unwrap().contains("Layanan AI"), "{reply}");
+
+        crate::agent::testing::use_ai(&a.state.db, |_| crate::agent::testing::text("nothing")).await;
+        let (status, reply) = a.call("POST", &retest, Value::Null).await;
+        assert_eq!((status, &reply["retest_state"]), (StatusCode::ACCEPTED, &json!("running")));
+    }
+
+    #[tokio::test]
+    async fn retest_waits_for_the_running_scan() {
+        let a = app();
+        let patch = proposed_patch(&a).await;
+        let db = &a.state.db;
+        db.update_patch_status(patch, "applied", None, None).unwrap();
+        crate::agent::testing::use_ai(db, |_| crate::agent::testing::text("nothing")).await;
+        let old = db.get_finding_patch(patch).unwrap().unwrap().exploration_id;
+        let site = db.website_id_of_task(old).unwrap();
+        let scan = db.create_website_scan(site, "S", "", "g", "custom", true, false, false).unwrap().id;
+        db.update_task_status(scan, "running").unwrap();
+        let (status, reply) = a.call("POST", &format!("/patches/{patch}/retest"), Value::Null).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert!(reply["error"].as_str().unwrap().contains("Tunggu"), "{reply}");
     }
 
     #[tokio::test]

@@ -778,6 +778,9 @@ pub struct FindingPatchRecord {
     /// The code changed under a waiting proposal; a new one is prepared.
     #[serde(default)]
     pub stale: bool,
+    /// Empty, running, closed, open or unsure; `retest_result` explains it.
+    #[serde(default)]
+    pub retest_state: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -2069,7 +2072,7 @@ impl Database {
         let conn = self.conn.lock().unwrap();
         Ok(conn.query_row(
             "SELECT COALESCE(SUM(input_tokens + output_tokens), 0), COUNT(*), COALESCE(SUM(cost_micros), 0)
-             FROM llm_usage WHERE exploration_id=?1 AND role NOT IN ('remediation','verifier','functional')",
+             FROM llm_usage WHERE exploration_id=?1 AND role NOT IN ('remediation','verifier','functional','retest')",
             params![exploration_id],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )?)
@@ -2571,6 +2574,7 @@ impl Database {
         Ok(patches)
     }
 
+    /// A retest from before the change says nothing about it, so it is forgotten.
     pub fn update_patch_status(
         &self,
         id: i64,
@@ -2584,21 +2588,11 @@ impl Database {
             "UPDATE finding_patches SET
                status=?1,
                backup_path=COALESCE(?2, backup_path),
-               retest_result=COALESCE(?3, retest_result),
+               retest_result=COALESCE(?3, ''),
+               retest_state='',
                updated_at=?4
              WHERE id=?5",
             params![status, backup_path, retest_result, now, id],
-        )?;
-        Ok(())
-    }
-
-    /// Store a retest summary. Leaves the status alone: it may have changed while
-    /// the replay was running.
-    pub fn set_patch_retest_result(&self, id: i64, summary: &str) -> Result<()> {
-        let conn = self.conn.lock().unwrap();
-        conn.execute(
-            "UPDATE finding_patches SET retest_result=?1, updated_at=?2 WHERE id=?3",
-            params![summary, Utc::now().to_rfc3339(), id],
         )?;
         Ok(())
     }
@@ -2644,7 +2638,7 @@ fn map_task(r: &rusqlite::Row<'_>) -> rusqlite::Result<TaskRecord> {
 }
 
 const PATCH_COLS: &str = "id, finding_id, exploration_id, file_path, root_cause, original_code, patched_code, unified_diff, status, backup_path, retest_result, created_at, updated_at, search_block, replace_block,
-    (SELECT json_group_array(l.finding_id) FROM patch_findings l WHERE l.patch_id=finding_patches.id), stale";
+    (SELECT json_group_array(l.finding_id) FROM patch_findings l WHERE l.patch_id=finding_patches.id), stale, retest_state";
 
 fn map_patch(r: &rusqlite::Row<'_>) -> rusqlite::Result<FindingPatchRecord> {
     Ok(FindingPatchRecord {
@@ -2665,6 +2659,7 @@ fn map_patch(r: &rusqlite::Row<'_>) -> rusqlite::Result<FindingPatchRecord> {
         replace_block: r.get(14)?,
         shared_with: serde_json::from_str(&r.get::<_, String>(15)?).unwrap_or_default(),
         stale: r.get(16)?,
+        retest_state: r.get(17)?,
     })
 }
 

@@ -110,7 +110,7 @@ fn upgrade(conn: &Connection, version: i64) -> Result<()> {
 }
 
 /// v2: why a scan ended, whether its queue of fixes is paused, and which
-/// proposals no longer fit the code.
+/// proposals no longer fit the code, and the last retest of a fix.
 fn to_v2(conn: &Connection) -> Result<()> {
     if !column_exists(conn, "explorations", "end_reason")? {
         conn.execute_batch("ALTER TABLE explorations ADD COLUMN end_reason TEXT NOT NULL DEFAULT '';")?;
@@ -120,6 +120,9 @@ fn to_v2(conn: &Connection) -> Result<()> {
     }
     if !column_exists(conn, "finding_patches", "stale")? {
         conn.execute_batch("ALTER TABLE finding_patches ADD COLUMN stale INTEGER NOT NULL DEFAULT 0;")?;
+    }
+    if !column_exists(conn, "finding_patches", "retest_state")? {
+        conn.execute_batch("ALTER TABLE finding_patches ADD COLUMN retest_state TEXT NOT NULL DEFAULT '';")?;
     }
     Ok(())
 }
@@ -586,6 +589,7 @@ CREATE TABLE finding_patches (
                  DROP TABLE fix_jobs;
                  DROP TABLE patch_findings;
                  ALTER TABLE finding_patches DROP COLUMN stale;
+                 ALTER TABLE finding_patches DROP COLUMN retest_state;
                  PRAGMA user_version = 1;",
             )
             .unwrap();

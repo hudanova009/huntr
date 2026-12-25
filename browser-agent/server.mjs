@@ -90,7 +90,7 @@ function attachNetworkListener(page, state) {
           resource_type: rt,
           at: new Date().toISOString(),
         });
-        if (state.network.length > 100) state.network.shift();
+        if (state.network.length > 500) state.network.shift();
       }
     } catch {
       // ignore closed page
@@ -299,6 +299,11 @@ const server = http.createServer(async (req, res) => {
         await captureFrame(st);
       }
       return sendJson(res, 200, serializeState(st));
+    }
+
+    if (req.method === 'GET' && url.pathname === '/requests') {
+      const st = sessions.get(url.searchParams.get('task_id') || 'default');
+      return sendJson(res, 200, { requests: st ? st.network : [] });
     }
 
     if (req.method !== 'POST') return sendJson(res, 405, { error: 'method not allowed' });

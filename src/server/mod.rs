@@ -1,6 +1,6 @@
 use crate::agent::engine::{Conflict, Engine};
 use crate::agent::remediation::{
-    apply_patch, describe_replay, generate_patch_for_finding, reject_patch, resolve_code_source, undo_patch,
+    apply_patch, generate_patch_for_finding, reject_patch, resolve_code_source, undo_patch,
     PatchActionError,
 };
 use crate::agent::tools::run_identity_diff_for_task;
@@ -1416,30 +1416,17 @@ async fn reject_finding_patch(
     Ok(Json(json!({ "ok": true, "status": p.status })))
 }
 
-/// Replay the PoC and report what the server answers. Never marks anything as fixed.
+/// Repeat the attack in the background; the patch carries the outcome.
 async fn retest_finding_patch(
     State(st): State<AppState>,
     AxumPath(id): AxumPath<i64>,
-) -> Result<Json<Value>, ApiError> {
+) -> Result<(StatusCode, Json<Value>), ApiError> {
     let patch = st
         .db
         .get_finding_patch(id)?
         .ok_or_else(|| ApiError::not_found(tr!("Perbaikan tidak ditemukan.", "Fix not found.")))?;
-    let traffic_ids = st.db.list_finding_evidence_traffic_ids(patch.finding_id)?;
-    let summary = match traffic_ids.first() {
-        Some(tid) => {
-            let before = st.db.get_traffic_exchange(tid)?.map(|o| o.status_code).unwrap_or(200);
-            let after = st.traffic.replay(tid).await?.status_code;
-            describe_replay(before as u16, after as u16)
-        }
-        None => tr!(
-            "Temuan ini tidak punya rekaman permintaan untuk diulang; uji langkah PoC secara manual.",
-            "This finding has no recorded request to repeat; test the PoC steps by hand."
-        ),
-    };
-    st.db
-        .set_patch_retest_result(patch.id, &summary)?;
-    Ok(Json(json!({ "ok": true, "retest_result": summary })))
+    st.engine.start_retest(&patch)?;
+    Ok((StatusCode::ACCEPTED, Json(json!({ "ok": true, "retest_state": "running" }))))
 }
 
 async fn rollback_finding_patch(
@@ -1448,6 +1435,7 @@ async fn rollback_finding_patch(
 ) -> Result<Json<Value>, ApiError> {
     let p = finish_even_if_disconnected(async move {
         let undone = undo_patch(&st.db, &st.patch_lock, id).await?;
+        st.engine.stop_retest_of(id);
         st.engine.start_fixer(undone.exploration_id);
         Ok::<_, PatchActionError>(undone)
     })

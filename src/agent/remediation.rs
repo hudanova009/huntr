@@ -561,6 +561,9 @@ pub async fn undo_patch(db: &Database, lock: &Mutex<()>, id: i64) -> PatchResult
     {
         WriteOutcome::Written { .. } => {
             db.update_patch_status(id, "rolled_back", None, Some(&tr!("Perbaikan dibatalkan", "Fix undone")))?;
+            if p.status == "verified_fixed" {
+                db.reopen_findings_of(id)?;
+            }
             check_other_proposals(db, &source, &p).await;
             load_patch(db, id)
         }
@@ -579,29 +582,6 @@ pub async fn reject_patch(db: &Database, lock: &Mutex<()>, id: i64) -> PatchResu
     require_status(&p, &["proposed"], tr!("ditolak", "rejected"))?;
     db.update_patch_status(id, "rejected", None, None)?;
     load_patch(db, id)
-}
-
-/// Report a replayed PoC as it is. A status code alone never proves a fix.
-pub fn describe_replay(before: u16, after: u16) -> String {
-    if after >= 500 {
-        tr!(
-            "Aplikasi menjawab error (HTTP {}, sebelumnya {}). Ini bukan bukti celah tertutup; periksa apakah aplikasi masih berjalan benar.",
-            "The application answered with an error (HTTP {}, before: {}). This does not prove the hole is closed; check that the application still works.",
-            after, before
-        )
-    } else if after >= 400 && before < 400 {
-        tr!(
-            "Permintaan PoC kini ditolak (HTTP {}, sebelumnya {}). Pastikan halaman masih berfungsi untuk pengguna sah.",
-            "The PoC request is now refused (HTTP {}, before: {}). Make sure the page still works for legitimate users.",
-            after, before
-        )
-    } else {
-        tr!(
-            "Server menjawab HTTP {} (sebelumnya {}). Kode status saja belum menentukan; bandingkan isi jawabannya di Lalu lintas.",
-            "The server answered HTTP {} (before: {}). The status code alone decides nothing; compare the answers in Traffic.",
-            after, before
-        )
-    }
 }
 
 #[cfg(test)]
@@ -732,14 +712,26 @@ mod tests {
         conflict_text(reject_patch(&f.db, &lock, q.id).await);
     }
 
-    #[test]
-    fn replay_never_claims_a_fix() {
-        for after in [200, 302, 403, 500] {
-            let t = describe_replay(200, after).to_uppercase();
-            assert!(!t.contains("FIXED") && !t.contains("VERIFIED"), "{t}");
-        }
-        assert!(describe_replay(200, 500).contains("error"));
-        assert!(describe_replay(200, 403).contains("403"));
+    #[tokio::test]
+    async fn undoing_a_proven_fix_reopens_its_findings() {
+        let f = fixture("a = 1\n");
+        let lock = tokio::sync::Mutex::new(());
+        let patch = f.propose("a = 1", "a = 10").await;
+        let second = f.another().id;
+        f.db.link_patch(patch.id, second).unwrap();
+        apply_patch(&f.db, &lock, patch.id).await.unwrap();
+        f.db.begin_retest(patch.id).unwrap();
+        assert!(f.db.finish_retest(patch.id, "closed", "proven").unwrap());
+        let statuses = || [f.finding, second].map(|id| f.db.get_finding(id).unwrap().unwrap().status);
+        assert_eq!(statuses(), ["fixed", "fixed"]);
+        f.db.begin_retest(patch.id).unwrap();
+        let undone = undo_patch(&f.db, &lock, patch.id).await.unwrap();
+        assert_eq!((undone.status.as_str(), undone.retest_state.as_str()), ("rolled_back", ""));
+        assert_eq!(statuses(), ["open", "open"]);
+        assert!(!f.db.finish_retest(patch.id, "closed", "late").unwrap(), "a late answer is dropped");
+        assert_eq!(f.status(patch.id), "rolled_back");
+        let again = apply_patch(&f.db, &lock, patch.id).await.unwrap();
+        assert_eq!((again.retest_state.as_str(), again.retest_result.as_str()), ("", ""), "old results do not count");
     }
 
     // ---- AI loop -----------------------------------------------------------

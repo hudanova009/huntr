@@ -1,4 +1,5 @@
 use crate::agent::fixer::Fixer;
+use crate::agent::retest::{Retest, RetestClaim};
 use crate::agent::prompts::{
     localized, FUNCTIONAL_MAP_PROMPT, GOALS_PROMPT, PLANNER_PROMPT, VERIFY_PROMPT, WORKER_PROMPT,
 };
@@ -65,26 +66,29 @@ pub struct EngineEvent {
 
 #[derive(Clone)]
 pub struct Engine {
-    cfg: AppConfig,
+    pub(super) cfg: AppConfig,
     pub(super) db: Database,
     pub(super) llm: LlmPool,
     interceptor: Interceptor,
     traffic: TrafficManager,
-    egress: EgressGovernor,
+    pub(super) egress: EgressGovernor,
     oob: OobStore,
-    browser: BrowserClient,
+    pub(super) browser: BrowserClient,
     events: broadcast::Sender<EngineEvent>,
     todos: Arc<Mutex<HashMap<i64, Vec<String>>>>,
-    running: Arc<Mutex<HashMap<i64, RunningTask>>>,
+    pub(super) running: Arc<Mutex<HashMap<i64, RunningTask>>>,
     /// Longest wait between two planning rounds.
     pub(super) idle_wait: Duration,
     /// Workers that prepare fixes, by scan.
     pub(super) fixers: Arc<Mutex<HashMap<i64, Fixer>>>,
+    /// Retests of applied fixes, by website, and what their AI reported, by scan.
+    pub(super) retests: Arc<Mutex<HashMap<i64, Retest>>>,
+    pub(super) claims: Arc<Mutex<HashMap<i64, RetestClaim>>>,
     /// Wait before asking a busy AI service again.
     pub(super) fix_wait: Duration,
 }
 
-struct RunningTask {
+pub(super) struct RunningTask {
     wake: Arc<Notify>,
     /// Ends the search at once; what follows it depends on the scan's status.
     stop_search: Arc<Notify>,
@@ -117,6 +121,8 @@ impl Engine {
             running: Arc::new(Mutex::new(HashMap::new())),
             idle_wait: Duration::from_secs(20),
             fixers: Arc::new(Mutex::new(HashMap::new())),
+            retests: Arc::new(Mutex::new(HashMap::new())),
+            claims: Arc::new(Mutex::new(HashMap::new())),
             fix_wait: Duration::from_secs(30),
         }
     }
@@ -140,7 +146,7 @@ impl Engine {
         self.refuse_other_scan(website_id, None, &self.running.lock().unwrap())
     }
 
-    fn refuse_other_scan(&self, website_id: i64, own: Option<i64>, running: &HashMap<i64, RunningTask>) -> Result<()> {
+    pub(super) fn refuse_other_scan(&self, website_id: i64, own: Option<i64>, running: &HashMap<i64, RunningTask>) -> Result<()> {
         // The optional function test still uses the browser after a scan is verified.
         let working = running.keys().copied().find(|id| self.db.website_id_of_task(*id).is_ok_and(|w| w == website_id));
         match self.db.active_scan_of_website(website_id)?.or(working) {
@@ -186,6 +192,10 @@ impl Engine {
     }
 
     fn spawn_scan(&self, map: &mut HashMap<i64, RunningTask>, exploration_id: i64, search: bool) {
+        if let Ok(website_id) = self.db.website_id_of_task(exploration_id) {
+            self.stop_retest_on(website_id);
+        }
+        self.egress.cache_clear();
         let wake = Arc::new(Notify::new());
         let stop_search = Arc::new(Notify::new());
         let work = self.clone().run_scan(exploration_id, search, wake.clone(), stop_search.clone());
@@ -206,6 +216,7 @@ impl Engine {
     /// the newest one, the others wait for the owner.
     pub fn resume_running_tasks(&self) {
         let _ = self.db.requeue_interrupted_fixes(None);
+        let _ = self.db.cancel_retests(None);
         let Ok(tasks) = self.db.list_tasks() else {
             return;
         };
@@ -290,6 +301,7 @@ impl Engine {
             rt.handle.abort();
         }
         self.stop_fixer(exploration_id);
+        self.stop_retests_of_scan(exploration_id);
         self.todos.lock().unwrap().remove(&exploration_id);
         self.emit(exploration_id, "engine", "status", &tr!("Scan dihapus", "Scan deleted"));
     }
@@ -703,7 +715,7 @@ impl Engine {
     }
 
     #[allow(clippy::too_many_arguments)]
-    async fn run_agent_turns(
+    pub(super) async fn run_agent_turns(
         &self,
         exploration_id: i64,
         owner_node_id: Option<i64>,
@@ -736,6 +748,7 @@ impl Engine {
             owner_node_id,
             worker_name: role_name.to_string(),
             todos: self.todos.clone(),
+            claims: self.claims.clone(),
         };
 
         let mut last_text = String::new();

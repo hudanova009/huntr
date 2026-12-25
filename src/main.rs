@@ -2,6 +2,7 @@
 
 mod agent;
 mod browser;
+mod compare;
 mod config;
 mod crypto;
 mod db;

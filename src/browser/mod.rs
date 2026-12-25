@@ -2,6 +2,7 @@ use crate::security::intercept::own_ports;
 use crate::tr;
 use anyhow::{anyhow, Result};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
+use chrono::{DateTime, Utc};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -217,6 +218,20 @@ impl BrowserClient {
     pub async fn set_takeover(&self, task_id: i64, takeover: bool) -> Result<Value> {
         self.post_json("/takeover", json!({ "task_id": task_id, "takeover": takeover }))
             .await
+    }
+
+    /// The pages and data a scan's browser asked for since `start`: status and address.
+    pub async fn requests_since(&self, task_id: i64, start: DateTime<Utc>) -> Vec<(u16, String)> {
+        let address = format!("{}/requests?task_id={}", self.base_url, task_id);
+        let reply = match self.client.get(address).timeout(Duration::from_secs(5)).send().await {
+            Ok(reply) => reply.json::<Value>().await.unwrap_or_default(),
+            Err(_) => return Vec::new(), // no browser was used
+        };
+        let list = reply["requests"].as_array().cloned().unwrap_or_default();
+        list.iter()
+            .filter(|r| r["at"].as_str().and_then(|at| at.parse::<DateTime<Utc>>().ok()).is_some_and(|at| at >= start))
+            .filter_map(|r| Some((r["status"].as_u64()? as u16, r["url"].as_str()?.to_string())))
+            .collect()
     }
 
     pub async fn state(&self, task_id: i64, refresh: bool) -> Result<BrowserState> {
