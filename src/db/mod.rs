@@ -319,6 +319,13 @@ CREATE TABLE IF NOT EXISTS task_ssh_targets (
     updated_at      TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS local_code_target (
+    exploration_id  INTEGER PRIMARY KEY REFERENCES explorations(id) ON DELETE CASCADE,
+    app_root_path   TEXT NOT NULL,
+    auto_git_branch INTEGER NOT NULL DEFAULT 0,
+    created_at      TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS finding_patches (
     id             INTEGER PRIMARY KEY AUTOINCREMENT,
     finding_id     INTEGER NOT NULL REFERENCES findings(id) ON DELETE CASCADE,
@@ -622,6 +629,14 @@ pub struct SshTargetRecord {
     pub app_root_path: String,
     pub auto_git_branch: bool,
     pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LocalCodeTarget {
+    pub exploration_id: i64,
+    pub app_root_path: String,
+    pub auto_git_branch: bool,
+    pub created_at: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -2624,6 +2639,56 @@ impl Database {
         Ok(deleted > 0)
     }
 
+    pub fn upsert_local_code_target(
+        &self,
+        exploration_id: i64,
+        app_root_path: &str,
+        auto_git_branch: bool,
+    ) -> Result<LocalCodeTarget> {
+        let now = Utc::now().to_rfc3339();
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO local_code_target(exploration_id, app_root_path, auto_git_branch, created_at)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(exploration_id) DO UPDATE SET
+               app_root_path=excluded.app_root_path,
+               auto_git_branch=excluded.auto_git_branch",
+            params![exploration_id, app_root_path.trim(), auto_git_branch as i32, now],
+        )?;
+        drop(conn);
+        self.get_local_code_target(exploration_id)?
+            .ok_or_else(|| anyhow!("local code target missing after upsert"))
+    }
+
+    pub fn get_local_code_target(&self, exploration_id: i64) -> Result<Option<LocalCodeTarget>> {
+        let conn = self.conn.lock().unwrap();
+        let row = conn
+            .query_row(
+                "SELECT exploration_id, app_root_path, auto_git_branch, created_at
+                 FROM local_code_target WHERE exploration_id=?1",
+                params![exploration_id],
+                |r| {
+                    Ok(LocalCodeTarget {
+                        exploration_id: r.get(0)?,
+                        app_root_path: r.get(1)?,
+                        auto_git_branch: r.get::<_, i32>(2)? != 0,
+                        created_at: r.get(3)?,
+                    })
+                },
+            )
+            .optional()?;
+        Ok(row)
+    }
+
+    pub fn delete_local_code_target(&self, exploration_id: i64) -> Result<bool> {
+        let conn = self.conn.lock().unwrap();
+        let deleted = conn.execute(
+            "DELETE FROM local_code_target WHERE exploration_id=?1",
+            params![exploration_id],
+        )?;
+        Ok(deleted > 0)
+    }
+
     // -------------------------------------------------------------------------
     // Finding Patches (GitLab-style Code Remediation & Auto-Retest)
     // -------------------------------------------------------------------------
@@ -2865,6 +2930,30 @@ fn mask_api_key(key: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_local_code_target_crud() {
+        let db = Database::open_in_memory(SecretBox::from_bytes([7u8; 32])).unwrap();
+        let task = db
+            .create_task(
+                "Local App",
+                "scope",
+                "goal",
+                &[("domain".into(), "example.com".into())],
+                true,
+                false,
+                false,
+            )
+            .unwrap();
+        let exp = task.id;
+        assert!(db.get_local_code_target(exp).unwrap().is_none());
+        let rec = db.upsert_local_code_target(exp, "D:/PROJECT/app", true).unwrap();
+        assert_eq!(rec.app_root_path, "D:/PROJECT/app");
+        assert!(rec.auto_git_branch);
+        assert!(db.get_local_code_target(exp).unwrap().is_some());
+        assert!(db.delete_local_code_target(exp).unwrap());
+        assert!(db.get_local_code_target(exp).unwrap().is_none());
+    }
 
     #[test]
     fn test_dual_graph_and_coverage() {
