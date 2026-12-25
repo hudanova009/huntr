@@ -69,6 +69,8 @@ describe('Settings', () => {
         of({ profile: { name: 'balanced', rps: 5, burst: 10, user_agent: 'Audit/1' }, stats: [{ host: 'contoh.id', sent: 7 }] }),
       ),
       setEgressProfile: vi.fn(() => of({})),
+      getScanLimit: vi.fn(() => of({ limit: 2 })),
+      setScanLimit: vi.fn((limit: number) => of({ limit })),
       listInterceptRules: vi.fn(() => of({ rules: [rule] })),
       createInterceptRule: vi.fn(() => of({ rule })),
       listSkills: vi.fn(() => of({ skills: [playbook(), playbook({ id: 3, slug: 'uji-api', name: 'Uji API', is_builtin: false, enabled: false })] })),
@@ -219,6 +221,22 @@ describe('Settings', () => {
     expect(text()).toContain('contoh.id');
     press(fixture, 'Pelan');
     expect(api['setEgressProfile'].mock.calls).toEqual([['quiet', 'Audit/1']]);
+  });
+
+  it('changes how many scans run at the same time', async () => {
+    const { fixture, text, el } = await open('/pengaturan?tab=kecepatan');
+    const chosen = () => [...el.querySelectorAll('app-scan-limit [aria-pressed="true"]')].map(textOf);
+    expect([...el.querySelectorAll('app-scan-limit .segmented button')].map(textOf)).toEqual(['1', '2', '3', '4']);
+    expect([chosen(), text().includes('kuota AI yang sama')]).toEqual([['2'], true]);
+    const before = api['activeScans'].mock.calls.length;
+    press(fixture, '3', el.querySelector('app-scan-limit'));
+    expect(api['setScanLimit'].mock.calls).toEqual([[3]]);
+    expect([chosen(), textOf(el.querySelector('app-scan-limit')!).includes('Tersimpan')]).toEqual([['3'], true]);
+    expect(api['activeScans'].mock.calls.length).toBe(before + 1); // buttons that start a scan follow
+
+    api['setScanLimit'].mockReturnValue(throwError(() => new HttpErrorResponse({ status: 500 })));
+    press(fixture, '4', el.querySelector('app-scan-limit'));
+    expect([chosen(), textOf(el.querySelector('app-scan-limit')!).includes('Tersimpan')]).toEqual([['3'], false]);
   });
 
   describe('approval rules', () => {

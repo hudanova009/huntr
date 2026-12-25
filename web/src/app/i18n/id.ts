@@ -158,6 +158,9 @@ export const id = {
     start: 'Mulai Scan',
     again: 'Scan ulang',
     waitForOther: 'Tunggu sampai scan yang berjalan selesai.',
+    tooMany: (n: number, names: string) =>
+      `Sudah ada ${n} scan berjalan: ${names}. Tunggu, jeda, atau selesaikan salah satunya, atau ubah batasnya di Pengaturan.`,
+    changeLimit: 'Ubah batas',
     customType: 'Tujuan sendiri',
   },
   start: {
@@ -526,6 +529,10 @@ export const id = {
       userAgentHint: 'Nama yang tercatat di log website, supaya pengelolanya mengenali uji ini.',
       untilRestart: 'Pilihan ini kembali ke bawaan saat HAVEN dijalankan ulang.',
       sent: 'Permintaan terkirim per host',
+    },
+    scanLimit: {
+      title: 'Scan bersamaan',
+      hint: 'Setiap scan memakai kuota AI yang sama. Dengan kunci gratis, 1 scan biasanya lebih cepat selesai daripada 2.',
     },
     rules: {
       add: 'Tambah aturan',

@@ -2,10 +2,10 @@ import { Component } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { Router, provideRouter } from '@angular/router';
 import { Subject, of } from 'rxjs';
-import { HavenApi, TaskRecord } from '../../api/haven-api';
+import { ActiveScan, HavenApi, TaskRecord } from '../../api/haven-api';
 import { WebsiteStore } from '../../core/website-store';
 import { Question, ConfirmService } from '../../ui/confirm';
-import { press, scan, site, textOf } from '../../testing';
+import { activeScan, press, scan, site, textOf } from '../../testing';
 import { History } from './history';
 
 @Component({ template: '' })
@@ -14,11 +14,12 @@ class Blank {}
 describe('History', () => {
   let scans: TaskRecord[];
   let yes: boolean;
+  let working: ActiveScan[] = [];
 
   function open() {
     const ask = vi.fn(async (_q: Question) => yes);
     const api = {
-      activeScans: () => of(),
+      activeScans: () => of({ limit: 2, scans: working }),
       getWebsite: vi.fn(() => of({ website: site(), scans })),
       deleteTask: vi.fn((id: number) => {
         scans = scans.filter((s) => s.id !== id);
@@ -66,6 +67,15 @@ describe('History', () => {
     const { row } = open();
     const button = [...row(3).querySelectorAll('button')].find((b) => textOf(b) === 'Lanjutkan')!;
     expect(button.disabled).toBe(true);
+  });
+
+  it('cannot continue a scan while other websites fill every place', () => {
+    scans = [scan({ id: 3, status: 'paused' })];
+    working = [activeScan({ id: 7, website_name: 'Portal Desa' }), activeScan({ id: 5, website_name: 'Arsip' })];
+    const { row } = open();
+    const button = [...row(3).querySelectorAll('button')].find((b) => textOf(b) === 'Lanjutkan')!;
+    expect([button.disabled, button.title]).toEqual([true, 'Sudah ada 2 scan berjalan: Portal Desa (Scan #7), Arsip (Scan #5). Tunggu, jeda, atau selesaikan salah satunya, atau ubah batasnya di Pengaturan.']);
+    working = [];
   });
 
   it('warns that undo is lost only when fixes were applied', async () => {

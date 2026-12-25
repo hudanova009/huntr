@@ -860,6 +860,14 @@ export class HavenApi {
     return this.http.put(`${this.baseUrl}/egress/profile`, { name, user_agent });
   }
 
+  getScanLimit(): Observable<{ limit: number }> {
+    return this.http.get<{ limit: number }>(`${this.baseUrl}/scan-limit`);
+  }
+
+  setScanLimit(limit: number): Observable<{ limit: number }> {
+    return this.http.put<{ limit: number }>(`${this.baseUrl}/scan-limit`, { limit });
+  }
+
   sendRawHttp(payload: {
     method: string;
     url: string;

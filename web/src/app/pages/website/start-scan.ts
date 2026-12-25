@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, computed, inject, input, output, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, input, linkedSignal, output, signal } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
 import { HavenApi, WebsiteSummary } from '../../api/haven-api';
 import { AppStatus } from '../../core/app-status.service';
@@ -50,12 +50,18 @@ import { Icon } from '../../ui/icon';
             <span>{{ t().start.aiMissing }} <a routerLink="/pengaturan" [queryParams]="{ tab: 'ai' }">{{ t().config.ai.add }}</a></span>
           </div>
         }
+        @if (store.blocked(); as why) {
+          <div class="notice warn">
+            <app-icon name="info" />
+            <span>{{ why }} @if (!store.busy()) { <a routerLink="/pengaturan" [queryParams]="{ tab: 'kecepatan' }">{{ t().scan.changeLimit }}</a> }</span>
+          </div>
+        }
         @if (error()) {
           <div class="notice bad" role="alert"><app-icon name="alert" /> {{ error() }}</div>
         }
         <div class="row end">
           <button type="button" class="secondary" (click)="closed.emit()">{{ t().common.cancel }}</button>
-          <button type="submit" [disabled]="sending() || aiMissing()">
+          <button type="submit" [disabled]="sending() || aiMissing() || store.blocked()">
             @if (sending()) {
               <span class="spinner"></span>
             } @else {
@@ -95,7 +101,7 @@ import { Icon } from '../../ui/icon';
 })
 export class StartScan {
   private readonly api = inject(HavenApi);
-  private readonly store = inject(WebsiteStore);
+  protected readonly store = inject(WebsiteStore);
   private readonly router = inject(Router);
   private readonly status = inject(AppStatus);
   protected readonly t = inject(LanguageService).t;
@@ -119,10 +125,11 @@ export class StartScan {
   /** Without an AI the scan would only wait. */
   protected readonly aiMissing = computed(() => this.status.health()?.llm_configured === false);
   protected readonly sending = signal(false);
-  protected readonly error = signal('');
+  /** Outdated as soon as the scans that run are others. */
+  protected readonly error = linkedSignal({ source: this.store.blocked, computation: () => '' });
 
   protected start(): void {
-    if (this.sending() || this.aiMissing()) return;
+    if (this.sending() || this.aiMissing() || this.store.blocked()) return;
     const goal = this.goal()?.trim() || this.preset().goal;
     this.error.set('');
     this.sending.set(true);
@@ -147,6 +154,7 @@ export class StartScan {
         error: (e) => {
           this.sending.set(false);
           this.error.set(errorText(this.t(), e));
+          this.store.refresh(); // the place may be taken
         },
       });
   }

@@ -3,6 +3,7 @@ import { DestroyRef, Injectable, computed, inject, signal } from '@angular/core'
 import { Subscription } from 'rxjs';
 import { HavenApi, TaskRecord, WebsiteSummary } from '../api/haven-api';
 import { ActiveScans } from './active-scans';
+import { LanguageService } from './language.service';
 import { isActive, isChanging } from './scan-status';
 
 const REFRESH_MS = 4000;
@@ -12,6 +13,7 @@ const REFRESH_MS = 4000;
 export class WebsiteStore {
   private readonly api = inject(HavenApi);
   private readonly activeScans = inject(ActiveScans);
+  private readonly t = inject(LanguageService).t;
 
   readonly website = signal<WebsiteSummary | null>(null);
   /** Newest first. */
@@ -32,6 +34,14 @@ export class WebsiteStore {
   /** The newest scan started after the chosen one, which makes that one an old scan. */
   readonly newer = computed(() => this.scans().find((s) => s.id > (this.scanId() ?? s.id) && s.status !== 'open') ?? null);
   readonly busy = computed(() => this.scans().some(isActive));
+  /** Why no scan of this website may start or go on now; empty when one may. The server decides. */
+  readonly blocked = computed(() => {
+    const t = this.t().scan;
+    if (this.busy()) return t.waitForOther;
+    if (!this.activeScans.full()) return '';
+    const active = this.activeScans.active();
+    return t.tooMany(active.length, active.map((s) => `${s.website_name} (${t.number(s.id)})`).join(', '));
+  });
 
   private id = 0;
   private request?: Subscription;

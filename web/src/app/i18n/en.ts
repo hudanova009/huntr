@@ -161,6 +161,9 @@ export const en: Dict = {
     start: 'Start Scan',
     again: 'Scan again',
     waitForOther: 'Wait until the running scan is finished.',
+    tooMany: (n, names) =>
+      `Scans already running (${n}): ${names}. Wait for one, pause or finish it, or change the limit in Settings.`,
+    changeLimit: 'Change the limit',
     customType: 'Own goal',
   },
   start: {
@@ -529,6 +532,10 @@ export const en: Dict = {
       userAgentHint: 'The name written in the logs of the website, so its owner recognises this test.',
       untilRestart: 'This choice returns to the default when HAVEN is started again.',
       sent: 'Requests sent per host',
+    },
+    scanLimit: {
+      title: 'Scans at the same time',
+      hint: 'Every scan uses the same AI quota. With a free key, 1 scan usually finishes sooner than 2.',
     },
     rules: {
       add: 'Add a rule',

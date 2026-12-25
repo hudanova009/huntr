@@ -1,12 +1,13 @@
+import { HttpErrorResponse } from '@angular/common/http';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
-import { Subject, of } from 'rxjs';
-import { ActivityRecord, HavenApi } from '../../api/haven-api';
+import { Observable, Subject, of, throwError } from 'rxjs';
+import { ActiveScan, ActivityRecord, HavenApi } from '../../api/haven-api';
 import { scanStages } from '../../core/scan-status';
 import { WebsiteStore } from '../../core/website-store';
 import { id } from '../../i18n/id';
 import { ConfirmService } from '../../ui/confirm';
-import { press, scan, site, textOf, type } from '../../testing';
+import { activeScan, press, scan, site, textOf, type } from '../../testing';
 import { Progress } from './progress';
 
 describe('scanStages', () => {
@@ -39,10 +40,12 @@ describe('Progress', () => {
   });
   const node = (n: number, kind: string, state: string, payload: object) => ({ id: n, kind, state, payload, owner: 'worker-1' });
 
+  let working: ActiveScan[] = [];
+
   function open(over: object, activity: ActivityRecord[] = [], nodes: object[] = [], others: object[] = []) {
     const ask = vi.fn(async () => true);
     const api = {
-      activeScans: () => of(),
+      activeScans: () => of({ limit: 2, scans: working }),
       getWebsite: vi.fn(() => of({ website: site(), scans: [scan({ progress: { percent: 40, total_goals: 2, assets_count: 5 }, ...over }), ...others.map((o) => scan(o))] })),
       finishTask: vi.fn(() => of({})),
       pauseFixes: vi.fn(() => of({ ok: true })),
@@ -50,7 +53,7 @@ describe('Progress', () => {
       getTaskGraph: vi.fn(() => of({ nodes, edges: [] })),
       getTaskActivity: vi.fn(() => of({ activity, total: activity.length })),
       pauseTask: vi.fn(() => of({ ok: true })),
-      startTask: vi.fn(() => of({ ok: true })),
+      startTask: vi.fn((): Observable<unknown> => of({ ok: true })),
       addHint: vi.fn(() => of({})),
     };
     TestBed.configureTestingModule({ providers: [provideRouter([]), WebsiteStore, { provide: HavenApi, useValue: api }, { provide: ConfirmService, useValue: { ask } }] });
@@ -142,6 +145,31 @@ describe('Progress', () => {
     const { el } = open({ status: 'paused' }, [], [], [{ id: 9, status: 'running' }]);
     const button = [...el.querySelectorAll('button')].find((b) => textOf(b) === 'Lanjutkan')!;
     expect([button.disabled, button.title]).toEqual([true, 'Tunggu sampai scan yang berjalan selesai.']);
+  });
+
+  it('cannot go on with a paused scan while other websites fill every place', () => {
+    working = [activeScan({ id: 7, website_name: 'Portal Desa' }), activeScan({ id: 5, website_name: 'Arsip' })];
+    const FULL = 'Sudah ada 2 scan berjalan: Portal Desa (Scan #7), Arsip (Scan #5). Tunggu, jeda, atau selesaikan salah satunya, atau ubah batasnya di Pengaturan.';
+    const { el } = open({ status: 'paused' });
+    for (const name of ['Lanjutkan', 'Selesaikan scan']) {
+      const button = [...el.querySelectorAll('button')].find((b) => textOf(b) === name)!;
+      expect([name, button.disabled, button.title]).toEqual([name, true, FULL]);
+    }
+    expect(textOf(el.querySelector('.notice')!)).toContain(FULL);
+    expect(el.querySelector('.notice a')?.getAttribute('href')).toBe('/pengaturan?tab=kecepatan');
+    TestBed.resetTestingModule();
+    // A scan that runs has its place.
+    const own = open({ status: 'running' });
+    expect([...own.el.querySelectorAll('button')].filter((b) => b.disabled && textOf(b) !== 'Kirim').map(textOf)).toEqual([]);
+    expect(own.el.querySelector('.notice')).toBeNull();
+    working = [];
+  });
+
+  it('looks again after the server refused', () => {
+    const { api, fixture } = open({ status: 'paused' });
+    api.startTask.mockReturnValue(throwError(() => new HttpErrorResponse({ status: 409 })));
+    press(fixture, 'Lanjutkan');
+    expect(api.getWebsite).toHaveBeenCalledTimes(2);
   });
 
   it('finishes a scan only after a second question', async () => {

@@ -9,6 +9,7 @@ import { ApprovalRules } from './approval-rules';
 import { HttpLab } from './http-lab';
 import { LanguageChoice } from './language-choice';
 import { Playbooks } from './playbooks';
+import { ScanLimit } from './scan-limit';
 import { Speed } from './speed';
 
 type Tab = 'ai' | 'bahasa' | 'kecepatan' | 'aturan' | 'panduan' | 'lab';
@@ -16,7 +17,7 @@ type Tab = 'ai' | 'bahasa' | 'kecepatan' | 'aturan' | 'panduan' | 'lab';
 /** Settings of HAVEN itself; what belongs to one website is set on that website. */
 @Component({
   selector: 'app-settings',
-  imports: [RouterLink, Topbar, Icon, AiServices, LanguageChoice, Speed, ApprovalRules, Playbooks, HttpLab],
+  imports: [RouterLink, Topbar, Icon, AiServices, LanguageChoice, Speed, ScanLimit, ApprovalRules, Playbooks, HttpLab],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <app-topbar>
@@ -45,6 +46,7 @@ type Tab = 'ai' | 'bahasa' | 'kecepatan' | 'aturan' | 'panduan' | 'lab';
           }
           @case ('kecepatan') {
             <app-speed />
+            <app-scan-limit />
           }
           @case ('aturan') {
             <app-approval-rules />

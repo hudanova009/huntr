@@ -6,15 +6,22 @@
     </div>
     <div class="row">
       @if (canFinish()) {
-        <button type="button" class="ghost" [disabled]="sending() || waits()" [title]="waits() ? t().scan.waitForOther : ''" (click)="finish()"><app-icon name="check" [size]="16" /> {{ t().progress.finish }}</button>
+        <button type="button" class="ghost" [disabled]="sending() || waits()" [title]="waits()" (click)="finish()"><app-icon name="check" [size]="16" /> {{ t().progress.finish }}</button>
       }
       @if (canContinue()) {
-        <button type="button" [disabled]="sending() || store.busy()" [title]="store.busy() ? t().scan.waitForOther : ''" (click)="toggle()"><app-icon name="play" [size]="16" /> {{ t().progress.resume }}</button>
+        <button type="button" [disabled]="sending() || waits()" [title]="waits()" (click)="toggle()"><app-icon name="play" [size]="16" /> {{ t().progress.resume }}</button>
       } @else if (scan.status === 'running') {
         <button type="button" class="secondary" [disabled]="sending()" (click)="toggle()"><app-icon name="pause" [size]="16" /> {{ t().progress.pause }}</button>
       }
     </div>
   </header>
+
+  @if (canContinue() && waits()) {
+    <div class="notice warn">
+      <app-icon name="info" />
+      <span>{{ waits() }} @if (!store.busy()) { <a routerLink="/pengaturan" [queryParams]="{ tab: 'kecepatan' }">{{ t().scan.changeLimit }}</a> }</span>
+    </div>
+  }
 
   @if (scan.pending_approvals) {
     <p class="notice warn">
