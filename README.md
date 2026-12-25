@@ -39,18 +39,18 @@ HAVEN is a self-hosted, LLM-driven penetration testing platform. It is **not a c
 
 |  |  |
 | :---: | :---: |
-| **Operator dashboard** | **Start a scan** |
-| ![Operator dashboard](screenshots/dashboard.jpg) | ![Start a scan](screenshots/scans.jpg) |
-| **Mandatory verification stage** | **Model-agnostic AI engine** |
-| ![Verification](screenshots/verification.jpg) | ![AI engine](screenshots/ai-engine.jpg) |
+| **Your websites** | **Start a scan** |
+| ![Your websites](screenshots/en/home.jpg) | ![Start a scan](screenshots/en/start-scan.jpg) |
+| **Live progress in plain words** | **The fix, side by side, applied only when you confirm** |
+| ![Progress](screenshots/en/progress.jpg) | ![Fix](screenshots/en/finding-fix.jpg) |
 
 <details>
-<summary>More screenshots (OWASP skill modules)</summary>
+<summary>More screenshots (AI services, playbooks)</summary>
 
-|  |
-| :---: |
-| **11 OWASP WSTG skill modules, toggleable** |
-| ![Skills](screenshots/skills.jpg) |
+|  |  |
+| :---: | :---: |
+| **Model-agnostic AI services** | **11 OWASP WSTG playbooks, toggleable** |
+| ![AI services](screenshots/en/ai-services.jpg) | ![Playbooks](screenshots/en/playbooks.jpg) |
 
 </details>
 
@@ -75,7 +75,7 @@ cd browser-agent && npm install && cd ..
 ./target/release/haven serve
 ```
 
-Open **http://127.0.0.1:8787** and add an AI provider under **Pengaturan → AI Engine** (a free Groq or Gemini key works), then start your first scan.
+Open **http://127.0.0.1:8787** and add an AI service under **Settings → AI services** (a free Groq or Gemini key works), then add your website and start its first scan. HAVEN opens in Indonesian; switch to English under **Pengaturan → Bahasa / Language**.
 
 > **Authorization first.** Only ever point HAVEN at systems you own or are explicitly authorized to test. See [Security & disclaimer](#security--disclaimer).
 
@@ -128,9 +128,10 @@ State lives in an embedded **SQLite database in WAL mode** — tasks, the dual g
 
 ### Evidence, not chat logs
 
+- **One website, many scans.** Every website keeps its own scans, findings, traffic, test accounts and code folder; scan it again at any time and switch between results.
 - **Traffic-bound findings.** Every finding references the exact request and response captured by the recording proxy or the raw-HTTP tool.
 - **Live browser, recorded.** A Playwright sidecar drives real Chrome/Edge; the operator can watch it live, take over the session, or let the agent run.
-- **Reports in three formats.** Export any task as Markdown, CSV, or JSON — straight from the UI or `haven report`.
+- **Reports in three formats.** Export any scan as Markdown, CSV, or JSON — straight from the UI or `haven report`.
 
 ### Control without slowing down
 
@@ -148,8 +149,9 @@ State lives in an embedded **SQLite database in WAL mode** — tasks, the dual g
 
 - **Single Rust binary.** Axum 0.8 API, Angular 22 UI served from disk, recording proxy, and the browser sidecar — one daemon.
 - **Encrypted secret vault.** API keys and captured credentials are sealed with **AES-256-GCM**; JWT-signed sessions for the panel.
-- **SSH remediation.** Patch a dev server over SSH and review the change as a GitLab-style red/green diff before applying.
-- **Pro Lab.** Raw-HTTP crafting and a race-condition / last-byte-sync harness for logic bugs.
+- **Fixes you confirm.** HAVEN reads the code from a local folder or over SSH and proposes a fix as a side-by-side red/green diff. Nothing is written until you confirm, and an applied fix can be undone.
+- **Indonesian and English.** One setting changes the interface, messages, reports, playbooks, and the language the AI writes findings and fixes in.
+- **HTTP lab.** Raw-HTTP crafting and a race-condition / last-byte-sync harness for logic bugs.
 
 ---
 
@@ -196,7 +198,7 @@ cd browser-agent && npm install && cd ..
 
 **Ports.** The daemon binds three loopback ports by default: `8787` (panel + API, serves the Angular UI), `8788` (recording HTTP proxy), and `8789` (Playwright browser sidecar). Override the first two with `--addr` / `--proxy-addr`, or disable the proxy with `--no-proxy`.
 
-**LLM providers.** Add providers in the UI (**Pengaturan → AI Engine**) or from the CLI. Supported formats: `openai` (OpenAI-compatible, e.g. Groq / OpenRouter), `anthropic`, `openai-responses`, and `ollama` (local, keyless). Add two or more profiles to get automatic **failover** — if one provider errors, the pool rotates to the next by priority.
+**LLM providers.** Add providers in the UI (**Settings → AI services**) or from the CLI. Supported formats: `openai` (OpenAI-compatible, e.g. Groq / OpenRouter), `anthropic`, `openai-responses`, and `ollama` (local, keyless). Add two or more profiles to get automatic **failover** — if one provider errors, the pool rotates to the next by priority.
 
 ```bash
 # Example: a Groq profile as the default engine
