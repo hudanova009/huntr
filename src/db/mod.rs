@@ -1,6 +1,8 @@
 mod migrate;
 mod websites;
 
+pub use websites::WebsiteRecord;
+
 use crate::crypto::SecretBox;
 use anyhow::{anyhow, Context, Result};
 use chrono::Utc;

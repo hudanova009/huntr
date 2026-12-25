@@ -1,0 +1,577 @@
+//! Website endpoints: the site itself, its scans, code source and test accounts.
+
+use super::{default_true, ApiError, AppState, CreateCredReq, UpsertLocalCodeReq, UpsertSshReq};
+use crate::db::{SshTargetRecord, TaskRecord, WebsiteRecord};
+use crate::website::parse_site_url;
+use crate::{localfs, ssh};
+use axum::{
+    extract::{Path as AxumPath, State},
+    http::StatusCode,
+    response::{IntoResponse, Response},
+    routing::{get, post},
+    Json, Router,
+};
+use serde::Deserialize;
+use serde_json::{json, Map, Value};
+
+const SEVERITIES: [&str; 5] = ["Critical", "High", "Medium", "Low", "Info"];
+
+pub(super) fn routes() -> Router<AppState> {
+    Router::new()
+        .route("/websites", get(list).post(create))
+        .route("/websites/{id}", get(detail).put(update).delete(remove))
+        .route("/websites/{id}/scans", post(create_scan))
+        .route("/websites/{id}/ssh", get(get_ssh).put(put_ssh).delete(delete_ssh))
+        .route(
+            "/websites/{id}/local-code",
+            get(get_local_code).put(put_local_code).delete(delete_local_code),
+        )
+        .route("/websites/{id}/credentials", get(list_credentials).post(add_credential))
+        .route("/code-source/check", post(check_code_source))
+}
+
+fn bad_request(message: impl ToString) -> ApiError {
+    ApiError { status: StatusCode::BAD_REQUEST, message: message.to_string() }
+}
+
+fn load(st: &AppState, id: i64) -> Result<WebsiteRecord, ApiError> {
+    st.db
+        .get_website(id)?
+        .ok_or_else(|| ApiError::not_found("website tidak ditemukan"))
+}
+
+/// 409 reply naming the website that already uses `url`, unless it is `own`.
+fn address_taken(st: &AppState, url: &str, own: Option<i64>) -> Result<Option<Response>, ApiError> {
+    let address = parse_site_url(url).map_err(bad_request)?;
+    Ok(st
+        .db
+        .find_website_by_url(url)?
+        .filter(|w| Some(w.id) != own)
+        .map(|w| {
+            let error = format!("Alamat {} sudah terdaftar sebagai '{}'.", address.url, w.name);
+            (StatusCode::CONFLICT, Json(json!({ "error": error, "website_id": w.id }))).into_response()
+        }))
+}
+
+fn check_ssh(req: &UpsertSshReq) -> Result<(), ApiError> {
+    if req.host.trim().is_empty() || req.username.trim().is_empty() || req.app_root_path.trim().is_empty() {
+        return Err(bad_request("Isi host, username, dan folder aplikasi untuk SSH."));
+    }
+    if !matches!(req.auth_type.as_str(), "password" | "private_key") {
+        return Err(bad_request("Jenis login SSH harus 'password' atau 'private_key'."));
+    }
+    if !(1..=65535).contains(&req.port) {
+        return Err(bad_request("Port SSH harus 1 sampai 65535."));
+    }
+    ssh::sanitize_remote_path(&req.app_root_path, "").map_err(bad_request)?;
+    Ok(())
+}
+
+fn check_credential(req: &CreateCredReq) -> Result<(), ApiError> {
+    if req.role_label.trim().is_empty() {
+        return Err(bad_request("Isi peran akun uji, misalnya Admin."));
+    }
+    Ok(())
+}
+
+fn save_ssh(st: &AppState, id: i64, req: &UpsertSshReq) -> anyhow::Result<SshTargetRecord> {
+    st.db.upsert_website_ssh(
+        id,
+        &req.host,
+        req.port,
+        &req.username,
+        &req.auth_type,
+        &req.secret,
+        &req.app_root_path,
+        req.auto_git_branch,
+    )
+}
+
+fn save_credential(st: &AppState, id: i64, req: &CreateCredReq) -> anyhow::Result<crate::db::TaskCredentialRecord> {
+    st.db.add_website_credential(
+        id,
+        &req.role_label,
+        &req.username,
+        &req.password,
+        &req.login_url,
+        &req.auth_header,
+        &req.cookies,
+        &req.notes,
+    )
+}
+
+fn scan_json(st: &AppState, scan: &TaskRecord) -> Result<Value, ApiError> {
+    let mut value = json!(scan);
+    value["progress"] = json!(st.db.compute_task_progress(scan.id)?);
+    Ok(value)
+}
+
+/// Website plus what a card needs: scans, open findings and code source.
+fn summary(st: &AppState, site: &WebsiteRecord, scans: &[TaskRecord]) -> Result<Value, ApiError> {
+    // A scan in progress has not found everything yet, so prefer the last finished one.
+    let counted = scans.iter().find(|s| s.status == "achieved").or(scans.first());
+    let findings = match counted {
+        Some(scan) => st.db.list_findings(Some(scan.id))?,
+        None => vec![],
+    };
+    let open: Map<String, Value> = SEVERITIES
+        .iter()
+        .map(|severity| {
+            let n = findings
+                .iter()
+                .filter(|f| matches!(f.status.as_str(), "open" | "confirmed"))
+                .filter(|f| f.severity.eq_ignore_ascii_case(severity))
+                .count();
+            (severity.to_string(), json!(n))
+        })
+        .collect();
+    let code_source = if let Some(local) = st.db.get_website_local_code(site.id)? {
+        json!({ "configured": true, "kind": "local", "root": local.app_root_path })
+    } else if let Some(remote) = st.db.get_website_ssh(site.id)? {
+        json!({ "configured": true, "kind": "ssh", "root": remote.app_root_path })
+    } else {
+        json!({ "configured": false, "kind": "none", "root": "" })
+    };
+    let mut value = json!(site);
+    value["scan_count"] = json!(scans.len());
+    value["last_scan"] = match scans.first() {
+        Some(scan) => scan_json(st, scan)?,
+        None => Value::Null,
+    };
+    value["open_findings"] = Value::Object(open);
+    value["code_source"] = code_source;
+    Ok(value)
+}
+
+async fn list(State(st): State<AppState>) -> Result<Json<Value>, ApiError> {
+    let scans = st.db.list_tasks()?;
+    let mut websites = Vec::new();
+    for site in st.db.list_websites()? {
+        let own: Vec<TaskRecord> = scans.iter().filter(|s| s.website_id == site.id).cloned().collect();
+        websites.push(summary(&st, &site, &own)?);
+    }
+    Ok(Json(json!({ "websites": websites })))
+}
+
+#[derive(Deserialize)]
+struct CreateWebsiteReq {
+    #[serde(default)]
+    name: String,
+    url: String,
+    #[serde(default)]
+    extra_scope: Vec<String>,
+    local_code: Option<UpsertLocalCodeReq>,
+    ssh: Option<UpsertSshReq>,
+    #[serde(default)]
+    credentials: Vec<CreateCredReq>,
+}
+
+async fn create(State(st): State<AppState>, Json(req): Json<CreateWebsiteReq>) -> Result<Response, ApiError> {
+    // Check everything before saving anything.
+    if let Some(taken) = address_taken(&st, &req.url, None)? {
+        return Ok(taken);
+    }
+    if let Some(local) = &req.local_code {
+        localfs::validate_root(&local.app_root_path).map_err(bad_request)?;
+    }
+    if let Some(remote) = &req.ssh {
+        check_ssh(remote)?;
+    }
+    req.credentials.iter().try_for_each(check_credential)?;
+
+    let site = st.db.create_website(&req.name, &req.url, &req.extra_scope)?;
+    let configure = || -> anyhow::Result<()> {
+        if let Some(local) = &req.local_code {
+            st.db
+                .upsert_website_local_code(site.id, &local.app_root_path, local.auto_git_branch)?;
+        }
+        if let Some(remote) = &req.ssh {
+            save_ssh(&st, site.id, remote)?;
+        }
+        for credential in &req.credentials {
+            save_credential(&st, site.id, credential)?;
+        }
+        Ok(())
+    };
+    if let Err(e) = configure() {
+        st.db.delete_website(site.id)?;
+        return Err(e.into());
+    }
+    let website = summary(&st, &site, &[])?;
+    Ok((StatusCode::CREATED, Json(json!({ "website": website }))).into_response())
+}
+
+async fn detail(State(st): State<AppState>, AxumPath(id): AxumPath<i64>) -> Result<Json<Value>, ApiError> {
+    let site = load(&st, id)?;
+    let scans = st.db.list_website_scans(id)?;
+    let website = summary(&st, &site, &scans)?;
+    let scans = scans.iter().map(|s| scan_json(&st, s)).collect::<Result<Vec<_>, _>>()?;
+    Ok(Json(json!({ "website": website, "scans": scans })))
+}
+
+#[derive(Deserialize)]
+struct UpdateWebsiteReq {
+    #[serde(default)]
+    name: String,
+    url: String,
+    #[serde(default)]
+    extra_scope: Vec<String>,
+}
+
+async fn update(
+    State(st): State<AppState>,
+    AxumPath(id): AxumPath<i64>,
+    Json(req): Json<UpdateWebsiteReq>,
+) -> Result<Response, ApiError> {
+    load(&st, id)?;
+    if let Some(taken) = address_taken(&st, &req.url, Some(id))? {
+        return Ok(taken);
+    }
+    let site = st.db.update_website(id, &req.name, &req.url, &req.extra_scope)?;
+    Ok(Json(json!({ "website": site })).into_response())
+}
+
+async fn remove(State(st): State<AppState>, AxumPath(id): AxumPath<i64>) -> Result<Json<Value>, ApiError> {
+    load(&st, id)?;
+    for scan in st.db.list_website_scans(id)? {
+        st.engine.stop_task_for_delete(scan.id);
+    }
+    st.db.delete_website(id)?;
+    Ok(Json(json!({ "ok": true, "deleted_id": id })))
+}
+
+#[derive(Deserialize)]
+struct CreateScanReq {
+    title: String,
+    goal: String,
+    #[serde(default)]
+    description: String,
+    scan_type: String,
+    #[serde(default = "default_true")]
+    target_gate: bool,
+    #[serde(default)]
+    turbo_mode: bool,
+    #[serde(default)]
+    llm_rotate: bool,
+    #[serde(default = "default_true")]
+    auto_start: bool,
+}
+
+async fn create_scan(
+    State(st): State<AppState>,
+    AxumPath(id): AxumPath<i64>,
+    Json(req): Json<CreateScanReq>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    if load(&st, id)?.url.is_empty() {
+        return Err(bad_request("Isi alamat website ini sebelum memulai scan."));
+    }
+    let task = st.db.create_website_scan(
+        id,
+        &req.title,
+        &req.description,
+        &req.goal,
+        &req.scan_type,
+        req.target_gate,
+        req.turbo_mode,
+        req.llm_rotate,
+    )?;
+    if req.auto_start {
+        st.engine.start_task(task.id)?;
+    }
+    Ok((StatusCode::CREATED, Json(json!({ "task": task }))))
+}
+
+async fn get_ssh(State(st): State<AppState>, AxumPath(id): AxumPath<i64>) -> Result<Json<Value>, ApiError> {
+    load(&st, id)?;
+    Ok(Json(json!({ "ssh": st.db.get_website_ssh(id)? })))
+}
+
+async fn put_ssh(
+    State(st): State<AppState>,
+    AxumPath(id): AxumPath<i64>,
+    Json(req): Json<UpsertSshReq>,
+) -> Result<Json<Value>, ApiError> {
+    load(&st, id)?;
+    check_ssh(&req)?;
+    Ok(Json(json!({ "ssh": save_ssh(&st, id, &req)? })))
+}
+
+async fn delete_ssh(State(st): State<AppState>, AxumPath(id): AxumPath<i64>) -> Result<Json<Value>, ApiError> {
+    load(&st, id)?;
+    st.db.delete_website_ssh(id)?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+async fn get_local_code(State(st): State<AppState>, AxumPath(id): AxumPath<i64>) -> Result<Json<Value>, ApiError> {
+    load(&st, id)?;
+    Ok(Json(json!({ "local_code": st.db.get_website_local_code(id)? })))
+}
+
+async fn put_local_code(
+    State(st): State<AppState>,
+    AxumPath(id): AxumPath<i64>,
+    Json(req): Json<UpsertLocalCodeReq>,
+) -> Result<Json<Value>, ApiError> {
+    load(&st, id)?;
+    localfs::validate_root(&req.app_root_path).map_err(bad_request)?;
+    let saved = st
+        .db
+        .upsert_website_local_code(id, &req.app_root_path, req.auto_git_branch)?;
+    Ok(Json(json!({ "local_code": saved })))
+}
+
+async fn delete_local_code(State(st): State<AppState>, AxumPath(id): AxumPath<i64>) -> Result<Json<Value>, ApiError> {
+    load(&st, id)?;
+    st.db.delete_website_local_code(id)?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+async fn list_credentials(State(st): State<AppState>, AxumPath(id): AxumPath<i64>) -> Result<Json<Value>, ApiError> {
+    load(&st, id)?;
+    Ok(Json(json!({ "credentials": st.db.list_website_credentials(id)? })))
+}
+
+async fn add_credential(
+    State(st): State<AppState>,
+    AxumPath(id): AxumPath<i64>,
+    Json(req): Json<CreateCredReq>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    load(&st, id)?;
+    check_credential(&req)?;
+    let saved = save_credential(&st, id, &req)?;
+    Ok((StatusCode::CREATED, Json(json!({ "credential": saved }))))
+}
+
+#[derive(Deserialize)]
+struct CheckReq {
+    local_code: Option<UpsertLocalCodeReq>,
+    ssh: Option<UpsertSshReq>,
+}
+
+/// Try a code source from the form without saving it. A source that cannot be
+/// reached is a normal answer (`ok: false`), not a server error.
+async fn check_code_source(Json(req): Json<CheckReq>) -> Result<Json<Value>, ApiError> {
+    let result = match (req.local_code, req.ssh) {
+        (Some(local), _) => local_entries(&local.app_root_path),
+        (None, Some(remote)) => {
+            check_ssh(&remote)?;
+            let target = SshTargetRecord {
+                website_id: 0,
+                host: remote.host.trim().to_string(),
+                port: remote.port,
+                username: remote.username.trim().to_string(),
+                auth_type: remote.auth_type,
+                has_secret: !remote.secret.is_empty(),
+                secret: remote.secret,
+                app_root_path: remote.app_root_path,
+                auto_git_branch: remote.auto_git_branch,
+                updated_at: String::new(),
+            };
+            ssh::list_root(&target).await
+        }
+        (None, None) => return Err(bad_request("Isi folder lokal atau data SSH yang ingin dicek.")),
+    };
+    Ok(Json(match result {
+        Ok(entries) => json!({ "ok": true, "message": "Folder kode bisa dibaca.", "entries": entries }),
+        Err(e) => json!({ "ok": false, "message": e.to_string(), "entries": [] }),
+    }))
+}
+
+fn local_entries(root: &str) -> anyhow::Result<Vec<String>> {
+    let root = localfs::validate_root(root)?;
+    let mut entries: Vec<String> = std::fs::read_dir(root)?
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    entries.sort();
+    entries.truncate(25);
+    Ok(entries)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{build_router, AppState};
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode};
+    use axum::Router;
+    use http_body_util::BodyExt;
+    use serde_json::{json, Value};
+    use tower::ServiceExt;
+
+    struct App {
+        router: Router,
+        state: AppState,
+        dir: tempfile::TempDir,
+    }
+
+    fn app() -> App {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = crate::config::AppConfig {
+            data_dir: dir.path().join("data").to_string_lossy().into(),
+            key_dir: dir.path().join("keys").to_string_lossy().into(),
+            ..Default::default()
+        };
+        let state = crate::bootstrap_runtime(&cfg).unwrap();
+        App { router: build_router(state.clone(), None), state, dir }
+    }
+
+    impl App {
+        async fn call(&self, method: &str, path: &str, body: Value) -> (StatusCode, Value) {
+            let req = Request::builder()
+                .method(method)
+                .uri(format!("/api{path}"))
+                .header("content-type", "application/json")
+                .body(if body.is_null() { Body::empty() } else { Body::from(body.to_string()) })
+                .unwrap();
+            let res = self.router.clone().oneshot(req).await.unwrap();
+            let status = res.status();
+            let bytes = res.into_body().collect().await.unwrap().to_bytes();
+            (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+        }
+        async fn get(&self, path: &str) -> Value {
+            let (status, body) = self.call("GET", path, Value::Null).await;
+            assert_eq!(status, StatusCode::OK, "{path}: {body}");
+            body
+        }
+        async fn add(&self, body: Value) -> i64 {
+            let (status, body) = self.call("POST", "/websites", body).await;
+            assert_eq!(status, StatusCode::CREATED, "{body}");
+            body["website"]["id"].as_i64().unwrap()
+        }
+        fn folder(&self) -> String {
+            self.dir.path().to_string_lossy().into()
+        }
+    }
+
+    #[tokio::test]
+    async fn website_crud_and_conflict() {
+        let a = app();
+        let id = a.add(json!({"name": "SP-Lapor", "url": "http://127.0.0.1:3000/"})).await;
+        let (status, body) = a.call("POST", "/websites", json!({"name": "x", "url": "HTTP://127.0.0.1:3000"})).await;
+        assert_eq!((status, body["website_id"].as_i64()), (StatusCode::CONFLICT, Some(id)));
+        assert_eq!(a.get("/websites").await["websites"].as_array().unwrap().len(), 1);
+
+        let other = a.add(json!({"name": "B", "url": "http://b.id"})).await;
+        let path = format!("/websites/{other}");
+        let (status, _) = a.call("PUT", &path, json!({"name": "B", "url": "http://127.0.0.1:3000"})).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        let (status, body) = a.call("PUT", &path, json!({"name": "B2", "url": "http://b.id", "extra_scope": ["cdn.b.id"]})).await;
+        assert_eq!((status, body["website"]["name"].as_str()), (StatusCode::OK, Some("B2")));
+        assert_eq!(a.get(&path).await["website"]["extra_scope"], json!(["cdn.b.id"]));
+
+        assert_eq!(a.call("DELETE", &path, Value::Null).await.0, StatusCode::OK);
+        for method in ["GET", "DELETE"] {
+            assert_eq!(a.call(method, &path, Value::Null).await.0, StatusCode::NOT_FOUND);
+        }
+        assert_eq!(a.call("POST", "/websites", json!({"name": "x", "url": "ftp://x"})).await.0, StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn invalid_setup_saves_nothing() {
+        let a = app();
+        for extra in [
+            json!({"local_code": {"app_root_path": "Z:/tidak/ada"}}),
+            json!({"ssh": {"host": "", "username": "u", "app_root_path": "/srv"}}),
+            json!({"ssh": {"host": "h", "username": "u", "app_root_path": "/srv", "auth_type": "aneh"}}),
+            json!({"credentials": [{"role_label": " "}]}),
+        ] {
+            let mut body = json!({"name": "A", "url": "http://a.id"});
+            body.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            let (status, reply) = a.call("POST", "/websites", body).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{extra}");
+            assert!(!reply["error"].as_str().unwrap().is_empty());
+        }
+        assert_eq!(a.get("/websites").await["websites"], json!([]));
+    }
+
+    #[tokio::test]
+    async fn secrets_never_leave_the_api() {
+        let a = app();
+        let id = a
+            .add(json!({
+                "name": "A", "url": "http://a.id",
+                "local_code": {"app_root_path": a.folder()},
+                "ssh": {"host": "h", "username": "u", "secret": "RAHASIA-1", "app_root_path": "/srv"},
+                "credentials": [{"role_label": "Admin", "username": "adm", "password": "RAHASIA-2", "cookies": "RAHASIA-3", "auth_header": "RAHASIA-4"}]
+            }))
+            .await;
+        let mut all = String::new();
+        for path in ["", "/ssh", "/local-code", "/credentials"] {
+            all += &a.get(&format!("/websites/{id}{path}")).await.to_string();
+        }
+        all += &a.get("/websites").await.to_string();
+        assert!(all.contains("adm") && all.contains("has_password"));
+        assert!(!all.contains("RAHASIA"), "{all}");
+        let site = &a.get("/websites").await["websites"][0];
+        assert_eq!(site["code_source"]["kind"], "local");
+    }
+
+    #[tokio::test]
+    async fn summary_uses_last_finished_scan() {
+        let a = app();
+        let id = a.add(json!({"name": "A", "url": "http://a.id"})).await;
+        let scan_path = format!("/websites/{id}/scans");
+        let body = json!({"title": "S", "goal": "g", "scan_type": "web-owasp", "auto_start": false});
+        let (status, first) = a.call("POST", &scan_path, body.clone()).await;
+        assert_eq!(status, StatusCode::CREATED);
+        assert_eq!(first["task"]["scan_type"], "web-owasp");
+        let first = first["task"]["id"].as_i64().unwrap();
+        for (name, severity, status) in [("a", "High", "open"), ("b", "Low", "confirmed"), ("c", "High", "fixed")] {
+            let f = a.state.db
+                .create_finding(first, None, name, "sqli", severity, "high", "executed-live", "s", "p", "", "")
+                .unwrap();
+            a.state.db.update_finding_status(f.id, status, None).unwrap();
+        }
+        a.state.db.update_task_status(first, "achieved").unwrap();
+        let second = a.call("POST", &scan_path, body).await.1["task"]["id"].as_i64().unwrap();
+        a.state.db.update_task_status(second, "running").unwrap();
+
+        let site = &a.get("/websites").await["websites"][0];
+        assert_eq!(site["scan_count"], 2);
+        assert_eq!(site["last_scan"]["id"], second);
+        assert_eq!(site["open_findings"], json!({"Critical": 0, "High": 1, "Medium": 0, "Low": 1, "Info": 0}));
+        let detail = a.get(&format!("/websites/{id}")).await;
+        assert_eq!(detail["scans"][0]["id"], second);
+        assert!(detail["scans"][1]["progress"]["percent"].is_number());
+    }
+
+    #[tokio::test]
+    async fn legacy_task_routes_still_work() {
+        let a = app();
+        let body = json!({"title": "S", "goal": "g", "auto_start": false, "scope": [{"kind": "url", "value": "http://a.id"}]});
+        let task = a.call("POST", "/tasks", body).await.1["task"].clone();
+        let folder = json!({"app_root_path": a.folder(), "auto_git_branch": false});
+        let (status, _) = a.call("PUT", &format!("/tasks/{}/local-code", task["id"]), folder).await;
+        assert_eq!(status, StatusCode::OK);
+        let cfg = a.get(&format!("/websites/{}/local-code", task["website_id"])).await;
+        assert_eq!(cfg["local_code"]["app_root_path"], a.folder());
+    }
+
+    #[tokio::test]
+    async fn code_source_check_reads_without_saving() {
+        let a = app();
+        std::fs::write(a.dir.path().join("server.js"), "x").unwrap();
+        let (status, ok) = a.call("POST", "/code-source/check", json!({"local_code": {"app_root_path": a.folder()}})).await;
+        assert_eq!((status, &ok["ok"]), (StatusCode::OK, &json!(true)));
+        assert!(ok["entries"].as_array().unwrap().contains(&json!("server.js")));
+        let (_, bad) = a.call("POST", "/code-source/check", json!({"local_code": {"app_root_path": "Z:/tidak/ada"}})).await;
+        assert_eq!(bad["ok"], false);
+        assert!(bad["message"].as_str().unwrap().contains("tidak ditemukan"));
+        assert_eq!(a.call("POST", "/code-source/check", json!({})).await.0, StatusCode::BAD_REQUEST);
+        assert_eq!(a.get("/websites").await["websites"], json!([]));
+    }
+
+    #[tokio::test]
+    async fn unknown_website_is_404_everywhere() {
+        let a = app();
+        for path in ["", "/ssh", "/local-code", "/credentials"] {
+            let (status, body) = a.call("GET", &format!("/websites/99{path}"), Value::Null).await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
+            assert_eq!(body["error"], "website tidak ditemukan");
+        }
+        let scan = json!({"title": "S", "goal": "g", "scan_type": "custom", "auto_start": false});
+        assert_eq!(a.call("POST", "/websites/99/scans", scan).await.0, StatusCode::NOT_FOUND);
+        let folder = json!({"app_root_path": a.folder()});
+        assert_eq!(a.call("PUT", "/websites/99/local-code", folder).await.0, StatusCode::NOT_FOUND);
+    }
+}

@@ -178,6 +178,63 @@ export interface LocalCodeConfig {
   created_at?: string;
 }
 
+export interface CodeSourceSummary {
+  configured: boolean;
+  kind: 'local' | 'ssh' | 'none';
+  root: string;
+}
+
+export type Severity = 'Critical' | 'High' | 'Medium' | 'Low' | 'Info';
+
+export interface WebsiteRecord {
+  id: number;
+  name: string;
+  url: string;
+  extra_scope: string[];
+  has_screenshot: boolean;
+  screenshot_error: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface WebsiteSummary extends WebsiteRecord {
+  scan_count: number;
+  last_scan: TaskRecord | null;
+  open_findings: Record<Severity, number>;
+  code_source: CodeSourceSummary;
+}
+
+export interface LocalCodeInput {
+  app_root_path: string;
+  auto_git_branch: boolean;
+}
+
+export interface SshInput {
+  host: string;
+  port: number;
+  username: string;
+  auth_type: string;
+  secret: string;
+  app_root_path: string;
+  auto_git_branch: boolean;
+}
+
+export interface CredentialInput {
+  role_label: string;
+  username?: string;
+  password?: string;
+  login_url?: string;
+  auth_header?: string;
+  cookies?: string;
+  notes?: string;
+}
+
+export interface WebsiteInput {
+  name: string;
+  url: string;
+  extra_scope?: string[];
+}
+
 export interface BrowserState {
   active: boolean;
   url: string;
@@ -275,6 +332,110 @@ export class HavenApi {
 
   health(): Observable<HealthResponse> {
     return this.http.get<HealthResponse>(`${this.baseUrl}/health`);
+  }
+
+  // Websites
+  listWebsites(): Observable<{ websites: WebsiteSummary[] }> {
+    return this.http.get<{ websites: WebsiteSummary[] }>(`${this.baseUrl}/websites`);
+  }
+
+  getWebsite(id: number): Observable<{ website: WebsiteSummary; scans: TaskRecord[] }> {
+    return this.http.get<{ website: WebsiteSummary; scans: TaskRecord[] }>(
+      `${this.baseUrl}/websites/${id}`,
+    );
+  }
+
+  createWebsite(
+    payload: WebsiteInput & {
+      local_code?: LocalCodeInput;
+      ssh?: SshInput;
+      credentials?: CredentialInput[];
+    },
+  ): Observable<{ website: WebsiteSummary }> {
+    return this.http.post<{ website: WebsiteSummary }>(`${this.baseUrl}/websites`, payload);
+  }
+
+  updateWebsite(id: number, payload: WebsiteInput): Observable<{ website: WebsiteRecord }> {
+    return this.http.put<{ website: WebsiteRecord }>(`${this.baseUrl}/websites/${id}`, payload);
+  }
+
+  deleteWebsite(id: number): Observable<{ ok: boolean }> {
+    return this.http.delete<{ ok: boolean }>(`${this.baseUrl}/websites/${id}`);
+  }
+
+  createWebsiteScan(
+    id: number,
+    payload: {
+      title: string;
+      goal: string;
+      scan_type: string;
+      description?: string;
+      target_gate?: boolean;
+      turbo_mode?: boolean;
+      llm_rotate?: boolean;
+      auto_start?: boolean;
+    },
+  ): Observable<{ task: TaskRecord }> {
+    return this.http.post<{ task: TaskRecord }>(`${this.baseUrl}/websites/${id}/scans`, payload);
+  }
+
+  getWebsiteSsh(id: number): Observable<{ ssh: SshTargetConfig | null }> {
+    return this.http.get<{ ssh: SshTargetConfig | null }>(`${this.baseUrl}/websites/${id}/ssh`);
+  }
+
+  saveWebsiteSsh(id: number, payload: SshInput): Observable<{ ssh: SshTargetConfig }> {
+    return this.http.put<{ ssh: SshTargetConfig }>(`${this.baseUrl}/websites/${id}/ssh`, payload);
+  }
+
+  deleteWebsiteSsh(id: number): Observable<{ ok: boolean }> {
+    return this.http.delete<{ ok: boolean }>(`${this.baseUrl}/websites/${id}/ssh`);
+  }
+
+  getWebsiteLocalCode(id: number): Observable<{ local_code: LocalCodeConfig | null }> {
+    return this.http.get<{ local_code: LocalCodeConfig | null }>(
+      `${this.baseUrl}/websites/${id}/local-code`,
+    );
+  }
+
+  saveWebsiteLocalCode(
+    id: number,
+    payload: LocalCodeInput,
+  ): Observable<{ local_code: LocalCodeConfig }> {
+    return this.http.put<{ local_code: LocalCodeConfig }>(
+      `${this.baseUrl}/websites/${id}/local-code`,
+      payload,
+    );
+  }
+
+  deleteWebsiteLocalCode(id: number): Observable<{ ok: boolean }> {
+    return this.http.delete<{ ok: boolean }>(`${this.baseUrl}/websites/${id}/local-code`);
+  }
+
+  listWebsiteCredentials(id: number): Observable<{ credentials: TaskCredential[] }> {
+    return this.http.get<{ credentials: TaskCredential[] }>(
+      `${this.baseUrl}/websites/${id}/credentials`,
+    );
+  }
+
+  addWebsiteCredential(
+    id: number,
+    payload: CredentialInput,
+  ): Observable<{ credential: TaskCredential }> {
+    return this.http.post<{ credential: TaskCredential }>(
+      `${this.baseUrl}/websites/${id}/credentials`,
+      payload,
+    );
+  }
+
+  /** Try a code source without saving it. */
+  checkCodeSource(payload: {
+    local_code?: LocalCodeInput;
+    ssh?: SshInput;
+  }): Observable<{ ok: boolean; message: string; entries: string[] }> {
+    return this.http.post<{ ok: boolean; message: string; entries: string[] }>(
+      `${this.baseUrl}/code-source/check`,
+      payload,
+    );
   }
 
   listTasks(): Observable<{ tasks: TaskRecord[] }> {

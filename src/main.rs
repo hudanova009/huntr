@@ -80,7 +80,7 @@ enum Commands {
         goal: String,
         #[arg(long, default_value = "")]
         description: String,
-        /// Authorized scope domains (repeatable, e.g. --domain example.com)
+        /// Authorized scope: domain or full address (repeatable, e.g. --domain example.com or --domain http://127.0.0.1:3000)
         #[arg(long = "domain")]
         domains: Vec<String>,
         /// Enable Turbo mode (auto-approves in-scope ask rules; deny rules still block)
@@ -212,7 +212,10 @@ async fn main() -> Result<()> {
             let state = bootstrap_runtime(&cfg)?;
             let scope: Vec<(String, String)> = domains
                 .into_iter()
-                .map(|d| ("domain".to_string(), d))
+                .map(|d| {
+                    let kind = if d.contains("://") { "url" } else { "domain" };
+                    (kind.to_string(), d)
+                })
                 .collect();
             let task = state
                 .db

@@ -38,6 +38,8 @@ use tokio_stream::StreamExt;
 use tower_http::cors::{Any, CorsLayer};
 use tower_http::services::{ServeDir, ServeFile};
 
+mod websites;
+
 #[derive(Clone)]
 pub struct AppState {
     pub cfg: AppConfig,
@@ -121,6 +123,7 @@ pub fn build_router(state: AppState, static_dir: Option<PathBuf>) -> Router {
         .route("/patches/{id}/reject", post(reject_finding_patch))
         .route("/patches/{id}/retest", post(retest_finding_patch))
         .route("/patches/{id}/rollback", post(rollback_finding_patch))
+        .merge(websites::routes())
         // Live SSE Stream
         .route("/events", get(sse_events));
 

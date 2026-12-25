@@ -165,26 +165,29 @@ fn shell_escape(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
 
-/// Test SSH connectivity and verify that `app_root_path` exists on the dev server.
-pub async fn test_connection(cfg: &SshTargetRecord) -> Result<String> {
+/// First entries of `app_root_path` on the server; fails when it cannot be read.
+pub async fn list_root(cfg: &SshTargetRecord) -> Result<Vec<String>> {
     let root = sanitize_remote_path(&cfg.app_root_path, "")?;
     let handle = connect(cfg).await?;
     let (code, out) = exec_remote(
         &handle,
         &format!(
-            "test -d {} && ls -1 {} | head -n 12",
+            "test -d {} && ls -1 {} | head -n 25",
             shell_escape(&root),
             shell_escape(&root)
         ),
     )
     .await?;
     if code != 0 {
-        return Err(anyhow!(
-            "Connected via SSH, but app_root_path '{}' does not exist or is unreadable",
-            root
-        ));
+        return Err(anyhow!("SSH tersambung, tetapi folder '{}' tidak ada atau tidak bisa dibaca", root));
     }
-    Ok(format!("Connected to {}@{}:{} — root entries:\n{}", cfg.username, cfg.host, cfg.port, out.trim()))
+    Ok(out.lines().map(str::to_string).collect())
+}
+
+/// Test SSH connectivity and verify that `app_root_path` exists on the dev server.
+pub async fn test_connection(cfg: &SshTargetRecord) -> Result<String> {
+    let entries = list_root(cfg).await?;
+    Ok(format!("Connected to {}@{}:{} — root entries:\n{}", cfg.username, cfg.host, cfg.port, entries.join("\n")))
 }
 
 /// Search code strictly inside `app_root_path` using grep (read-only).
