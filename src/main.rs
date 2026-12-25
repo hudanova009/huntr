@@ -7,6 +7,7 @@ mod crypto;
 mod db;
 mod egress;
 mod llm;
+mod localfs;
 mod oob;
 mod report;
 mod security;
