@@ -1,4 +1,5 @@
 use crate::db::{Database, LlmProfile};
+use crate::tr;
 use anyhow::{anyhow, Context, Result};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
@@ -90,9 +91,10 @@ impl LlmPool {
         let all = self.db.list_llm_profiles()?;
         let active: Vec<LlmProfile> = all.into_iter().filter(|p| !p.pool_exclude).collect();
         if active.is_empty() {
-            return Err(anyhow!(
-                "No LLM profile configured. Configure Anthropic, OpenAI, or Ollama via CLI, env, or System → LLM."
-            ));
+            return Err(anyhow!(tr!(
+                "AI belum diatur. Tambahkan layanan AI di Pengaturan.",
+                "No AI is set up. Add an AI service in Settings."
+            )));
         }
         let now = Instant::now();
         let cd = self.cooldowns.lock().unwrap();
@@ -246,11 +248,11 @@ impl LlmPool {
         let resp = req
             .send()
             .await
-            .with_context(|| format!("failed to fetch models from {}", url))?;
+            .with_context(|| tr!("Gagal mengambil daftar model dari {}", "Could not fetch the model list from {}", url))?;
         let status = resp.status();
         let text = resp.text().await?;
         if !status.is_success() {
-            return Err(anyhow!("Fetch models HTTP {}: {}", status, text));
+            return Err(anyhow!(tr!("Daftar model tidak bisa diambil (HTTP {}): {}", "Could not fetch the model list (HTTP {}): {}", status, text)));
         }
         let v: Value = serde_json::from_str(&text)?;
         let mut ids: Vec<String> = v
@@ -360,7 +362,7 @@ impl LlmPool {
             .json(&body)
             .send()
             .await
-            .with_context(|| format!("Anthropic request to {} failed", url))?;
+            .with_context(|| tr!("Layanan AI Anthropic di {} tidak bisa dihubungi", "Could not reach the Anthropic service at {}", url))?;
 
         let status = resp.status();
         let raw_text = resp.text().await?;

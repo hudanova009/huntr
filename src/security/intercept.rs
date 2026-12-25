@@ -1,5 +1,6 @@
 use crate::db::{Database, InterceptRuleRecord, ScopeRule};
 use crate::security::argv::{argv_rule_matches, parse_argv_pattern};
+use crate::tr;
 use anyhow::Result;
 use ipnet::IpNet;
 use regex::Regex;
@@ -63,8 +64,9 @@ impl Interceptor {
                                     agent_name,
                                     tool_name,
                                     &input_json,
-                                    &format!(
-                                        "Target '{}' is outside approved task scope",
+                                    &tr!(
+                                        "Target '{}' di luar lingkup yang diizinkan",
+                                        "Target '{}' is outside the approved scope",
                                         target_host
                                     ),
                                 )
@@ -90,7 +92,7 @@ impl Interceptor {
                     }
                     "deny" => {
                         return Ok(GateDecision::Deny {
-                            reason: format!("Blocked by deny rule '{}'", rule.name),
+                            reason: tr!("Diblokir oleh aturan tolak '{}'", "Blocked by deny rule '{}'", rule.name),
                             decided_by: format!("rule:{}", rule.name),
                         });
                     }
@@ -101,13 +103,13 @@ impl Interceptor {
                                 agent_name,
                                 tool_name,
                                 &input_json,
-                                &format!("Matched ask rule '{}' (auto-accepted by turbo)", rule.name),
+                                &tr!("Cocok dengan aturan tanya '{}' (disetujui otomatis oleh Turbo)", "Matched ask rule '{}' (approved automatically by Turbo)", rule.name),
                             )?;
                             self.db.decide_pending_approval(
                                 pending.id,
                                 true,
                                 "turbo",
-                                Some("Auto-approved under task turbo mode"),
+                                Some(&tr!("Disetujui otomatis oleh mode Turbo", "Approved automatically by Turbo mode")),
                             )?;
                             return Ok(GateDecision::Allow {
                                 decided_by: "turbo".to_string(),
@@ -119,7 +121,7 @@ impl Interceptor {
                                 agent_name,
                                 tool_name,
                                 &input_json,
-                                &format!("Matched ask rule '{}'", rule.name),
+                                &tr!("Cocok dengan aturan tanya '{}'", "Matched ask rule '{}'", rule.name),
                             )
                             .await;
                     }
@@ -152,7 +154,7 @@ impl Interceptor {
                 decided_by: "human".to_string(),
             }),
             Ok(Ok(false)) => Ok(GateDecision::Deny {
-                reason: format!("Operator denied approval #{} ({})", pending.id, reason),
+                reason: tr!("Operator menolak permintaan #{} ({})", "The operator denied request #{} ({})", pending.id, reason),
                 decided_by: "human".to_string(),
             }),
             _ => {
@@ -161,10 +163,10 @@ impl Interceptor {
                     pending.id,
                     false,
                     "system",
-                    Some("Approval wait timed out"),
+                    Some(&tr!("Tidak dijawab sampai batas waktu", "Not answered in time")),
                 );
                 Ok(GateDecision::Deny {
-                    reason: format!("Approval #{} timed out waiting for operator ({})", pending.id, reason),
+                    reason: tr!("Permintaan #{} tidak dijawab operator sampai batas waktu ({})", "Request #{} was not answered in time ({})", pending.id, reason),
                     decided_by: "system".to_string(),
                 })
             }

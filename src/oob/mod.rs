@@ -1,4 +1,5 @@
 use crate::crypto::random_hex;
+use crate::tr;
 use anyhow::{anyhow, Result};
 use axum::{
     extract::{ConnectInfo, Path as AxumPath, Request, State},
@@ -73,11 +74,11 @@ impl OobStore {
         let base = self
             .public_base_url
             .as_ref()
-            .ok_or_else(|| anyhow!("OOB listener not configured (set HAVEN_OOB_PUBLIC_BASE_URL)"))?;
+            .ok_or_else(|| anyhow!(tr!("Penerima OOB belum diatur (isi HAVEN_OOB_PUBLIC_BASE_URL).", "The OOB listener is not set up (set HAVEN_OOB_PUBLIC_BASE_URL).")))?;
         let mut st = self.inner.lock().unwrap();
         let task_count = st.probes.values().filter(|p| p.task_id == task_id).count();
         if task_count >= MAX_TASK_PROBES {
-            return Err(anyhow!("task OOB probe limit ({}) reached", MAX_TASK_PROBES));
+            return Err(anyhow!(tr!("Batas alamat OOB per scan ({}) sudah tercapai.", "The limit of OOB addresses per scan ({}) was reached.", MAX_TASK_PROBES)));
         }
         let token = format!("{}{}", TOKEN_PREFIX, random_hex(16));
         let clean_label: String = label

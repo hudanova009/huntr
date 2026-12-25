@@ -3,6 +3,7 @@ use crate::db::{Database, NewAsset, NewFindingVerification};
 use crate::egress::EgressGovernor;
 use crate::llm::ToolDefinition;
 use crate::oob::OobStore;
+use crate::tr;
 use crate::traffic::TrafficManager;
 use crate::wire::{run_race_http, send_raw_http, RaceHttpRequest, RawHeader, RawHttpRequest};
 use anyhow::{anyhow, Result};
@@ -1370,7 +1371,7 @@ pub async fn run_identity_diff_for_task(
     let req_method = reqwest::Method::from_bytes(method.trim().to_ascii_uppercase().as_bytes())
         .unwrap_or(reqwest::Method::GET);
 
-    let mut roles: Vec<(String, String, String)> = vec![("Guest (Unauthenticated)".into(), String::new(), String::new())];
+    let mut roles: Vec<(String, String, String)> = vec![(tr!("Tamu (tanpa login)", "Guest (no login)"), String::new(), String::new())];
     for c in creds {
         if !c.auth_header.is_empty() || !c.cookies.is_empty() {
             roles.push((format!("{} ({})", c.role_label, c.username), c.auth_header, c.cookies));
@@ -1378,7 +1379,8 @@ pub async fn run_identity_diff_for_task(
     }
 
     let mut matrix = Vec::new();
-    for (label, auth_hdr, cookie_hdr) in roles {
+    for (index, (label, auth_hdr, cookie_hdr)) in roles.into_iter().enumerate() {
+        let guest = index == 0;
         egress.pace(url).await;
         let mut req = client.request(req_method.clone(), url);
         let mut req_head = format!("{} {} HTTP/1.1\r\n", req_method, url);
@@ -1415,6 +1417,7 @@ pub async fn run_identity_diff_for_task(
                 )?;
                 matrix.push(json!({
                     "role": label,
+                    "guest": guest,
                     "status": status,
                     "body_len": bytes.len(),
                     "body_hash": hash,
@@ -1425,6 +1428,7 @@ pub async fn run_identity_diff_for_task(
             Err(e) => {
                 matrix.push(json!({
                     "role": label,
+                    "guest": guest,
                     "status": 0,
                     "error": e.to_string()
                 }));

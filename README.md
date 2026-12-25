@@ -211,7 +211,7 @@ cd browser-agent && npm install && cd ..
 
 **Database.** An embedded SQLite file (WAL mode) created on first run; path is set in `haven.json`. Secrets are encrypted at rest with a key generated into the configured key directory.
 
-**Skills.** The 11 OWASP WSTG playbooks are seeded from the `skills/` directory on boot and can be edited, disabled, or extended from the UI.
+**Skills.** The 11 OWASP WSTG playbooks are seeded from `skills/id` or `skills/en` (following the language setting) on boot and can be edited, disabled, or extended from the UI.
 
 ---
 

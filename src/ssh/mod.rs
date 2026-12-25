@@ -1,5 +1,6 @@
 use crate::db::SshTargetRecord;
 use crate::patching::{apply_block, backup_name, WriteOutcome};
+use crate::tr;
 use anyhow::{anyhow, Context, Result};
 use async_trait::async_trait;
 use russh::client;
@@ -37,7 +38,7 @@ pub struct DiffLine {
 pub fn sanitize_remote_path(app_root: &str, rel_path: &str) -> Result<String> {
     let root = app_root.trim().trim_end_matches('/');
     if root.is_empty() || !root.starts_with('/') {
-        return Err(anyhow!("app_root_path must be an absolute Unix path (e.g. /var/www/app)"));
+        return Err(anyhow!(tr!("Folder aplikasi di server harus jalur lengkap, misalnya /var/www/app.", "The application folder on the server must be a full path, for example /var/www/app.")));
     }
     let clean_rel = rel_path
         .trim()
@@ -48,14 +49,15 @@ pub fn sanitize_remote_path(app_root: &str, rel_path: &str) -> Result<String> {
         return Ok(root.to_string());
     }
     if clean_rel.contains('\0') {
-        return Err(anyhow!("invalid null byte in path"));
+        return Err(anyhow!(tr!("Jalur file tidak valid.", "Invalid file path.")));
     }
     for seg in clean_rel.split('/') {
         if seg == ".." || seg == "." || seg.is_empty() {
-            return Err(anyhow!(
-                "path traversal or invalid segment '{}' blocked by SSH path jail",
+            return Err(anyhow!(tr!(
+                "Bagian jalur '{}' tidak diizinkan karena bisa keluar dari folder aplikasi.",
+                "Path segment '{}' is not allowed because it could leave the application folder.",
                 seg
-            ));
+            )));
         }
     }
     Ok(format!("{}/{}", root, clean_rel))
@@ -120,11 +122,11 @@ async fn connect(cfg: &SshTargetRecord) -> Result<client::Handle<ClientHandler>>
         client::connect(config, addr, ClientHandler),
     )
     .await
-    .map_err(|_| anyhow!("SSH connection to {}:{} timed out", cfg.host, cfg.port))??;
+    .map_err(|_| anyhow!(tr!("Server SSH {}:{} terlalu lama menjawab.", "The SSH server {}:{} took too long to answer.", cfg.host, cfg.port)))??;
 
     let authed = if cfg.auth_type == "private_key" {
         let key_pair = russh_keys::decode_secret_key(&cfg.secret, None)
-            .map_err(|e| anyhow!("invalid SSH private key: {}", e))?;
+            .map_err(|e| anyhow!(tr!("Kunci SSH tidak valid: {}", "Invalid SSH private key: {}", e)))?;
         handle
             .authenticate_publickey(&cfg.username, Arc::new(key_pair))
             .await?
@@ -135,12 +137,13 @@ async fn connect(cfg: &SshTargetRecord) -> Result<client::Handle<ClientHandler>>
     };
 
     if !authed {
-        return Err(anyhow!(
-            "SSH authentication failed for {}@{}:{}",
+        return Err(anyhow!(tr!(
+            "Login SSH {}@{}:{} ditolak. Periksa username dan sandi atau kunci.",
+            "SSH login {}@{}:{} was refused. Check the username and the password or key.",
             cfg.username,
             cfg.host,
             cfg.port
-        ));
+        )));
     }
     Ok(handle)
 }
@@ -164,7 +167,7 @@ async fn exec_remote(handle: &client::Handle<ClientHandler>, cmd: &str) -> Resul
 async fn run_step(handle: &client::Handle<ClientHandler>, cmd: &str, what: &str) -> Result<()> {
     let (code, out) = exec_remote(handle, cmd).await?;
     if code != 0 {
-        return Err(anyhow!("gagal {} di server: {}", what, out.trim()));
+        return Err(anyhow!(tr!("Gagal {} di server: {}", "Could not {} on the server: {}", what, out.trim())));
     }
     Ok(())
 }
@@ -187,7 +190,7 @@ pub async fn list_root(cfg: &SshTargetRecord) -> Result<Vec<String>> {
     )
     .await?;
     if code != 0 {
-        return Err(anyhow!("SSH tersambung, tetapi folder '{}' tidak ada atau tidak bisa dibaca", root));
+        return Err(anyhow!(tr!("SSH tersambung, tetapi folder '{}' tidak ada atau tidak bisa dibaca.", "SSH is connected, but folder '{}' does not exist or cannot be read.", root)));
     }
     Ok(out.lines().map(str::to_string).collect())
 }
@@ -195,7 +198,7 @@ pub async fn list_root(cfg: &SshTargetRecord) -> Result<Vec<String>> {
 /// Test SSH connectivity and verify that `app_root_path` exists on the dev server.
 pub async fn test_connection(cfg: &SshTargetRecord) -> Result<String> {
     let entries = list_root(cfg).await?;
-    Ok(format!("Connected to {}@{}:{} — root entries:\n{}", cfg.username, cfg.host, cfg.port, entries.join("\n")))
+    Ok(tr!("Tersambung ke {}@{}:{}. Isi folder:\n{}", "Connected to {}@{}:{}. Folder contents:\n{}", cfg.username, cfg.host, cfg.port, entries.join("\n")))
 }
 
 /// Search code strictly inside `app_root_path` using grep (read-only).
@@ -203,7 +206,7 @@ pub async fn search_code(cfg: &SshTargetRecord, query: &str) -> Result<String> {
     let root = sanitize_remote_path(&cfg.app_root_path, "")?;
     let q = query.trim();
     if q.is_empty() || q.len() > 120 {
-        return Err(anyhow!("search query must be 1..=120 chars"));
+        return Err(anyhow!(tr!("Kata pencarian harus 1 sampai 120 karakter.", "The search text must be 1 to 120 characters.")));
     }
     let handle = connect(cfg).await?;
     let cmd = format!(
@@ -229,11 +232,11 @@ pub async fn read_file(cfg: &SshTargetRecord, rel_path: &str) -> Result<String> 
     let mut file = sftp
         .open(&abs)
         .await
-        .with_context(|| format!("failed to open remote file {}", abs))?;
+        .with_context(|| tr!("Gagal membuka {}", "Could not open {}", abs))?;
     let mut buf = Vec::new();
     file.read_to_end(&mut buf).await?;
     if buf.len() > 256 * 1024 {
-        return Err(anyhow!("file {} exceeds 256KB safety cap", rel_path));
+        return Err(anyhow!(tr!("File {} lebih besar dari 256 KB.", "File {} is larger than 256 KB.", rel_path)));
     }
     Ok(String::from_utf8_lossy(&buf).to_string())
 }
@@ -262,11 +265,11 @@ pub async fn write_block(
     let mut file = sftp
         .open(&abs)
         .await
-        .with_context(|| format!("gagal membuka {}", abs))?;
+        .with_context(|| tr!("Gagal membuka {}", "Could not open {}", abs))?;
     file.read_to_end(&mut original).await?;
     drop(file);
     let current = std::str::from_utf8(&original)
-        .map_err(|_| anyhow!("{} bukan teks UTF-8, jadi tidak bisa ditambal otomatis", rel_path))?;
+        .map_err(|_| anyhow!(tr!("{} bukan teks UTF-8, jadi tidak bisa diperbaiki otomatis", "{} is not UTF-8 text, so it cannot be fixed automatically", rel_path)))?;
     let updated = match apply_block(current, from, to) {
         Ok(text) => text,
         Err(e) => return Ok(WriteOutcome::Conflict(e.to_string())),
@@ -294,7 +297,7 @@ pub async fn write_block(
     run_step(
         &handle,
         &format!("if [ ! -e {bak} ]; then cp -p {file} {tmp} && mv -f {tmp} {bak}; fi && cp -p {file} {tmp}"),
-        "menyiapkan salinan",
+        &tr!("menyiapkan salinan", "prepare a copy"),
     )
     .await?;
     let uploaded = async {
@@ -308,7 +311,7 @@ pub async fn write_block(
                 "[ \"$(wc -c < {tmp})\" -eq {} ] && mv -f {tmp} \"$(readlink -f {file})\"",
                 updated.len()
             ),
-            "mengganti file",
+            &tr!("mengganti file", "replace the file"),
         )
         .await
     }

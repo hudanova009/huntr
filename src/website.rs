@@ -1,6 +1,7 @@
 //! Canonical website addresses. Two spellings of the same address share a key,
 //! while different ports, paths or schemes are different websites.
 
+use crate::tr;
 use anyhow::{anyhow, Result};
 use url::Url;
 
@@ -17,7 +18,7 @@ pub struct SiteAddress {
 /// Parse an `http(s)` address typed by the operator.
 pub fn parse_site_url(raw: &str) -> Result<SiteAddress> {
     let raw = raw.trim();
-    let invalid = || anyhow!("alamat website '{}' tidak valid; awali dengan http:// atau https://", raw);
+    let invalid = || anyhow!(tr!("Alamat website '{}' tidak valid. Awali dengan http:// atau https://.", "Website address '{}' is not valid. Start it with http:// or https://.", raw));
     let mut u = Url::parse(raw).map_err(|_| invalid())?;
     if !matches!(u.scheme(), "http" | "https") {
         return Err(invalid());

@@ -2,6 +2,7 @@ use aes_gcm::{
     aead::{Aead, KeyInit, Payload},
     Aes256Gcm, Nonce,
 };
+use crate::tr;
 use anyhow::{anyhow, Context, Result};
 use base64::{engine::general_purpose::STANDARD as B64, engine::general_purpose::URL_SAFE_NO_PAD as B64URL, Engine};
 use chrono::{Duration, Utc};
@@ -108,7 +109,7 @@ impl SecretBox {
                     aad: aad.as_bytes(),
                 },
             )
-            .map_err(|_| anyhow!("decrypt {}: authentication failed (wrong key or tampered AAD)", aad))?;
+            .map_err(|_| anyhow!(tr!("Rahasia tersimpan ({}) tidak bisa dibuka: kunci HAVEN berbeda dari saat disimpan.", "The stored secret ({}) cannot be opened: HAVEN's key differs from when it was saved.", aad)))?;
         String::from_utf8(plain).map_err(|_| anyhow!("decrypt {}: invalid utf-8", aad))
     }
 

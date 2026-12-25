@@ -3,6 +3,7 @@
 //! folder so HAVEN can inspect and patch a programmer's local project directly.
 
 use crate::patching::{apply_block, backup_name, WriteOutcome};
+use crate::tr;
 use anyhow::{anyhow, Result};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -15,29 +16,30 @@ const SKIP_DIRS: [&str; 5] = ["node_modules", ".git", "vendor", "dist", "storage
 pub fn sanitize_local_path(app_root: &Path, rel_path: &str) -> Result<PathBuf> {
     let rp = rel_path.trim();
     if rp.contains('\0') {
-        return Err(anyhow!("invalid null byte in path"));
+        return Err(anyhow!(tr!("Jalur file tidak valid.", "Invalid file path.")));
     }
     let norm = rp.replace('\\', "/");
     if norm.starts_with('/') {
-        return Err(anyhow!("absolute path '{}' not allowed; use a path relative to the project root", rel_path));
+        return Err(anyhow!(tr!("Jalur '{}' harus relatif terhadap folder proyek.", "Path '{}' must be relative to the project folder.", rel_path)));
     }
     if norm.as_bytes().get(1) == Some(&b':') {
-        return Err(anyhow!("drive-qualified path '{}' not allowed; use a relative path", rel_path));
+        return Err(anyhow!(tr!("Jalur '{}' harus relatif terhadap folder proyek.", "Path '{}' must be relative to the project folder.", rel_path)));
     }
     if norm.is_empty() {
         return Ok(app_root.to_path_buf());
     }
     for seg in norm.split('/') {
         if seg == ".." || seg == "." || seg.is_empty() {
-            return Err(anyhow!(
-                "path traversal or invalid segment '{}' blocked by local path jail",
+            return Err(anyhow!(tr!(
+                "Bagian jalur '{}' tidak diizinkan karena bisa keluar dari folder proyek.",
+                "Path segment '{}' is not allowed because it could leave the project folder.",
                 seg
-            ));
+            )));
         }
     }
     let candidate = app_root.join(&norm);
     if !candidate.starts_with(app_root) {
-        return Err(anyhow!("resolved path escapes the project root"));
+        return Err(anyhow!(tr!("Jalur ini keluar dari folder proyek.", "This path leaves the project folder.")));
     }
     // Defeat symlink / Windows junction escapes that the lexical checks above miss:
     // canonicalize the nearest existing ancestor of the candidate and confirm it
@@ -47,9 +49,10 @@ pub fn sanitize_local_path(app_root: &Path, rel_path: &str) -> Result<PathBuf> {
         if let Some(existing) = nearest_existing(&candidate) {
             if let Ok(canon) = existing.canonicalize() {
                 if !canon.starts_with(&canon_root) {
-                    return Err(anyhow!(
-                        "resolved path escapes the project root via symlink/junction"
-                    ));
+                    return Err(anyhow!(tr!(
+                        "Jalur ini keluar dari folder proyek lewat tautan (symlink/junction).",
+                        "This path leaves the project folder through a link (symlink/junction)."
+                    )));
                 }
             }
         }
@@ -73,14 +76,14 @@ fn nearest_existing(p: &Path) -> Option<PathBuf> {
 pub fn validate_root(app_root: &str) -> Result<PathBuf> {
     let root = app_root.trim();
     if root.is_empty() {
-        return Err(anyhow!("path folder lokal tidak boleh kosong"));
+        return Err(anyhow!(tr!("Isi folder proyek.", "Enter the project folder.")));
     }
     let p = PathBuf::from(root);
     if !p.exists() {
-        return Err(anyhow!("folder '{}' tidak ditemukan", root));
+        return Err(anyhow!(tr!("Folder '{}' tidak ditemukan.", "Folder '{}' not found.", root)));
     }
     if !p.is_dir() {
-        return Err(anyhow!("'{}' bukan folder (direktori)", root));
+        return Err(anyhow!(tr!("'{}' bukan folder.", "'{}' is not a folder.", root)));
     }
     Ok(p)
 }
@@ -89,9 +92,9 @@ pub fn validate_root(app_root: &str) -> Result<PathBuf> {
 pub fn read_file(root: &Path, rel_path: &str) -> Result<String> {
     let abs = sanitize_local_path(root, rel_path)?;
     let meta = fs::metadata(&abs)
-        .map_err(|e| anyhow!("gagal membaca {}: {}", rel_path, e))?;
+        .map_err(|e| anyhow!(tr!("Gagal membaca {}: {}", "Could not read {}: {}", rel_path, e)))?;
     if meta.len() > READ_CAP {
-        return Err(anyhow!("file {} melebihi batas aman 256KB", rel_path));
+        return Err(anyhow!(tr!("File {} lebih besar dari 256 KB.", "File {} is larger than 256 KB.", rel_path)));
     }
     let bytes = fs::read(&abs)?;
     Ok(String::from_utf8_lossy(&bytes).to_string())
@@ -156,7 +159,7 @@ fn walk_collect(dir: &Path, root: &Path, query: &str, out: &mut Vec<String>) {
 pub fn search_code(root: &Path, query: &str) -> Result<String> {
     let q = query.trim();
     if q.is_empty() || q.len() > 120 {
-        return Err(anyhow!("search query must be 1..=120 chars"));
+        return Err(anyhow!(tr!("Kata pencarian harus 1 sampai 120 karakter.", "The search text must be 1 to 120 characters.")));
     }
     let mut out = Vec::new();
     walk_collect(root, root, q, &mut out);
@@ -175,9 +178,9 @@ pub fn write_block(root: &Path, rel_path: &str, from: &str, to: &str, branch: Op
     let backup_rel = backup_name(rel_path);
     let backup_abs = sanitize_local_path(root, &backup_rel)?;
 
-    let original = fs::read(&abs).map_err(|e| anyhow!("gagal membaca {}: {}", rel_path, e))?;
+    let original = fs::read(&abs).map_err(|e| anyhow!(tr!("Gagal membaca {}: {}", "Could not read {}: {}", rel_path, e)))?;
     let current = std::str::from_utf8(&original)
-        .map_err(|_| anyhow!("{} bukan teks UTF-8, jadi tidak bisa ditambal otomatis", rel_path))?;
+        .map_err(|_| anyhow!(tr!("{} bukan teks UTF-8, jadi tidak bisa diperbaiki otomatis", "{} is not UTF-8 text, so it cannot be fixed automatically", rel_path)))?;
     let updated = match apply_block(current, from, to) {
         Ok(text) => text,
         Err(e) => return Ok(WriteOutcome::Conflict(e.to_string())),

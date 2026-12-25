@@ -4,6 +4,8 @@ mod websites;
 pub use websites::WebsiteRecord;
 
 use crate::crypto::SecretBox;
+use crate::i18n::{self, Lang};
+use crate::tr;
 use anyhow::{anyhow, Context, Result};
 use chrono::Utc;
 use rusqlite::{params, Connection, OptionalExtension};
@@ -369,6 +371,58 @@ CREATE TABLE IF NOT EXISTS finding_patches (
 );
 CREATE INDEX IF NOT EXISTS idx_finding_patches_finding ON finding_patches(finding_id);
 "#;
+
+/// One built-in playbook in one language.
+#[derive(Debug, PartialEq)]
+struct Playbook {
+    name: String,
+    category: String,
+    content: String,
+}
+
+fn normalized(text: &str) -> String {
+    text.replace("\r\n", "\n").trim().to_string()
+}
+
+fn playbook_category(slug: &str, lang: Lang) -> &'static str {
+    let (id, en) = if slug.contains("auth") {
+        ("Login & Sesi", "Auth & Session")
+    } else if slug.contains("access") || slug.contains("idor") {
+        ("Hak Akses", "Access Control")
+    } else if slug.contains("injection") || slug.contains("xss") {
+        ("Injeksi & XSS", "Injection & XSS")
+    } else if slug.contains("api") {
+        ("Keamanan API", "API Security")
+    } else if slug.contains("upload") {
+        ("Berkas & Jalur", "File & Path")
+    } else if slug.contains("logic") || slug.contains("race") {
+        ("Logika Bisnis", "Business Logic")
+    } else if slug.contains("recon") || slug.contains("config") {
+        ("Pemetaan & Konfigurasi", "Recon & Config")
+    } else {
+        ("OWASP / BSSN", "OWASP / BSSN")
+    };
+    if lang == Lang::Id { id } else { en }
+}
+
+/// Playbooks of one language by file name; an absent folder has none.
+fn read_playbooks(dir: &Path, lang: Lang) -> Result<BTreeMap<String, Playbook>> {
+    let mut out = BTreeMap::new();
+    if !dir.exists() {
+        return Ok(out);
+    }
+    for path in std::fs::read_dir(dir)?.flatten().map(|e| e.path()) {
+        let Some(slug) = path.file_stem().and_then(|s| s.to_str()) else { continue };
+        if path.extension().is_none_or(|e| e != "md") {
+            continue;
+        }
+        let content = normalized(&std::fs::read_to_string(&path)?);
+        let name = content.lines().next().unwrap_or(slug).trim_start_matches('#').trim().to_string();
+        let category = playbook_category(slug, lang).to_string();
+        out.insert(slug.to_string(), Playbook { name, category, content });
+    }
+    Ok(out)
+}
 
 #[derive(Clone)]
 pub struct Database {
@@ -777,6 +831,18 @@ impl Database {
     // -------------------------------------------------------------------------
     // Tasks / Explorations
     // -------------------------------------------------------------------------
+    /// Language chosen in the settings; Indonesian until then.
+    pub fn language(&self) -> Lang {
+        let saved = self.get_setting("language").ok().flatten();
+        saved.as_deref().and_then(Lang::parse).unwrap_or(Lang::Id)
+    }
+
+    pub fn set_language(&self, lang: Lang) -> Result<()> {
+        self.set_setting("language", lang.code())?;
+        i18n::set_current(lang);
+        Ok(())
+    }
+
     pub fn create_task(
         &self,
         title: &str,
@@ -903,7 +969,7 @@ impl Database {
             ],
         )?;
         if changed == 0 {
-            return Err(anyhow!("task #{} not found", id));
+            return Err(anyhow!(tr!("Scan #{} tidak ditemukan.", "Scan #{} not found.", id)));
         }
         if let Some(scopes) = scope_targets {
             conn.execute("DELETE FROM task_scope WHERE exploration_id=?1", params![id])?;
@@ -1929,7 +1995,7 @@ impl Database {
             ],
         )?;
         if changed == 0 {
-            return Err(anyhow!("LLM profile #{} not found", id));
+            return Err(anyhow!(tr!("Layanan AI #{} tidak ditemukan.", "AI service #{} not found.", id)));
         }
         drop(conn);
         self.list_llm_profiles()?
@@ -2210,9 +2276,9 @@ impl Database {
         // A finished scan still has to prove its findings in a browser.
         let is_verifying = verification == "running" || (status == "achieved" && verification == "pending");
         let (percent, phase) = if is_verifying {
-            (99u8, "Memverifikasi temuan lewat browser".to_string())
+            (99u8, tr!("Memverifikasi temuan lewat browser", "Verifying findings in a browser"))
         } else if status == "achieved" {
-            (100u8, "Selesai".to_string())
+            (100u8, tr!("Selesai", "Finished"))
         } else {
             let mut p: f64 = 0.0;
             // Stage 1: Goal decomposition (15%)
@@ -2234,17 +2300,17 @@ impl Database {
             }
             let pct = (p.round() as u8).min(98);
             let label = if status == "open" && total_goals == 0 {
-                "Siap dijalankan".to_string()
+                tr!("Siap dijalankan", "Ready to run")
             } else if total_goals == 0 {
-                "Menyusun tujuan".to_string()
+                tr!("Menyusun tujuan", "Setting goals")
             } else if assets_count == 0 && traffic.is_empty() {
-                "Memetakan halaman".to_string()
+                tr!("Memetakan halaman", "Mapping pages")
             } else if running_intents > 0 {
-                format!("Menguji ({}/{} tugas)", done_intents, total_intents)
+                tr!("Menguji ({}/{} tugas)", "Testing ({}/{} tasks)", done_intents, total_intents)
             } else if met_goals > 0 {
-                format!("Membuktikan temuan ({}/{} tujuan)", met_goals, total_goals)
+                tr!("Membuktikan temuan ({}/{} tujuan)", "Proving findings ({}/{} goals)", met_goals, total_goals)
             } else {
-                format!("Merencanakan ronde berikutnya ({}/{} tugas)", done_intents, total_intents)
+                tr!("Merencanakan ronde berikutnya ({}/{} tugas)", "Planning the next round ({}/{} tasks)", done_intents, total_intents)
             };
             (pct, label)
         };
@@ -2266,61 +2332,37 @@ impl Database {
     // -------------------------------------------------------------------------
     // Skills / Playbooks Manager
     // -------------------------------------------------------------------------
-    pub fn seed_skills_from_dir(&self, dir: &Path) -> Result<usize> {
-        if !dir.exists() {
-            return Ok(0);
-        }
-        let mut seeded = 0usize;
-        let mut entries: Vec<_> = std::fs::read_dir(dir)?
-            .filter_map(|e| e.ok())
-            .filter(|e| e.path().extension().and_then(|s| s.to_str()) == Some("md"))
-            .collect();
-        entries.sort_by_key(|e| e.file_name());
-
-        for entry in entries {
-            let path = entry.path();
-            let slug = path
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .unwrap_or("skill")
-                .to_string();
-            let content = std::fs::read_to_string(&path)?;
-            let first_line = content
-                .lines()
-                .next()
-                .unwrap_or(&slug)
-                .trim_start_matches('#')
-                .trim()
-                .to_string();
-            let category = if slug.contains("auth") {
-                "Auth & Session"
-            } else if slug.contains("access") || slug.contains("idor") {
-                "Access Control"
-            } else if slug.contains("injection") || slug.contains("xss") {
-                "Injection & XSS"
-            } else if slug.contains("api") {
-                "API Security"
-            } else if slug.contains("upload") {
-                "File & Path"
-            } else if slug.contains("logic") || slug.contains("race") {
-                "Business Logic"
-            } else if slug.contains("recon") || slug.contains("config") {
-                "Recon & Config"
-            } else {
-                "OWASP / BSSN"
+    /// Install the built-in playbooks and show them in `lang`. A playbook the
+    /// operator changed no longer matches any built-in text and is left alone.
+    pub fn sync_builtin_skills(&self, dir: &Path, lang: Lang) -> Result<usize> {
+        let id = read_playbooks(&dir.join(Lang::Id.code()), Lang::Id)?;
+        let en = read_playbooks(&dir.join(Lang::En.code()), Lang::En)?;
+        let now = Utc::now().to_rfc3339();
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        let mut changed = 0usize;
+        for (slug, text) in if lang == Lang::Id { &id } else { &en } {
+            let stored = tx
+                .query_row("SELECT name, category, content FROM skills WHERE slug=?1 AND is_builtin=1", params![slug], |r| {
+                    Ok(Playbook { name: r.get(0)?, category: r.get(1)?, content: normalized(&r.get::<_, String>(2)?) })
+                })
+                .optional()?;
+            let untouched = |p: &Playbook| id.get(slug) == Some(p) || en.get(slug) == Some(p);
+            changed += match stored {
+                None => tx.execute(
+                    "INSERT OR IGNORE INTO skills(slug, name, category, content, enabled, is_builtin, created_at, updated_at)
+                     VALUES (?1, ?2, ?3, ?4, 1, 1, ?5, ?5)",
+                    params![slug, text.name, text.category, text.content, now],
+                )?,
+                Some(p) if p != *text && untouched(&p) => tx.execute(
+                    "UPDATE skills SET name=?2, category=?3, content=?4, updated_at=?5 WHERE slug=?1",
+                    params![slug, text.name, text.category, text.content, now],
+                )?,
+                Some(_) => 0,
             };
-            let now = Utc::now().to_rfc3339();
-            let conn = self.conn.lock().unwrap();
-            let changed = conn.execute(
-                "INSERT OR IGNORE INTO skills(slug, name, category, content, enabled, is_builtin, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, 1, 1, ?5, ?5)",
-                params![slug, first_line, category, content, now],
-            )?;
-            if changed > 0 {
-                seeded += 1;
-            }
         }
-        Ok(seeded)
+        tx.commit()?;
+        Ok(changed)
     }
 
     pub fn list_skills(&self) -> Result<Vec<SkillRecord>> {
@@ -2395,7 +2437,7 @@ impl Database {
             params![name.trim(), category.trim(), content, enabled as i32, now, id],
         )?;
         if changed == 0 {
-            return Err(anyhow!("skill #{} not found", id));
+            return Err(anyhow!(tr!("Panduan #{} tidak ditemukan.", "Playbook #{} not found.", id)));
         }
         drop(conn);
         self.list_skills()?
@@ -2841,17 +2883,6 @@ mod tests {
         assert!(p.percent < 100);
     }
 
-    #[test]
-    fn test_skill_11_seeds() {
-        let db = Database::open_in_memory(SecretBox::from_bytes([4u8; 32])).unwrap();
-        let n = db.seed_skills_from_dir(std::path::Path::new("skills")).unwrap();
-        assert!(n >= 11, "expected >=11 skills seeded, got {}", n);
-        let skills = db.list_skills().unwrap();
-        assert!(skills
-            .iter()
-            .any(|s| s.slug.contains("11") || s.name.to_lowercase().contains("verifikasi")));
-    }
-
     fn mem_db() -> Database {
         Database::open_in_memory(SecretBox::from_bytes([6u8; 32])).unwrap()
     }
@@ -2932,5 +2963,57 @@ mod tests {
         db.set_task_verification(scan, "done", None).unwrap();
         let p = db.compute_task_progress(scan).unwrap();
         assert_eq!((p.percent, p.phase.as_str()), (100, "Selesai"));
+    }
+
+    #[test]
+    fn playbooks_follow_the_language_but_keep_user_edits() {
+        let db = mem_db();
+        let dir = Path::new("skills");
+        let content = |slug: &str| db.list_skills().unwrap().into_iter().find(|s| s.slug == slug).unwrap();
+        assert_eq!(db.sync_builtin_skills(dir, Lang::Id).unwrap(), 11);
+        assert!(content("01-recon-info-gathering").content.contains("Tujuan:"));
+        assert!(content("11-verifikasi-browser").content.contains("Panggil"));
+
+        let own = content("03-auth-session");
+        db.update_skill_by_id(own.id, "Milik saya", &own.category, "Langkah saya", true).unwrap();
+        let off = content("04-access-control-idor");
+        db.update_skill_by_id(off.id, &off.name, &off.category, &off.content, false).unwrap();
+
+        db.sync_builtin_skills(dir, Lang::En).unwrap();
+        assert!(content("01-recon-info-gathering").content.contains("Objective:"));
+        assert!(content("11-verifikasi-browser").content.contains("Call `list_task_credentials`"));
+        assert_eq!(content("03-auth-session").content, "Langkah saya");
+        assert!(content("04-access-control-idor").content.contains("Objective:"));
+        assert!(!content("04-access-control-idor").enabled);
+
+        db.sync_builtin_skills(dir, Lang::Id).unwrap();
+        let back = content("01-recon-info-gathering");
+        assert!(back.content.contains("Tujuan:") && back.name.starts_with("01 — Pemetaan"), "{}", back.name);
+        assert_eq!(db.list_skills().unwrap().len(), 11);
+    }
+
+    #[test]
+    fn playbooks_from_an_older_haven_are_recognized() {
+        // Older versions stored ten playbooks in English and the last one in Indonesian.
+        let db = mem_db();
+        let slug = "01-recon-info-gathering";
+        let old = std::fs::read_to_string(format!("skills/en/{slug}.md")).unwrap().replace("\r\n", "\n");
+        let name = old.lines().next().unwrap().trim_start_matches("# ").to_string();
+        db.upsert_skill(slug, &name, "Recon & Config", &old.replace('\n', "\r\n"), true).unwrap();
+        db.conn.lock().unwrap().execute("UPDATE skills SET is_builtin=1", []).unwrap();
+        db.sync_builtin_skills(Path::new("skills"), Lang::Id).unwrap();
+        let skill = db.list_skills().unwrap().into_iter().find(|s| s.slug == slug).unwrap();
+        assert!(skill.content.contains("Tujuan:"));
+    }
+
+    #[test]
+    fn progress_text_follows_the_language() {
+        let db = mem_db();
+        let site = db.create_website("A", "http://a.id", &[]).unwrap().id;
+        let scan = scan_on(&db, site);
+        assert_eq!(db.compute_task_progress(scan).unwrap().phase, "Siap dijalankan");
+        db.set_language(Lang::En).unwrap();
+        assert_eq!(db.compute_task_progress(scan).unwrap().phase, "Ready to run");
+        assert_eq!(db.language(), Lang::En);
     }
 }

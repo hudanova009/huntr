@@ -1,3 +1,4 @@
+use crate::tr;
 use anyhow::{anyhow, Result};
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::BTreeMap;
@@ -109,15 +110,15 @@ fn build_wire_bytes(req: &RawHttpRequest) -> Result<(String, u16, Vec<u8>)> {
     let parsed = Url::parse(req.url.trim())?;
     let scheme = parsed.scheme();
     if scheme != "http" && scheme != "https" {
-        return Err(anyhow!("raw_http only supports http/https URLs"));
+        return Err(anyhow!(tr!("Alamat harus diawali http:// atau https://.", "The address must start with http:// or https://.")));
     }
     let host = parsed
         .host_str()
-        .ok_or_else(|| anyhow!("URL missing host"))?
+        .ok_or_else(|| anyhow!(tr!("Alamat tidak punya nama host.", "The address has no host.")))?
         .to_string();
     let port = parsed
         .port_or_known_default()
-        .ok_or_else(|| anyhow!("URL missing port"))?;
+        .ok_or_else(|| anyhow!(tr!("Alamat tidak punya port.", "The address has no port.")))?;
 
     if let Some(ref raw) = req.raw_wire {
         return Ok((host, port, raw.as_bytes().to_vec()));
@@ -251,11 +252,11 @@ pub async fn run_race_http(req: &RaceHttpRequest) -> Result<RaceHttpResult> {
         let n = req.count.clamp(2, 32);
         vec![single.clone(); n]
     } else {
-        return Err(anyhow!("race_http requires either 'requests' or 'single'"));
+        return Err(anyhow!(tr!("Isi permintaan yang ingin dikirim serempak.", "Enter the request to send in parallel.")));
     };
 
     if list.len() < 2 || list.len() > 32 {
-        return Err(anyhow!("race_http requires 2..=32 requests, got {}", list.len()));
+        return Err(anyhow!(tr!("Jumlah permintaan serempak harus 2 sampai 32, bukan {}.", "Parallel requests must be 2 to 32, not {}.", list.len())));
     }
 
     let count = list.len();

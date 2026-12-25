@@ -9,11 +9,13 @@ use crate::config::AppConfig;
 use crate::crypto::JwtSigner;
 use crate::db::{Database, NewAsset};
 use crate::egress::{EgressGovernor, NoiseProfile};
+use crate::i18n::Lang;
 use crate::llm::LlmPool;
 use crate::oob::OobStore;
 use crate::report::{render_csv, render_markdown};
 use crate::security::intercept::Interceptor;
 use crate::ssh;
+use crate::tr;
 use crate::traffic::TrafficManager;
 use crate::wire::{run_race_http, send_raw_http, RaceHttpRequest, RawHttpRequest};
 use anyhow::Result;
@@ -32,7 +34,7 @@ use futures::stream::Stream;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::convert::Infallible;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use tokio::net::TcpListener;
 use tokio_stream::wrappers::BroadcastStream;
 use tokio_stream::StreamExt;
@@ -79,7 +81,7 @@ async fn reject_foreign_origins(req: Request, next: Next) -> Response {
     if is_foreign_change(&req) {
         return ApiError {
             status: StatusCode::FORBIDDEN,
-            message: "Permintaan dari situs lain ditolak.".into(),
+            message: tr!("Permintaan dari situs lain ditolak.", "Requests from other sites are refused."),
         }
         .into_response();
     }
@@ -89,6 +91,7 @@ async fn reject_foreign_origins(req: Request, next: Next) -> Response {
 pub fn build_router(state: AppState, static_dir: Option<PathBuf>) -> Router {
     let api = Router::new()
         .route("/health", get(health))
+        .route("/language", get(get_language).put(set_language))
         // Tasks & Dual Graph
         .route("/tasks", get(list_tasks).post(create_task))
         .route("/tasks/{id}", get(get_task).put(update_task).delete(delete_task))
@@ -181,7 +184,7 @@ pub fn build_router(state: AppState, static_dir: Option<PathBuf>) -> Router {
 }
 
 async fn unknown_api() -> ApiError {
-    ApiError::not_found("alamat API tidak dikenal")
+    ApiError::not_found(tr!("Alamat API tidak dikenal.", "Unknown API address."))
 }
 
 /// The Angular bundle. Page addresses such as /website/3/scan/5/temuan open the app;
@@ -239,6 +242,28 @@ async fn health(State(st): State<AppState>) -> Json<Value> {
             "pending_approvals": pending
         }
     }))
+}
+
+async fn get_language(State(st): State<AppState>) -> Json<Value> {
+    Json(json!({ "language": st.db.language() }))
+}
+
+#[derive(Deserialize)]
+struct LanguageReq {
+    language: String,
+}
+
+/// Switch everything HAVEN writes from now on: messages, AI output, reports and playbooks.
+async fn set_language(State(st): State<AppState>, Json(req): Json<LanguageReq>) -> Result<Json<Value>, ApiError> {
+    let Some(lang) = Lang::parse(&req.language) else {
+        return Err(ApiError {
+            status: StatusCode::BAD_REQUEST,
+            message: tr!("Bahasa '{}' tidak tersedia.", "Language '{}' is not available.", req.language),
+        });
+    };
+    st.db.set_language(lang)?;
+    st.db.sync_builtin_skills(Path::new(crate::SKILLS_DIR), lang)?;
+    Ok(Json(json!({ "language": lang })))
 }
 
 #[derive(Deserialize)]
@@ -314,7 +339,7 @@ async fn get_task(
     let task = st
         .db
         .get_task(id)?
-        .ok_or_else(|| ApiError::not_found("task not found"))?;
+        .ok_or_else(|| ApiError::not_found(tr!("Scan tidak ditemukan.", "Scan not found.")))?;
     let scope = st.db.list_task_scope(id)?;
     let constraints = st.db.list_constraints(id)?;
     let coverage = st.db.coverage_summary(id)?;
@@ -380,7 +405,7 @@ async fn delete_task(
     st.engine.stop_task_for_delete(id);
     let deleted = st.db.delete_task(id)?;
     if !deleted {
-        return Err(ApiError::not_found("task not found"));
+        return Err(ApiError::not_found(tr!("Scan tidak ditemukan.", "Scan not found.")));
     }
     Ok(Json(json!({ "ok": true, "deleted_id": id })))
 }
@@ -418,7 +443,7 @@ async fn update_task_flags(
     let task = st
         .db
         .get_task(id)?
-        .ok_or_else(|| ApiError::not_found("task not found"))?;
+        .ok_or_else(|| ApiError::not_found(tr!("Scan tidak ditemukan.", "Scan not found.")))?;
     Ok(Json(json!({ "task": task })))
 }
 
@@ -480,7 +505,7 @@ async fn get_task_report(
     let task = st
         .db
         .get_task(id)?
-        .ok_or_else(|| ApiError::not_found("task not found"))?;
+        .ok_or_else(|| ApiError::not_found(tr!("Scan tidak ditemukan.", "Scan not found.")))?;
     let findings = st.db.list_findings(Some(id))?;
     let coverage = st.db.coverage_summary(id)?;
     match q.format.as_deref().unwrap_or("md") {
@@ -582,7 +607,7 @@ async fn update_finding_status(
     let finding = st
         .db
         .get_finding(id)?
-        .ok_or_else(|| ApiError::not_found("finding not found"))?;
+        .ok_or_else(|| ApiError::not_found(tr!("Temuan tidak ditemukan.", "Finding not found.")))?;
     Ok(Json(json!({ "finding": finding })))
 }
 
@@ -614,7 +639,7 @@ async fn get_traffic_detail(
     let ex = st
         .db
         .get_traffic_exchange(&id)?
-        .ok_or_else(|| ApiError::not_found("exchange not found"))?;
+        .ok_or_else(|| ApiError::not_found(tr!("Rekaman tidak ditemukan.", "Recording not found.")))?;
     let req_body = String::from_utf8_lossy(&st.traffic.read_blob(&ex.req_hash)?).to_string();
     let resp_body = String::from_utf8_lossy(&st.traffic.read_blob(&ex.resp_hash)?).to_string();
     Ok(Json(json!({
@@ -782,7 +807,7 @@ async fn delete_llm_profile(
 ) -> Result<Json<Value>, ApiError> {
     let deleted = st.db.delete_llm_profile(id)?;
     if !deleted {
-        return Err(ApiError::not_found("profile not found"));
+        return Err(ApiError::not_found(tr!("Layanan AI tidak ditemukan.", "AI service not found.")));
     }
     Ok(Json(json!({ "ok": true, "deleted_id": id })))
 }
@@ -796,7 +821,7 @@ async fn test_llm_profile(
         .list_llm_profiles()?
         .into_iter()
         .find(|p| p.id == id)
-        .ok_or_else(|| ApiError::not_found("profile not found"))?;
+        .ok_or_else(|| ApiError::not_found(tr!("Layanan AI tidak ditemukan.", "AI service not found.")))?;
     let reply = st.llm.test_profile(&prof).await?;
     Ok(Json(json!({ "ok": true, "reply": reply })))
 }
@@ -965,7 +990,7 @@ async fn delete_skill(
 ) -> Result<Json<Value>, ApiError> {
     let deleted = st.db.delete_skill(id)?;
     if !deleted {
-        return Err(ApiError::not_found("skill not found"));
+        return Err(ApiError::not_found(tr!("Panduan tidak ditemukan.", "Playbook not found.")));
     }
     Ok(Json(json!({ "ok": true, "deleted_id": id })))
 }
@@ -1022,7 +1047,7 @@ async fn delete_task_credential(
 ) -> Result<Json<Value>, ApiError> {
     let deleted = st.db.delete_credential(id)?;
     if !deleted {
-        return Err(ApiError::not_found("credential not found"));
+        return Err(ApiError::not_found(tr!("Akun uji tidak ditemukan.", "Test account not found.")));
     }
     Ok(Json(json!({ "ok": true, "deleted_id": id })))
 }
@@ -1194,7 +1219,7 @@ async fn test_task_ssh(
     let cfg = st
         .db
         .get_website_ssh(st.db.website_id_of_task(id)?)?
-        .ok_or_else(|| ApiError::not_found("SSH config not set for this task"))?;
+        .ok_or_else(|| ApiError::not_found(tr!("SSH belum diatur untuk website ini.", "SSH is not set up for this website.")))?;
     let info = ssh::test_connection(&cfg).await?;
     Ok(Json(json!({ "ok": true, "message": info })))
 }
@@ -1308,7 +1333,7 @@ where
 {
     tokio::spawn(work)
         .await
-        .map_err(|e| anyhow::anyhow!("proses terhenti: {}", e))?
+        .map_err(|e| anyhow::anyhow!(tr!("Proses terhenti: {}", "The work stopped: {}", e)))?
         .map_err(Into::into)
 }
 
@@ -1336,7 +1361,7 @@ async fn retest_finding_patch(
     let patch = st
         .db
         .get_finding_patch(id)?
-        .ok_or_else(|| ApiError::not_found("patch tidak ditemukan"))?;
+        .ok_or_else(|| ApiError::not_found(tr!("Perbaikan tidak ditemukan.", "Fix not found.")))?;
     let traffic_ids = st.db.list_finding_evidence_traffic_ids(patch.finding_id)?;
     let summary = match traffic_ids.first() {
         Some(tid) => {
@@ -1344,7 +1369,10 @@ async fn retest_finding_patch(
             let after = st.traffic.replay(tid).await?.status_code;
             describe_replay(before as u16, after as u16)
         }
-        None => "Temuan ini tidak punya rekaman permintaan untuk diulang; uji langkah PoC secara manual.".to_string(),
+        None => tr!(
+            "Temuan ini tidak punya rekaman permintaan untuk diulang; uji langkah PoC secara manual.",
+            "This finding has no recorded request to repeat; test the PoC steps by hand."
+        ),
     };
     st.db
         .set_patch_retest_result(patch.id, &summary)?;
@@ -1382,10 +1410,10 @@ struct ApiError {
 }
 
 impl ApiError {
-    fn not_found(msg: &str) -> Self {
+    fn not_found(message: String) -> Self {
         Self {
             status: StatusCode::NOT_FOUND,
-            message: msg.to_string(),
+            message,
         }
     }
 }
@@ -1393,7 +1421,7 @@ impl ApiError {
 impl From<PatchActionError> for ApiError {
     fn from(err: PatchActionError) -> Self {
         match err {
-            PatchActionError::NotFound => ApiError::not_found("patch tidak ditemukan"),
+            PatchActionError::NotFound => ApiError::not_found(tr!("Perbaikan tidak ditemukan.", "Fix not found.")),
             PatchActionError::Conflict(message) => Self {
                 status: StatusCode::CONFLICT,
                 message,

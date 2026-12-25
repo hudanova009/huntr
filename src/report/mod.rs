@@ -1,4 +1,5 @@
 use crate::db::{CoverageSummary, FindingRecord, TaskRecord};
+use crate::tr;
 use chrono::Utc;
 
 const SEVERITIES: [&str; 4] = ["Critical", "High", "Medium", "Low"];
@@ -17,13 +18,54 @@ pub fn safe_heading_name(name: &str) -> String {
     let collapsed = name.split_whitespace().collect::<Vec<_>>().join(" ");
     let trimmed = collapsed.trim_start_matches(|c| c == '#' || c == '>' || c == ' ');
     if trimmed.is_empty() {
-        return "Uncategorized".to_string();
+        return tr!("Tanpa nama", "Unnamed");
     }
     let chars: Vec<char> = trimmed.chars().collect();
     if chars.len() > 160 {
         format!("{}…", chars[..160].iter().collect::<String>().trim())
     } else {
         trimmed.to_string()
+    }
+}
+
+fn severity_name(rank: usize) -> String {
+    match rank {
+        0 => tr!("Kritis", "Critical"),
+        1 => tr!("Tinggi", "High"),
+        2 => tr!("Sedang", "Medium"),
+        3 => tr!("Rendah", "Low"),
+        _ => tr!("Lainnya", "Other"),
+    }
+}
+
+/// Stored values in words; anything unknown is shown as it is.
+fn value_name(value: &str) -> String {
+    match value {
+        "open" => tr!("Terbuka", "Open"),
+        "confirmed" => tr!("Dikonfirmasi", "Confirmed"),
+        "fixed" => tr!("Sudah diperbaiki", "Fixed"),
+        "unverified" => tr!("Belum diverifikasi", "Not verified"),
+        "verified" => tr!("Terverifikasi", "Verified"),
+        "disputed" => tr!("Diragukan", "Disputed"),
+        "executed-live" => tr!("Dijalankan pada website", "Executed on the website"),
+        "executed-lab" => tr!("Dijalankan di lab", "Executed in a lab"),
+        "static-analysis-unexecuted" => tr!("Dibaca dari kode, belum dijalankan", "Read from code, not executed"),
+        "high" => tr!("Tinggi", "High"),
+        "medium" => tr!("Sedang", "Medium"),
+        "low" => tr!("Rendah", "Low"),
+        other => other.to_string(),
+    }
+}
+
+fn scan_status_name(status: &str) -> String {
+    match status {
+        "open" => tr!("Belum dimulai", "Not started"),
+        "running" => tr!("Berjalan", "Running"),
+        "paused" => tr!("Dijeda", "Paused"),
+        "achieved" => tr!("Selesai", "Finished"),
+        "failed" => tr!("Gagal", "Failed"),
+        "cancelled" => tr!("Dibatalkan", "Cancelled"),
+        other => other.to_string(),
     }
 }
 
@@ -44,80 +86,92 @@ pub fn render_markdown(
     });
 
     let mut counts = [0usize; 5];
-    let mut verified_cnt = 0usize;
+    let mut verified = 0usize;
     for f in &active {
         counts[severity_rank(&f.severity)] += 1;
         if f.verification_status == "verified" {
-            verified_cnt += 1;
+            verified += 1;
         }
     }
 
     let mut out = String::new();
-    out.push_str(&format!("# Penetration Test Report — {}\n\n", safe_heading_name(&task.title)));
-    out.push_str(&format!("- **Task ID**: #{}\n", task.id));
-    out.push_str(&format!("- **Task Goal**: {}\n", task.goal));
-    out.push_str(&format!("- **Status**: {}\n", task.status));
-    out.push_str(&format!("- **Generated At**: {}\n\n", Utc::now().to_rfc3339()));
+    let mut add = |text: String| out.push_str(&text);
+    add(tr!("# Laporan Uji Keamanan — {}\n\n", "# Security Test Report — {}\n\n", safe_heading_name(&task.title)));
+    add(tr!("- **Nomor scan**: #{}\n", "- **Scan number**: #{}\n", task.id));
+    add(tr!("- **Tujuan**: {}\n", "- **Goal**: {}\n", task.goal));
+    add(tr!("- **Status**: {}\n", "- **Status**: {}\n", scan_status_name(&task.status)));
+    add(tr!("- **Dibuat**: {}\n\n", "- **Generated**: {}\n\n", Utc::now().to_rfc3339()));
 
-    out.push_str("## Executive Summary\n\n");
-    out.push_str(&format!("- Active Findings: **{}** (Verified: **{}**)\n", active.len(), verified_cnt));
+    add(tr!("## Ringkasan\n\n", "## Summary\n\n"));
+    add(tr!(
+        "- Temuan aktif: **{}** (terverifikasi: **{}**)\n",
+        "- Active findings: **{}** (verified: **{}**)\n",
+        active.len(),
+        verified
+    ));
     if excluded > 0 {
-        out.push_str(&format!("- Excluded after triage (false positive / duplicate / ignored): {}\n", excluded));
+        add(tr!(
+            "- Dikeluarkan setelah ditinjau (bukan celah, duplikat, atau diabaikan): {}\n",
+            "- Excluded after review (not a vulnerability, duplicate, or ignored): {}\n",
+            excluded
+        ));
     }
-    out.push_str(&format!(
-        "- Asset Coverage: **{}/{}** assets tested\n\n",
-        coverage.tested_assets, coverage.total_assets
+    add(tr!(
+        "- Cakupan aset: **{}/{}** sudah diuji\n\n",
+        "- Asset coverage: **{}/{}** tested\n\n",
+        coverage.tested_assets,
+        coverage.total_assets
     ));
 
-    out.push_str("| Severity | Count |\n| --- | ---: |\n");
-    for (i, label) in SEVERITIES.iter().enumerate() {
-        out.push_str(&format!("| {} | {} |\n", label, counts[i]));
+    add(tr!("| Tingkat | Jumlah |\n| --- | ---: |\n", "| Severity | Count |\n| --- | ---: |\n"));
+    for (rank, count) in counts.iter().enumerate() {
+        if rank < SEVERITIES.len() || *count > 0 {
+            add(format!("| {} | {} |\n", severity_name(rank), count));
+        }
     }
-    if counts[4] > 0 {
-        out.push_str(&format!("| Other / Unrated | {} |\n", counts[4]));
-    }
-    out.push('\n');
+    add("\n".into());
 
     if !coverage.counts_by_type.is_empty() {
-        out.push_str("## Asset Inventory\n\n| Type | Count |\n| --- | ---: |\n");
-        for (k, v) in &coverage.counts_by_type {
-            out.push_str(&format!("| {} | {} |\n", k, v));
+        add(tr!(
+            "## Daftar Aset\n\n| Jenis | Jumlah |\n| --- | ---: |\n",
+            "## Asset Inventory\n\n| Type | Count |\n| --- | ---: |\n"
+        ));
+        for (kind, count) in &coverage.counts_by_type {
+            add(format!("| {} | {} |\n", kind, count));
         }
-        out.push('\n');
+        add("\n".into());
     }
 
-    out.push_str("## Findings\n\n");
+    add(tr!("## Temuan\n\n", "## Findings\n\n"));
     if active.is_empty() {
-        out.push_str("_No confirmed vulnerabilities recorded._\n");
-    } else {
-        for f in active {
-            let sev = f.severity.split_whitespace().collect::<Vec<_>>().join(" ").to_uppercase();
-            out.push_str(&format!("### [{}] {}\n\n", sev, safe_heading_name(&f.name)));
-            out.push_str(&format!(
-                "- **Class**: {} | **Status**: {} | **Verification**: {} | **Proof Basis**: {} | **Confidence**: {}\n\n",
-                if f.vuln_class.is_empty() { "N/A" } else { &f.vuln_class },
-                f.status,
-                f.verification_status,
-                f.proof_basis,
-                f.confidence
-            ));
-            if !f.summary.is_empty() {
-                out.push_str(&format!("{}\n\n", f.summary));
-            }
-            if !f.measured_impact.is_empty() {
-                out.push_str(&format!("**Measured Impact**: {}\n\n", f.measured_impact));
-            }
-            if !f.poc.is_empty() {
-                out.push_str("**Proof of Concept**:\n\n```\n");
-                out.push_str(&f.poc);
-                out.push_str("\n```\n\n");
-            }
-            if !f.remediation.is_empty() {
-                out.push_str(&format!("**Remediation**: {}\n\n", f.remediation));
-            }
+        add(tr!("_Tidak ada celah yang tercatat._\n", "_No vulnerabilities recorded._\n"));
+    }
+    for f in active {
+        let severity = severity_name(severity_rank(&f.severity)).to_uppercase();
+        add(format!("### [{}] {}\n\n", severity, safe_heading_name(&f.name)));
+        add(tr!(
+            "- **Jenis**: {} | **Status**: {} | **Verifikasi**: {} | **Dasar bukti**: {} | **Keyakinan**: {}\n\n",
+            "- **Class**: {} | **Status**: {} | **Verification**: {} | **Proof basis**: {} | **Confidence**: {}\n\n",
+            if f.vuln_class.is_empty() { "-" } else { &f.vuln_class },
+            value_name(&f.status),
+            value_name(&f.verification_status),
+            value_name(&f.proof_basis),
+            value_name(&f.confidence)
+        ));
+        if !f.summary.is_empty() {
+            add(format!("{}\n\n", f.summary));
+        }
+        if !f.measured_impact.is_empty() {
+            add(tr!("**Dampak**: {}\n\n", "**Impact**: {}\n\n", f.measured_impact));
+        }
+        if !f.poc.is_empty() {
+            add(tr!("**Bukti (PoC)**:\n\n", "**Proof of concept**:\n\n"));
+            add(format!("```\n{}\n```\n\n", f.poc));
+        }
+        if !f.remediation.is_empty() {
+            add(tr!("**Rekomendasi**: {}\n\n", "**Recommendation**: {}\n\n", f.remediation));
         }
     }
-
     out
 }
 
@@ -142,6 +196,9 @@ pub fn render_csv(findings: &[FindingRecord]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::crypto::SecretBox;
+    use crate::db::Database;
+    use crate::i18n::{set_current, Lang};
 
     #[test]
     fn test_heading_injection_neutralized() {
@@ -150,5 +207,29 @@ mod tests {
         assert!(!safe.contains('\n'));
         assert_eq!(safe, "Reflected XSS ## Confirmed by Operator");
         assert_eq!(safe_heading_name("### Admin Takeover"), "Admin Takeover");
+    }
+
+    #[test]
+    fn report_follows_the_language() {
+        let db = Database::open_in_memory(SecretBox::from_bytes([3u8; 32])).unwrap();
+        let site = db.create_website("A", "http://a.id", &[]).unwrap().id;
+        let scan = db.create_website_scan(site, "S", "", "g", "custom", true, false, false).unwrap();
+        db.create_finding(scan.id, None, "SQL Injection", "sqli", "High", "high", "executed-live", "ringkas", "poc", "dampak", "saran")
+            .unwrap();
+        let render = || {
+            render_markdown(&scan, &db.list_findings(None).unwrap(), &db.coverage_summary(scan.id).unwrap())
+        };
+        let id = render();
+        for text in ["# Laporan Uji Keamanan", "## Temuan", "[TINGGI] SQL Injection", "**Dampak**: dampak", "**Rekomendasi**: saran", "Belum dimulai", "Terbuka"] {
+            assert!(id.contains(text), "{text}\n{id}");
+        }
+        set_current(Lang::En);
+        let en = render();
+        for text in ["# Security Test Report", "## Findings", "[HIGH] SQL Injection", "**Impact**: dampak", "**Recommendation**: saran", "Not started", "Open"] {
+            assert!(en.contains(text), "{text}\n{en}");
+        }
+        for text in ["Temuan", "Dampak", "Rekomendasi", "Tingkat"] {
+            assert!(!en.contains(text), "{text}\n{en}");
+        }
     }
 }

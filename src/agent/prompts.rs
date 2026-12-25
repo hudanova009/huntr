@@ -1,3 +1,5 @@
+use crate::i18n::{self, Lang};
+
 pub const GOALS_PROMPT: &str = r#"You are the Goal Decomposer for HAVEN (an autonomous penetration testing platform).
 Given a task title, description, and operator goal, decompose the objective into 1–4 concrete, testable sub-goals using `set_goals`, and extract any explicit operator allow/deny constraints using `set_constraints`.
 Operate strictly within authorized scope. Never invent out-of-scope targets."#;
@@ -62,47 +64,38 @@ You act as planner, executor, and skeptical auditor in one loop:
 - Apply an adversarial self-check before reporting any finding: verify reachability, preconditions, downstream controls, scope, and reproducibility.
 - Operate strictly within authorized scope."#;
 
-/// Appended to every agent system prompt so all human-facing output is written
-/// in technical Bahasa Indonesia while payloads, code and canonical vuln names
-/// stay verbatim. Kept as a single source (DRY) and attached at the call sites
-/// via [`localized`].
-pub const LANGUAGE_DIRECTIVE: &str = "\n\n## Bahasa keluaran\nTulis SEMUA teks yang dibaca manusia — nama & ringkasan temuan, PoC naratif, dampak terukur, rekomendasi perbaikan, serta deskripsi fact/intent — dalam Bahasa Indonesia teknis untuk programmer. Pertahankan verbatim: payload, kode, perintah, header/status HTTP, dan nama baku kerentanan (mis. SQL Injection, XSS, IDOR). Jangan terjemahkan identifier atau cuplikan bukti.";
-
-/// Returns `base` with the Bahasa Indonesia output directive appended.
+/// Returns `base` with the instruction to write for people in the language chosen
+/// in the settings. Payloads, code and canonical vulnerability names stay as is.
 pub fn localized(base: &str) -> String {
-    format!("{base}{LANGUAGE_DIRECTIVE}")
+    let (language, reminder) = match i18n::current() {
+        Lang::Id => ("Bahasa Indonesia", "Tulis dalam Bahasa Indonesia yang jelas untuk programmer."),
+        Lang::En => ("English", "Write in clear English for programmers."),
+    };
+    format!(
+        "{base}\n\n## Output language\nWrite ALL text meant for people in {language}: finding names and summaries, narrative PoC steps, measured impact, recommendation (remediation), root cause, and goal, intent and fact descriptions. Do this even when the goal, earlier notes or the target use another language. Keep verbatim: payloads, code, commands, HTTP headers and status, identifiers, quoted evidence, and canonical vulnerability names (e.g. SQL Injection, XSS, IDOR). {reminder}"
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::i18n::{set_current, Lang};
+
+    const LIVE: [&str; 5] = [GOALS_PROMPT, PLANNER_PROMPT, WORKER_PROMPT, VERIFY_PROMPT, FUNCTIONAL_MAP_PROMPT];
 
     #[test]
-    fn localized_appends_indonesian_directive() {
-        let p = localized(WORKER_PROMPT);
-        assert!(p.starts_with(WORKER_PROMPT), "teks dasar harus dipertahankan");
-        assert!(p.contains("Bahasa Indonesia"), "harus memuat direktif bahasa");
-        assert!(p.len() > WORKER_PROMPT.len());
-    }
-
-    #[test]
-    fn localized_covers_every_live_prompt() {
-        for base in [GOALS_PROMPT, PLANNER_PROMPT, WORKER_PROMPT, VERIFY_PROMPT, FUNCTIONAL_MAP_PROMPT] {
-            let p = localized(base);
-            assert!(p.starts_with(base));
-            assert!(p.contains("Bahasa Indonesia"));
+    fn ai_writes_in_the_chosen_language() {
+        for (lang, wanted, other) in [(Lang::Id, "in Bahasa Indonesia", "in English"), (Lang::En, "in English", "Bahasa Indonesia")] {
+            set_current(lang);
+            for base in LIVE {
+                let p = localized(base);
+                assert!(p.starts_with(base), "the instructions themselves stay the same");
+                let added = &p[base.len()..];
+                assert!(added.contains(wanted) && !added.contains(other), "{lang:?}: {added}");
+                for part in ["impact", "recommendation", "verbatim"] {
+                    assert!(added.contains(part), "{lang:?}: {part}");
+                }
+            }
         }
-    }
-
-    #[test]
-    fn functional_prompt_is_localized() {
-        assert!(localized(FUNCTIONAL_MAP_PROMPT).contains("Bahasa Indonesia"));
-        assert!(FUNCTIONAL_MAP_PROMPT.contains("report_functional_bug"));
-    }
-
-    #[test]
-    fn language_directive_preserves_verbatim_clause() {
-        assert!(LANGUAGE_DIRECTIVE.contains("verbatim"));
-        assert!(LANGUAGE_DIRECTIVE.contains("Bahasa Indonesia"));
     }
 }

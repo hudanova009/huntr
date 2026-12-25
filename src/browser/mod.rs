@@ -1,3 +1,4 @@
+use crate::tr;
 use anyhow::{anyhow, Result};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
@@ -63,12 +64,11 @@ impl BrowserClient {
         // spawning node so the error names the cause and the fix instead of a vague
         // "did not become ready" after a 7-second timeout.
         if !self.sidecar_dir.join("node_modules").exists() {
-            return Err(anyhow!(
-                "Browser sidecar dependencies are not installed in {}. \
-                 Run `npm install` there (e.g. `npm install --prefix {}`), then retry.",
-                self.sidecar_dir.display(),
+            return Err(anyhow!(tr!(
+                "Browser HAVEN belum terpasang. Jalankan `npm install` di folder {}, lalu coba lagi.",
+                "HAVEN's browser is not installed. Run `npm install` in {}, then try again.",
                 self.sidecar_dir.display()
-            ));
+            )));
         }
         tracing::info!(
             "Spawning Playwright browser-agent sidecar from {} on port {}",
@@ -83,7 +83,7 @@ impl BrowserClient {
             .stderr(Stdio::piped());
         let mut child = cmd
             .spawn()
-            .map_err(|e| anyhow!("failed to spawn node browser-agent: {}", e))?;
+            .map_err(|e| anyhow!(tr!("Browser HAVEN tidak bisa dijalankan ({}). Pastikan Node.js terpasang.", "HAVEN's browser could not start ({}). Make sure Node.js is installed.", e)))?;
 
         // Forward the sidecar's stderr to our log so startup crashes (missing
         // browser, module load errors, …) are visible instead of swallowed.
@@ -103,20 +103,19 @@ impl BrowserClient {
             }
             // If the process already exited, stop waiting and say so.
             if let Ok(Some(status)) = child.try_wait() {
-                return Err(anyhow!(
-                    "Browser agent sidecar exited early ({}) before becoming ready on {}. \
-                     Check the [browser-agent] lines in the log for the cause.",
-                    status,
-                    self.base_url
-                ));
+                return Err(anyhow!(tr!(
+                    "Browser HAVEN berhenti sebelum siap ({}). Sebabnya ada di baris [browser-agent] pada log.",
+                    "HAVEN's browser stopped before it was ready ({}). See the [browser-agent] lines in the log.",
+                    status
+                )));
             }
             tokio::time::sleep(Duration::from_millis(250)).await;
         }
-        Err(anyhow!(
-            "Browser agent sidecar did not become ready on {} within timeout. \
-             Check the [browser-agent] lines in the log for the cause.",
+        Err(anyhow!(tr!(
+            "Browser HAVEN tidak kunjung siap di {}. Sebabnya ada di baris [browser-agent] pada log.",
+            "HAVEN's browser did not become ready on {}. See the [browser-agent] lines in the log.",
             self.base_url
-        ))
+        )))
     }
 
     pub async fn is_healthy(&self) -> bool {
@@ -240,7 +239,7 @@ mod tests {
         let err = client.ensure_running().await.expect_err("should fail without deps");
         let msg = err.to_string().to_lowercase();
         assert!(
-            msg.contains("npm install") && msg.contains("depend"),
+            msg.contains("npm install") && msg.contains("belum terpasang"),
             "error should explain missing deps + fix, got: {msg}"
         );
 

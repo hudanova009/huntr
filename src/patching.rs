@@ -2,6 +2,7 @@
 //! a single block of code. Shared by the local-folder and SSH backends so both
 //! behave identically.
 
+use crate::tr;
 use anyhow::{anyhow, Result};
 use std::fmt;
 
@@ -18,20 +19,22 @@ pub enum BlockError {
 
 impl fmt::Display for BlockError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            BlockError::EmptySearch => write!(f, "potongan kode asal kosong"),
-            BlockError::EmptyReplacement => write!(
-                f,
-                "potongan pengganti kosong; sertakan baris di sekitarnya yang tetap dipertahankan"
+        f.write_str(&match self {
+            BlockError::EmptySearch => tr!("potongan kode asal kosong", "the original code block is empty"),
+            BlockError::EmptyReplacement => tr!(
+                "potongan pengganti kosong; sertakan baris di sekitarnya yang tetap dipertahankan",
+                "the replacement block is empty; include the surrounding lines that stay"
             ),
-            BlockError::Unchanged => write!(f, "potongan pengganti sama dengan kode asal"),
-            BlockError::NotFound => write!(f, "potongan kode tidak ditemukan di file"),
-            BlockError::Ambiguous(n) => write!(
-                f,
+            BlockError::Unchanged => {
+                tr!("potongan pengganti sama dengan kode asal", "the replacement block equals the original code")
+            }
+            BlockError::NotFound => tr!("potongan kode tidak ditemukan di file", "the code block was not found in the file"),
+            BlockError::Ambiguous(n) => tr!(
                 "potongan kode muncul {} kali; sertakan lebih banyak baris di sekitarnya agar unik",
+                "the code block appears {} times; include more surrounding lines to make it unique",
                 n
             ),
-        }
+        })
     }
 }
 

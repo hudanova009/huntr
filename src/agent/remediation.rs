@@ -1,8 +1,10 @@
+use crate::agent::prompts::localized;
 use crate::db::{Database, FindingPatchRecord, FindingRecord, LocalCodeTarget, SshTargetRecord};
 use crate::llm::{ChatMessage, ChatRole, LlmPool, LlmResponse, ToolDefinition};
 use crate::localfs;
 use crate::patching::{page_text, validate_proposal, WriteOutcome};
 use crate::ssh;
+use crate::tr;
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 use serde_json::{json, Value};
@@ -26,7 +28,7 @@ Your mission:
 4. Use only table columns, fields, functions and variables you have seen in the code; look up the schema before naming a column. Check that normal use by legitimate users still returns the same results after your change.
 5. Call `propose_code_patch` ONCE with:
    - `file_path`: exact relative path (e.g. `app/Http/Controllers/UserController.php`)
-   - `root_cause`: clear explanation (in Bahasa Indonesia) of why the code is vulnerable and how your fix closes it. Claim only what the replacement really does
+   - `root_cause`: clear explanation of why the code is vulnerable and how your fix closes it. Claim only what the replacement really does
    - `search_block`: exact verbatim snippet to replace (2-30 lines, character-for-character, WITHOUT the page header). It must occur exactly once in the file, so include enough surrounding lines.
    - `replace_block`: secure drop-in replacement following the framework's idioms (parameterized queries, ownership/role checks, output escaping, strict MIME/ext validation, etc.). To delete code, keep a neighbouring line in both blocks.
 
@@ -48,9 +50,10 @@ pub fn resolve_code_source(db: &Database, exploration_id: i64) -> Result<CodeSou
     if let Some(ssh_cfg) = db.get_website_ssh(website_id)? {
         return Ok(CodeSource::Ssh(ssh_cfg));
     }
-    Err(anyhow!(
-        "Sumber kode website ini belum diatur. Isi folder lokal atau SSH di tab Sumber Kode."
-    ))
+    Err(anyhow!(tr!(
+        "Sumber kode website ini belum diatur. Isi folder lokal atau SSH di Atur website.",
+        "This website has no code source yet. Set a local folder or SSH in Website settings."
+    )))
 }
 
 impl CodeSource {
@@ -109,7 +112,7 @@ impl CodeSource {
 /// The one LLM call the patch loop needs; lets tests script the replies.
 #[async_trait]
 trait PatchLlm: Send + Sync {
-    async fn next(&self, messages: &[ChatMessage], tools: &[ToolDefinition]) -> Result<LlmResponse>;
+    async fn next(&self, system: &str, messages: &[ChatMessage], tools: &[ToolDefinition]) -> Result<LlmResponse>;
 }
 
 struct PoolLlm<'a> {
@@ -119,12 +122,12 @@ struct PoolLlm<'a> {
 
 #[async_trait]
 impl PatchLlm for PoolLlm<'_> {
-    async fn next(&self, messages: &[ChatMessage], tools: &[ToolDefinition]) -> Result<LlmResponse> {
+    async fn next(&self, system: &str, messages: &[ChatMessage], tools: &[ToolDefinition]) -> Result<LlmResponse> {
         self.pool
             .complete(
                 Some(self.exploration_id),
                 "remediation",
-                REMEDIATION_PROMPT,
+                system,
                 messages,
                 tools,
                 false,
@@ -140,7 +143,7 @@ pub async fn generate_patch_for_finding(
 ) -> Result<FindingPatchRecord> {
     let finding = db
         .get_finding(finding_id)?
-        .ok_or_else(|| anyhow!("temuan #{} tidak ditemukan", finding_id))?;
+        .ok_or_else(|| anyhow!(tr!("Temuan #{} tidak ditemukan.", "Finding #{} not found.", finding_id)))?;
     let source = resolve_code_source(db, finding.exploration_id)?;
     let llm = PoolLlm { pool: llm, exploration_id: finding.exploration_id };
     run_patch_loop(db, &llm, &source, &finding).await
@@ -216,18 +219,19 @@ async fn run_patch_loop(
 
     for step in 1..=MAX_STEPS {
         let resp = llm
-            .next(&messages, &tools)
+            .next(&localized(REMEDIATION_PROMPT), &messages, &tools)
             .await
-            .map_err(|e| anyhow!("Patch belum dibuat karena layanan AI gagal menjawab: {}", e))?;
+            .map_err(|e| anyhow!(tr!("Perbaikan belum dibuat karena layanan AI gagal menjawab: {}", "No fix yet because the AI service failed to answer: {}", e)))?;
 
         if resp.tool_calls.is_empty() {
             // Near the end the AI is invited to explain why no safe fix exists.
             if nudged || step > MAX_STEPS - DECIDE_STEPS {
                 let said: String = resp.text.trim().chars().take(300).collect();
-                return Err(anyhow!(
-                    "Patch belum dibuat: AI berhenti tanpa mengusulkan perbaikan. Jawaban terakhirnya: \"{}\"",
+                return Err(anyhow!(tr!(
+                    "Perbaikan belum dibuat: AI berhenti tanpa mengusulkan perbaikan. Jawaban terakhirnya: \"{}\"",
+                    "No fix yet: the AI stopped without proposing one. Its last answer: \"{}\"",
                     said
-                ));
+                )));
             }
             nudged = true;
             messages.push(message(ChatRole::Assistant, resp.text));
@@ -305,15 +309,17 @@ async fn run_patch_loop(
     }
 
     Err(match last_rejection {
-        Some(why) => anyhow!(
-            "Patch belum dibuat: batas langkah ({}) habis dan usulan terakhir AI ditolak karena {}",
+        Some(why) => anyhow!(tr!(
+            "Perbaikan belum dibuat: batas langkah ({}) habis dan usulan terakhir AI ditolak karena {}",
+            "No fix yet: the step limit ({}) was reached and the AI's last proposal was rejected because {}",
             MAX_STEPS,
             why
-        ),
-        None => anyhow!(
-            "Patch belum dibuat: batas langkah ({}) habis sebelum AI mengusulkan perbaikan",
+        )),
+        None => anyhow!(tr!(
+            "Perbaikan belum dibuat: batas langkah ({}) habis sebelum AI mengusulkan perbaikan",
+            "No fix yet: the step limit ({}) was reached before the AI proposed one",
             MAX_STEPS
-        ),
+        )),
     })
 }
 
@@ -334,7 +340,7 @@ async fn build_and_store_patch(
     let field = |k: &str| {
         args.get(k)
             .and_then(|v| v.as_str())
-            .ok_or_else(|| anyhow!("argumen '{}' tidak ada", k))
+            .ok_or_else(|| anyhow!(tr!("argumen '{}' tidak ada", "argument '{}' is missing", k)))
     };
     let file_path = field("file_path")?.trim().trim_start_matches("./").to_string();
     let root_cause = field("root_cause").unwrap_or("");
@@ -343,7 +349,7 @@ async fn build_and_store_patch(
 
     let original_code = source.read(&file_path).await?;
     if original_code.contains('\u{FFFD}') {
-        return Err(anyhow!("{} bukan teks UTF-8, jadi tidak bisa ditambal otomatis", file_path));
+        return Err(anyhow!(tr!("{} bukan teks UTF-8, jadi tidak bisa diperbaiki otomatis", "{} is not UTF-8 text, so it cannot be fixed automatically", file_path)));
     }
     let patched_code = validate_proposal(&original_code, search_block, replace_block)
         .map_err(|e| anyhow!("{} ({})", e, file_path))?;
@@ -386,26 +392,32 @@ fn load_patch(db: &Database, id: i64) -> PatchResult {
     db.get_finding_patch(id)?.ok_or(PatchActionError::NotFound)
 }
 
-fn require_status(p: &FindingPatchRecord, allowed: &[&str], action: &str) -> std::result::Result<(), PatchActionError> {
+fn require_status(p: &FindingPatchRecord, allowed: &[&str], action: String) -> std::result::Result<(), PatchActionError> {
     if allowed.contains(&p.status.as_str()) {
         return Ok(());
     }
     let state = match p.status.as_str() {
-        "proposed" => "belum diterapkan",
-        "applied" => "sudah diterapkan",
-        "verified_fixed" => "sudah diterapkan dan terbukti",
-        "rejected" => "sudah ditolak",
-        "rolled_back" => "sudah dibatalkan",
-        other => other,
+        "proposed" => tr!("belum diterapkan", "has not been applied"),
+        "applied" => tr!("sudah diterapkan", "is already applied"),
+        "verified_fixed" => tr!("sudah diterapkan dan terbukti", "is already applied and proven"),
+        "rejected" => tr!("sudah ditolak", "was rejected"),
+        "rolled_back" => tr!("sudah dibatalkan", "was undone"),
+        other => other.to_string(),
     };
-    Err(PatchActionError::Conflict(format!("Patch #{} {}, jadi tidak bisa {}.", p.id, state, action)))
+    Err(PatchActionError::Conflict(tr!(
+        "Perbaikan #{} {}, jadi tidak bisa {}.",
+        "Fix #{} {}, so it cannot be {}.",
+        p.id,
+        state,
+        action
+    )))
 }
 
 /// Write a confirmed patch into the project, keeping every other change in the file.
 pub async fn apply_patch(db: &Database, lock: &Mutex<()>, id: i64) -> PatchResult {
     let _one_at_a_time = lock.lock().await;
     let p = load_patch(db, id)?;
-    require_status(&p, &["proposed", "rolled_back"], "diterapkan")?;
+    require_status(&p, &["proposed", "rolled_back"], tr!("diterapkan", "applied"))?;
     let source = resolve_code_source(db, p.exploration_id)?;
     match source
         .apply_block(&p.file_path, &p.search_block, &p.replace_block, p.exploration_id)
@@ -415,8 +427,9 @@ pub async fn apply_patch(db: &Database, lock: &Mutex<()>, id: i64) -> PatchResul
             db.update_patch_status(id, "applied", Some(&backup_rel), None)?;
             load_patch(db, id)
         }
-        WriteOutcome::Conflict(why) => Err(PatchActionError::Conflict(format!(
-            "File {} sudah berubah sejak patch diusulkan ({}). File tidak disentuh; silakan buat ulang patch ini.",
+        WriteOutcome::Conflict(why) => Err(PatchActionError::Conflict(tr!(
+            "File {} sudah berubah sejak perbaikan diusulkan ({}). File tidak disentuh; silakan siapkan ulang perbaikan ini.",
+            "File {} has changed since the fix was proposed ({}). The file was not touched; please prepare the fix again.",
             p.file_path, why
         ))),
     }
@@ -426,18 +439,19 @@ pub async fn apply_patch(db: &Database, lock: &Mutex<()>, id: i64) -> PatchResul
 pub async fn undo_patch(db: &Database, lock: &Mutex<()>, id: i64) -> PatchResult {
     let _one_at_a_time = lock.lock().await;
     let p = load_patch(db, id)?;
-    require_status(&p, &["applied", "verified_fixed"], "dibatalkan")?;
+    require_status(&p, &["applied", "verified_fixed"], tr!("dibatalkan", "undone"))?;
     let source = resolve_code_source(db, p.exploration_id)?;
     match source
         .revert_block(&p.file_path, &p.search_block, &p.replace_block)
         .await?
     {
         WriteOutcome::Written { .. } => {
-            db.update_patch_status(id, "rolled_back", None, Some("Perbaikan dibatalkan"))?;
+            db.update_patch_status(id, "rolled_back", None, Some(&tr!("Perbaikan dibatalkan", "Fix undone")))?;
             load_patch(db, id)
         }
-        WriteOutcome::Conflict(why) => Err(PatchActionError::Conflict(format!(
-            "Bagian ini sudah diubah lagi setelah patch diterapkan ({}). File tidak disentuh; batalkan manual dengan melihat {}.",
+        WriteOutcome::Conflict(why) => Err(PatchActionError::Conflict(tr!(
+            "Bagian ini sudah diubah lagi setelah perbaikan diterapkan ({}). File tidak disentuh; batalkan manual dengan melihat {}.",
+            "This part was changed again after the fix was applied ({}). The file was not touched; undo it by hand using {}.",
             why, p.backup_path
         ))),
     }
@@ -447,7 +461,7 @@ pub async fn undo_patch(db: &Database, lock: &Mutex<()>, id: i64) -> PatchResult
 pub async fn reject_patch(db: &Database, lock: &Mutex<()>, id: i64) -> PatchResult {
     let _one_at_a_time = lock.lock().await;
     let p = load_patch(db, id)?;
-    require_status(&p, &["proposed"], "ditolak")?;
+    require_status(&p, &["proposed"], tr!("ditolak", "rejected"))?;
     db.update_patch_status(id, "rejected", None, None)?;
     load_patch(db, id)
 }
@@ -455,18 +469,21 @@ pub async fn reject_patch(db: &Database, lock: &Mutex<()>, id: i64) -> PatchResu
 /// Report a replayed PoC as it is. A status code alone never proves a fix.
 pub fn describe_replay(before: u16, after: u16) -> String {
     if after >= 500 {
-        format!(
+        tr!(
             "Aplikasi menjawab error (HTTP {}, sebelumnya {}). Ini bukan bukti celah tertutup; periksa apakah aplikasi masih berjalan benar.",
+            "The application answered with an error (HTTP {}, before: {}). This does not prove the hole is closed; check that the application still works.",
             after, before
         )
     } else if after >= 400 && before < 400 {
-        format!(
+        tr!(
             "Permintaan PoC kini ditolak (HTTP {}, sebelumnya {}). Pastikan halaman masih berfungsi untuk pengguna sah.",
+            "The PoC request is now refused (HTTP {}, before: {}). Make sure the page still works for legitimate users.",
             after, before
         )
     } else {
-        format!(
-            "Server menjawab HTTP {} (sebelumnya {}). Kode status saja belum menentukan; bandingkan isi jawabannya di Lalu Lintas.",
+        tr!(
+            "Server menjawab HTTP {} (sebelumnya {}). Kode status saja belum menentukan; bandingkan isi jawabannya di Lalu lintas.",
+            "The server answered HTTP {} (before: {}). The status code alone decides nothing; compare the answers in Traffic.",
             after, before
         )
     }
@@ -476,6 +493,7 @@ pub fn describe_replay(before: u16, after: u16) -> String {
 mod tests {
     use super::*;
     use crate::crypto::SecretBox;
+    use crate::i18n::{set_current, Lang};
 
     #[test]
     fn resolve_prefers_local_then_ssh_then_errors() {
@@ -576,7 +594,7 @@ mod tests {
         let lock = tokio::sync::Mutex::new(());
         let p = f.propose("a = 1", "a = 10").await;
         std::fs::write(f.dir.path().join("server.js"), "a = 7\n").unwrap();
-        assert!(conflict_text(apply_patch(&f.db, &lock, p.id).await).contains("buat ulang"));
+        assert!(conflict_text(apply_patch(&f.db, &lock, p.id).await).contains("siapkan ulang"));
         assert_eq!(f.status(p.id), "proposed");
         assert_eq!(f.text(), "a = 7\n");
     }
@@ -613,11 +631,12 @@ mod tests {
     struct ScriptedLlm {
         replies: std::sync::Mutex<std::collections::VecDeque<Result<LlmResponse>>>,
         seen: std::sync::Mutex<Vec<String>>,
+        system: std::sync::Mutex<String>,
     }
 
     impl ScriptedLlm {
         fn new(replies: Vec<Result<LlmResponse>>) -> Self {
-            Self { replies: std::sync::Mutex::new(replies.into()), seen: Default::default() }
+            Self { replies: std::sync::Mutex::new(replies.into()), seen: Default::default(), system: Default::default() }
         }
         fn seen(&self) -> String {
             self.seen.lock().unwrap().join("\n---\n")
@@ -626,7 +645,8 @@ mod tests {
 
     #[async_trait::async_trait]
     impl PatchLlm for ScriptedLlm {
-        async fn next(&self, messages: &[ChatMessage], _tools: &[ToolDefinition]) -> Result<LlmResponse> {
+        async fn next(&self, system: &str, messages: &[ChatMessage], _tools: &[ToolDefinition]) -> Result<LlmResponse> {
+            *self.system.lock().unwrap() = system.to_string();
             self.seen.lock().unwrap().push(messages.last().unwrap().content.clone());
             self.replies
                 .lock()
@@ -774,5 +794,20 @@ mod tests {
         let e = build_and_store_patch(&f.db, &source, f.finding, f.scan, &args).await.unwrap_err();
         assert!(e.to_string().contains("UTF-8"), "{e}");
         assert!(f.db.list_finding_patches(f.finding).unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn explanation_and_errors_follow_the_language() {
+        let f = fixture("a = 1\n");
+        let source = resolve_code_source(&f.db, f.scan).unwrap();
+        let finding = f.db.get_finding(f.finding).unwrap().unwrap();
+        for (lang, wanted, error) in [(Lang::Id, "in Bahasa Indonesia", "belum dibuat"), (Lang::En, "in English", "No fix yet")] {
+            set_current(lang);
+            let llm = ScriptedLlm::new(vec![Err(anyhow!("HTTP 429"))]);
+            let e = run_patch_loop(&f.db, &llm, &source, &finding).await.unwrap_err().to_string();
+            assert!(e.contains(error), "{e}");
+            let system = llm.system.lock().unwrap().clone();
+            assert!(system.contains(wanted) && system.contains("root cause"), "{lang:?}");
+        }
     }
 }

@@ -6,6 +6,7 @@ mod config;
 mod crypto;
 mod db;
 mod egress;
+mod i18n;
 mod llm;
 mod localfs;
 mod oob;
@@ -32,8 +33,11 @@ use crate::server::AppState;
 use crate::traffic::TrafficManager;
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use tracing_subscriber::EnvFilter;
+
+/// Built-in playbooks, one folder per language.
+pub const SKILLS_DIR: &str = "skills";
 
 #[derive(Parser)]
 #[command(
@@ -119,7 +123,9 @@ fn bootstrap_runtime(cfg: &AppConfig) -> Result<AppState> {
     let secrets = SecretBox::init(&key_dir)?;
     let jwt = JwtSigner::init(&key_dir)?;
     let db = Database::open(&cfg.db_path(), secrets)?;
-    let _ = db.seed_skills_from_dir(&PathBuf::from("skills"));
+    let language = db.language();
+    i18n::set_current(language);
+    let _ = db.sync_builtin_skills(Path::new(SKILLS_DIR), language);
 
     // Auto-seed env LLM config as a profile if DB has none yet
     if db.list_llm_profiles()?.is_empty() {
@@ -189,17 +195,18 @@ fn bootstrap_runtime(cfg: &AppConfig) -> Result<AppState> {
 async fn start_server(cfg: &AppConfig) -> Result<(tokio::net::TcpListener, AppState)> {
     let listener = tokio::net::TcpListener::bind(&cfg.listen_addr)
         .await
-        .with_context(|| format!("alamat {} sudah dipakai; mungkin HAVEN lain masih berjalan", cfg.listen_addr))?;
+        .with_context(|| tr!("alamat {} sudah dipakai; mungkin HAVEN lain masih berjalan", "address {} is already in use; another HAVEN may be running", cfg.listen_addr))?;
     Ok((listener, bootstrap_runtime(cfg)?))
 }
 
 /// Same protection for one-off commands, which do not need the port themselves.
 fn open_for_command(cfg: &AppConfig) -> Result<AppState> {
     if db::migrate::needs_migration(&cfg.db_path())? && std::net::TcpListener::bind(&cfg.listen_addr).is_err() {
-        return Err(anyhow::anyhow!(
+        return Err(anyhow::anyhow!(tr!(
             "database perlu diperbarui, tetapi HAVEN masih berjalan di {}; hentikan dulu lalu ulangi",
+            "the database needs an update, but HAVEN is still running on {}; stop it first and try again",
             cfg.listen_addr
-        ));
+        )));
     }
     bootstrap_runtime(cfg)
 }
@@ -219,7 +226,7 @@ async fn main() -> Result<()> {
         Commands::InitConfig { output } => {
             let sample = serde_json::to_string_pretty(&AppConfig::default())?;
             std::fs::write(&output, sample)?;
-            println!("Wrote starter configuration to {}", output.display());
+            println!("{}", tr!("Konfigurasi awal ditulis ke {}", "Wrote starter configuration to {}", output.display()));
             Ok(())
         }
         Commands::NewTask {
@@ -241,8 +248,16 @@ async fn main() -> Result<()> {
                 .db
                 .create_task(&title, &description, &goal, &scope, true, turbo, false)?;
             println!(
-                "Created task #{}: {} (status={}, target_gate={}, turbo={})",
-                task.id, task.title, task.status, task.target_gate, task.turbo_mode
+                "{}",
+                tr!(
+                    "Scan #{} dibuat: {} (status={}, target_gate={}, turbo={})",
+                    "Created scan #{}: {} (status={}, target_gate={}, turbo={})",
+                    task.id,
+                    task.title,
+                    task.status,
+                    task.target_gate,
+                    task.turbo_mode
+                )
             );
             Ok(())
         }
@@ -259,8 +274,16 @@ async fn main() -> Result<()> {
                 &name, &format, &base_url, "", &model, &api_key, 100, default, 200, 4096,
             )?;
             println!(
-                "Saved LLM profile #{} '{}' (format={}, model={}, key={})",
-                prof.id, prof.name, prof.format, prof.model, prof.api_key_hint
+                "{}",
+                tr!(
+                    "Layanan AI #{} '{}' disimpan (format={}, model={}, kunci={})",
+                    "Saved AI service #{} '{}' (format={}, model={}, key={})",
+                    prof.id,
+                    prof.name,
+                    prof.format,
+                    prof.model,
+                    prof.api_key_hint
+                )
             );
             Ok(())
         }
@@ -273,7 +296,7 @@ async fn main() -> Result<()> {
             let task = state
                 .db
                 .get_task(task_id)?
-                .ok_or_else(|| anyhow::anyhow!("task #{} not found", task_id))?;
+                .ok_or_else(|| anyhow::anyhow!(tr!("Scan #{} tidak ditemukan.", "Scan #{} not found.", task_id)))?;
             let findings = state.db.list_findings(Some(task_id))?;
             let coverage = state.db.coverage_summary(task_id)?;
             let content = match format.as_str() {
@@ -287,7 +310,7 @@ async fn main() -> Result<()> {
             };
             if let Some(path) = output {
                 std::fs::write(&path, &content)?;
-                println!("Report written to {}", path.display());
+                println!("{}", tr!("Laporan ditulis ke {}", "Report written to {}", path.display()));
             } else {
                 println!("{}", content);
             }

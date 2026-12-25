@@ -15,6 +15,7 @@ use crate::security::antipoll::LoopGuard;
 use crate::security::boundary::DataEnvelope;
 use crate::security::budget::{parse_cost_micros, Budget, BudgetLedger, Spend};
 use crate::security::intercept::{GateDecision, Interceptor};
+use crate::tr;
 use crate::traffic::TrafficManager;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
@@ -125,7 +126,7 @@ impl Engine {
                 _handle: handle,
             },
         );
-        self.emit(exploration_id, "engine", "status", "Task loop started");
+        self.emit(exploration_id, "engine", "status", &tr!("Scan dimulai", "Scan started"));
         Ok(())
     }
 
@@ -172,7 +173,7 @@ impl Engine {
             let _ = rt.cancel_tx.send(true);
         }
         self.db.update_task_status(exploration_id, "paused")?;
-        self.emit(exploration_id, "engine", "status", "Task paused");
+        self.emit(exploration_id, "engine", "status", &tr!("Scan dijeda", "Scan paused"));
         Ok(())
     }
 
@@ -181,7 +182,7 @@ impl Engine {
             let _ = rt.cancel_tx.send(true);
         }
         self.todos.lock().unwrap().remove(&exploration_id);
-        self.emit(exploration_id, "engine", "status", "Task deleted");
+        self.emit(exploration_id, "engine", "status", &tr!("Scan dihapus", "Scan deleted"));
     }
 
     async fn run_task_loop(
@@ -215,7 +216,7 @@ impl Engine {
         if let Ok(existing_goals) = self.db.list_nodes(exploration_id, Some("goal")) {
             if existing_goals.is_empty() && self.llm.has_configured_profile() {
                 if let Ok(Some(task)) = self.db.get_task(exploration_id) {
-                    self.emit(exploration_id, "goals", "round", "Decomposing task goal");
+                    self.emit(exploration_id, "goals", "round", &tr!("Menyusun tujuan pengujian", "Breaking the goal into steps"));
                     let input = format!(
                         "Task title: {}\nDescription: {}\nGoal: {}",
                         task.title, task.description, task.goal
@@ -234,7 +235,7 @@ impl Engine {
                         )
                         .await
                     {
-                        let msg = format!("Goals LLM error: {}", e);
+                        let msg = tr!("AI gagal menyusun tujuan: {}", "The AI could not set the goals: {}", e);
                         let _ = self.db.record_activity(
                             exploration_id,
                             None,
@@ -371,7 +372,7 @@ impl Engine {
                 exploration_id,
                 "planner",
                 "round",
-                &format!("Planner round #{} started", round_no),
+                &tr!("Perencanaan ronde #{} dimulai", "Planning round #{} started", round_no),
             );
             let max_turns = if ledger.can_start_worker() { 6 } else { 3 };
             if let Err(e) = self
@@ -388,7 +389,7 @@ impl Engine {
                 )
                 .await
             {
-                let msg = format!("Planner LLM error: {}", e);
+                let msg = tr!("AI gagal merencanakan: {}", "The AI could not plan: {}", e);
                 let _ = self.db.record_activity(
                     exploration_id,
                     None,
@@ -440,7 +441,7 @@ impl Engine {
         }
 
         self.running.lock().unwrap().remove(&exploration_id);
-        self.emit(exploration_id, "engine", "status", "Task loop stopped");
+        self.emit(exploration_id, "engine", "status", &tr!("Scan berhenti", "Scan stopped"));
     }
 
     async fn worker_loop(
@@ -496,7 +497,7 @@ impl Engine {
                 exploration_id,
                 &worker_name,
                 "intent_claimed",
-                &format!("Claimed intent #{}: {}", intent.id, summary),
+                &tr!("Mengerjakan tugas #{}: {}", "Working on task #{}: {}", intent.id, summary),
             );
 
             let prompt_input = format!(
@@ -676,7 +677,7 @@ impl Engine {
                     exploration_id,
                     role_name,
                     "tool_use",
-                    &format!("Calling {}", tc.name),
+                    &tr!("Memakai {}", "Using {}", tc.name),
                 );
 
                 // Security Gate (Scope + Interception + Turbo)
@@ -773,14 +774,14 @@ impl Engine {
             let _ = self.db.set_task_verification(
                 exploration_id,
                 "skipped",
-                Some(&format!("Verifikasi dilewati: {}", reason)),
+                Some(&tr!("Verifikasi dilewati: {}", "Verification skipped: {}", reason)),
             );
-            self.emit(exploration_id, "verifier", "status", &format!("Verification skipped: {}", reason));
+            self.emit(exploration_id, "verifier", "status", &tr!("Verifikasi dilewati: {}", "Verification skipped: {}", reason));
             return;
         }
 
         let _ = self.db.set_task_verification(exploration_id, "running", None);
-        self.emit(exploration_id, "verifier", "round", "Mandatory browser verification started");
+        self.emit(exploration_id, "verifier", "round", &tr!("Verifikasi temuan lewat browser dimulai", "Verifying the findings in a browser"));
 
         let v_budget = Budget::new(
             self.cfg.budgets.verification_tokens,
@@ -841,7 +842,7 @@ impl Engine {
             )
             .await;
         if let Err(e) = res {
-            self.emit(exploration_id, "verifier", "error", &format!("Verification agent error: {}", e));
+            self.emit(exploration_id, "verifier", "error", &tr!("Verifikasi gagal: {}", "Verification failed: {}", e));
         }
 
         let records = self.db.list_finding_verifications(exploration_id).unwrap_or_default();
@@ -849,9 +850,10 @@ impl Engine {
         let not_repro = records.iter().filter(|r| r.outcome == "not_reproduced").count();
         let blocked = records.iter().filter(|r| r.outcome == "blocked").count();
         let summary = match &plan {
-            VerifyPlan::SmokeTest => format!("Smoke-test login selesai untuk {} role.", creds.len()),
-            _ => format!(
-                "Verifikasi browser selesai: {} verified, {} tidak tereproduksi, {} blocked dari {} temuan.",
+            VerifyPlan::SmokeTest => tr!("Uji login selesai untuk {} akun.", "Login test finished for {} accounts.", creds.len()),
+            _ => tr!(
+                "Verifikasi browser selesai: {} terbukti, {} tidak terulang, {} terhalang, dari {} temuan.",
+                "Browser verification finished: {} proven, {} not reproduced, {} blocked, out of {} findings.",
                 verified, not_repro, blocked, findings.len()
             ),
         };
@@ -871,7 +873,7 @@ impl Engine {
             return;
         }
 
-        self.emit(exploration_id, "functional", "round", "Tahap peta-uji fungsional otonom dimulai");
+        self.emit(exploration_id, "functional", "round", &tr!("Uji fungsi aplikasi dimulai", "Testing the application's functions"));
 
         let f_budget = Budget::new(
             self.cfg.budgets.verification_tokens,
@@ -905,7 +907,7 @@ impl Engine {
             )
             .await;
         if let Err(e) = res {
-            self.emit(exploration_id, "functional", "error", &format!("Functional stage error: {}", e));
+            self.emit(exploration_id, "functional", "error", &tr!("Uji fungsi gagal: {}", "Function test failed: {}", e));
             return;
         }
         let fungsional = self
@@ -919,7 +921,7 @@ impl Engine {
             exploration_id,
             "functional",
             "status",
-            &format!("Peta-uji fungsional selesai: {} bug fungsional tercatat.", fungsional),
+            &tr!("Uji fungsi selesai: {} bug tercatat.", "Function test finished: {} bugs recorded.", fungsional),
         );
     }
 }
@@ -1029,7 +1031,7 @@ pub enum VerifyPlan {
 /// "always runs" guarantee does not depend on the LLM.
 pub fn decide_verify_plan(has_llm: bool, finding_count: usize, cred_count: usize) -> VerifyPlan {
     if !has_llm {
-        return VerifyPlan::Skip("no LLM profile configured".into());
+        return VerifyPlan::Skip(tr!("AI belum diatur", "no AI is set up"));
     }
     if finding_count > 0 {
         return VerifyPlan::VerifyFindings(finding_count);
@@ -1037,7 +1039,7 @@ pub fn decide_verify_plan(has_llm: bool, finding_count: usize, cred_count: usize
     if cred_count > 0 {
         return VerifyPlan::SmokeTest;
     }
-    VerifyPlan::Skip("no findings and no credentials to verify".into())
+    VerifyPlan::Skip(tr!("tidak ada temuan dan akun uji", "there are no findings and no test accounts"))
 }
 
 /// True when a browser tool output signals an operator Take-Over hold (HTTP 423),

@@ -2,6 +2,7 @@
 
 use super::{default_true, ApiError, AppState, CreateCredReq, UpsertLocalCodeReq, UpsertSshReq};
 use crate::db::{SshTargetRecord, TaskRecord, WebsiteRecord};
+use crate::tr;
 use crate::website::parse_site_url;
 use crate::{localfs, ssh};
 use axum::{
@@ -37,7 +38,7 @@ fn bad_request(message: impl ToString) -> ApiError {
 fn load(st: &AppState, id: i64) -> Result<WebsiteRecord, ApiError> {
     st.db
         .get_website(id)?
-        .ok_or_else(|| ApiError::not_found("website tidak ditemukan"))
+        .ok_or_else(|| ApiError::not_found(tr!("Website tidak ditemukan.", "Website not found.")))
 }
 
 /// 409 reply naming the website that already uses `url`, unless it is `own`.
@@ -48,20 +49,20 @@ fn address_taken(st: &AppState, url: &str, own: Option<i64>) -> Result<Option<Re
         .find_website_by_url(url)?
         .filter(|w| Some(w.id) != own)
         .map(|w| {
-            let error = format!("Alamat {} sudah terdaftar sebagai '{}'.", address.url, w.name);
+            let error = tr!("Alamat {} sudah terdaftar sebagai '{}'.", "Address {} is already registered as '{}'.", address.url, w.name);
             (StatusCode::CONFLICT, Json(json!({ "error": error, "website_id": w.id }))).into_response()
         }))
 }
 
 fn check_ssh(req: &UpsertSshReq) -> Result<(), ApiError> {
     if req.host.trim().is_empty() || req.username.trim().is_empty() || req.app_root_path.trim().is_empty() {
-        return Err(bad_request("Isi host, username, dan folder aplikasi untuk SSH."));
+        return Err(bad_request(tr!("Isi host, username, dan folder aplikasi untuk SSH.", "Enter the host, username and application folder for SSH.")));
     }
     if !matches!(req.auth_type.as_str(), "password" | "private_key") {
-        return Err(bad_request("Jenis login SSH harus 'password' atau 'private_key'."));
+        return Err(bad_request(tr!("Jenis login SSH harus 'password' atau 'private_key'.", "The SSH login type must be 'password' or 'private_key'.")));
     }
     if !(1..=65535).contains(&req.port) {
-        return Err(bad_request("Port SSH harus 1 sampai 65535."));
+        return Err(bad_request(tr!("Port SSH harus 1 sampai 65535.", "The SSH port must be 1 to 65535.")));
     }
     ssh::sanitize_remote_path(&req.app_root_path, "").map_err(bad_request)?;
     Ok(())
@@ -69,7 +70,7 @@ fn check_ssh(req: &UpsertSshReq) -> Result<(), ApiError> {
 
 fn check_credential(req: &CreateCredReq) -> Result<(), ApiError> {
     if req.role_label.trim().is_empty() {
-        return Err(bad_request("Isi peran akun uji, misalnya Admin."));
+        return Err(bad_request(tr!("Isi peran akun uji, misalnya Admin.", "Enter the role of the test account, for example Admin.")));
     }
     Ok(())
 }
@@ -265,7 +266,7 @@ async fn create_scan(
     Json(req): Json<CreateScanReq>,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
     if load(&st, id)?.url.is_empty() {
-        return Err(bad_request("Isi alamat website ini sebelum memulai scan."));
+        return Err(bad_request(tr!("Isi alamat website ini sebelum memulai scan.", "Enter this website's address before starting a scan.")));
     }
     let task = st.db.create_website_scan(
         id,
@@ -381,10 +382,10 @@ async fn check_code_source(State(st): State<AppState>, Json(req): Json<CheckReq>
             };
             ssh::list_root(&target).await
         }
-        (None, None) => return Err(bad_request("Isi folder lokal atau data SSH yang ingin dicek.")),
+        (None, None) => return Err(bad_request(tr!("Isi folder lokal atau data SSH yang ingin dicek.", "Enter the local folder or SSH details to check."))),
     };
     Ok(Json(match result {
-        Ok(entries) => json!({ "ok": true, "message": "Folder kode bisa dibaca.", "entries": entries }),
+        Ok(entries) => json!({ "ok": true, "message": tr!("Folder kode bisa dibaca.", "The code folder can be read."), "entries": entries }),
         Err(e) => json!({ "ok": false, "message": e.to_string(), "entries": [] }),
     }))
 }
@@ -579,7 +580,7 @@ mod tests {
         for path in ["", "/ssh", "/local-code", "/credentials"] {
             let (status, body) = a.call("GET", &format!("/websites/99{path}"), Value::Null).await;
             assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
-            assert_eq!(body["error"], "website tidak ditemukan");
+            assert_eq!(body["error"], "Website tidak ditemukan.");
         }
         let scan = json!({"title": "S", "goal": "g", "scan_type": "custom", "auto_start": false});
         assert_eq!(a.call("POST", "/websites/99/scans", scan).await.0, StatusCode::NOT_FOUND);
@@ -716,7 +717,7 @@ mod tests {
         assert_eq!(get("/main-lama.js").await.unwrap().status(), StatusCode::NOT_FOUND);
 
         let (status, body) = a.call("GET", "/tidak-ada", Value::Null).await;
-        assert_eq!((status, &body["error"]), (StatusCode::NOT_FOUND, &json!("alamat API tidak dikenal")));
+        assert_eq!((status, &body["error"]), (StatusCode::NOT_FOUND, &json!("Alamat API tidak dikenal.")));
         assert_eq!(get("/api/tidak-ada").await.unwrap().status(), StatusCode::NOT_FOUND);
     }
 
@@ -741,5 +742,36 @@ mod tests {
         assert_eq!(a.state.db.get_website_ssh(id).unwrap().unwrap().host, "127.0.0.1");
         assert_eq!(a.call("PUT", &path, ssh("127.0.0.1", "")).await.0, StatusCode::OK);
         assert_eq!(a.state.db.get_website_ssh(id).unwrap().unwrap().secret, "RAHASIA");
+    }
+
+    #[tokio::test]
+    async fn language_is_saved_and_changes_messages() {
+        let a = app();
+        assert_eq!(a.get("/language").await["language"], "id");
+        assert_eq!(a.call("GET", "/tasks/999", Value::Null).await.1["error"], "Scan tidak ditemukan.");
+
+        let (status, body) = a.call("PUT", "/language", json!({"language": "en"})).await;
+        assert_eq!((status, &body["language"]), (StatusCode::OK, &json!("en")));
+        assert_eq!(a.get("/language").await["language"], "en");
+        assert_eq!(a.call("GET", "/tasks/999", Value::Null).await.1["error"], "Scan not found.");
+        assert_eq!(a.call("GET", "/websites/999", Value::Null).await.1["error"], "Website not found.");
+        let (_, bad) = a.call("POST", "/websites", json!({"name": "x", "url": "abc"})).await;
+        assert!(bad["error"].as_str().unwrap().contains("Start it with http://"), "{bad}");
+        let skills = a.get("/skills").await["skills"].to_string();
+        assert!(skills.contains("Objective:") && !skills.contains("Tujuan:"));
+
+        assert_eq!(a.call("PUT", "/language", json!({"language": "fr"})).await.0, StatusCode::BAD_REQUEST);
+        assert_eq!(a.get("/language").await["language"], "en");
+        a.call("PUT", "/language", json!({"language": "id"})).await;
+        assert!(a.get("/skills").await["skills"].to_string().contains("Tujuan:"));
+    }
+
+    #[tokio::test]
+    async fn language_survives_a_restart() {
+        let a = app();
+        a.call("PUT", "/language", json!({"language": "en"})).await;
+        crate::i18n::set_current(crate::i18n::Lang::Id);
+        crate::bootstrap_runtime(&a.state.cfg).unwrap();
+        assert_eq!(crate::i18n::current(), crate::i18n::Lang::En);
     }
 }

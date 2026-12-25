@@ -1,4 +1,5 @@
 use crate::db::{Database, TrafficExchangeRecord};
+use crate::tr;
 use anyhow::{anyhow, Result};
 use bytes::Bytes;
 use chrono::Utc;
@@ -117,7 +118,7 @@ impl TrafficManager {
         let ex = self
             .db
             .get_traffic_exchange(traffic_id)?
-            .ok_or_else(|| anyhow!("traffic exchange '{}' not found", traffic_id))?;
+            .ok_or_else(|| anyhow!(tr!("Rekaman '{}' tidak ditemukan.", "Recording '{}' not found.", traffic_id)))?;
 
         let req_bytes = self.read_blob(&ex.req_hash)?;
         let resp_bytes = self.read_blob(&ex.resp_hash)?;
@@ -152,7 +153,7 @@ impl TrafficManager {
         let ex = self
             .db
             .get_traffic_exchange(traffic_id)?
-            .ok_or_else(|| anyhow!("traffic exchange '{}' not found", traffic_id))?;
+            .ok_or_else(|| anyhow!(tr!("Rekaman '{}' tidak ditemukan.", "Recording '{}' not found.", traffic_id)))?;
         let req_body = self.read_blob(&ex.req_hash)?;
         let method = reqwest::Method::from_bytes(ex.method.as_bytes())?;
         let mut builder = self.client.request(method, &ex.url).body(req_body.clone());

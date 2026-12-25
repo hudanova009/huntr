@@ -2,6 +2,7 @@
 
 use super::{Database, LocalCodeTarget, SshTargetRecord, TaskCredentialRecord, TaskRecord};
 use crate::website::{address_from_scope, parse_site_url};
+use crate::tr;
 use anyhow::{anyhow, Result};
 use chrono::Utc;
 use rusqlite::{params, Connection, OptionalExtension, Row};
@@ -131,7 +132,7 @@ impl Database {
         let id = {
             let conn = self.conn.lock().unwrap();
             if website_id_by_key(&conn, &addr.key)?.is_some() {
-                return Err(anyhow!("alamat {} sudah terdaftar", addr.url));
+                return Err(anyhow!(tr!("Alamat {} sudah terdaftar.", "Address {} is already registered.", addr.url)));
             }
             insert_website(&conn, name, &addr.url, &addr.key, &clean_extra_scope(extra_scope))?
         };
@@ -145,7 +146,7 @@ impl Database {
         {
             let conn = self.conn.lock().unwrap();
             if website_id_by_key(&conn, &addr.key)?.is_some_and(|other| other != id) {
-                return Err(anyhow!("alamat {} sudah terdaftar", addr.url));
+                return Err(anyhow!(tr!("Alamat {} sudah terdaftar.", "Address {} is already registered.", addr.url)));
             }
             conn.execute(
                 "UPDATE websites SET name=?1, url=?2, url_key=?3, extra_scope=?4, updated_at=?5 WHERE id=?6",
@@ -160,7 +161,7 @@ impl Database {
             )?;
         }
         self.get_website(id)?
-            .ok_or_else(|| anyhow!("website #{} tidak ditemukan", id))
+            .ok_or_else(|| anyhow!(tr!("Website #{} tidak ditemukan.", "Website #{} not found.", id)))
     }
 
     pub fn get_website(&self, id: i64) -> Result<Option<WebsiteRecord>> {
@@ -212,7 +213,7 @@ impl Database {
         )
         .optional()?
         .flatten()
-        .ok_or_else(|| anyhow!("scan #{} tidak ditemukan", task_id))
+        .ok_or_else(|| anyhow!(tr!("Scan #{} tidak ditemukan.", "Scan #{} not found.", task_id)))
     }
 
     /// Newest first.
@@ -239,9 +240,9 @@ impl Database {
     ) -> Result<TaskRecord> {
         let site = self
             .get_website(website_id)?
-            .ok_or_else(|| anyhow!("website #{} tidak ditemukan", website_id))?;
+            .ok_or_else(|| anyhow!(tr!("Website #{} tidak ditemukan.", "Website #{} not found.", website_id)))?;
         if site.url.is_empty() {
-            return Err(anyhow!("isi alamat website '{}' sebelum memulai scan", site.name));
+            return Err(anyhow!(tr!("Isi alamat website '{}' sebelum memulai scan.", "Enter the address of website '{}' before starting a scan.", site.name)));
         }
         let scope: Vec<(String, String)> = std::iter::once(&site.url)
             .chain(site.extra_scope.iter())
@@ -263,7 +264,7 @@ impl Database {
     /// the website it belongs to.
     pub(super) fn create_scan_from_scope(&self, new: &NewScan<'_>, scope: &[(String, String)]) -> Result<TaskRecord> {
         let addr = address_from_scope(scope)
-            .ok_or_else(|| anyhow!("scan butuh alamat website (http://…, domain, atau IP)"))?;
+            .ok_or_else(|| anyhow!(tr!("Scan butuh alamat website (http://…, domain, atau IP).", "A scan needs a website address (http://…, a domain or an IP).")))?;
         let id = {
             let mut conn = self.conn.lock().unwrap();
             let tx = conn.transaction()?;
@@ -478,7 +479,7 @@ impl Database {
             {
                 Ok(s.secret)
             }
-            Some(_) => Err(anyhow!("Isi ulang sandi atau kunci SSH karena data servernya berubah.")),
+            Some(_) => Err(anyhow!(tr!("Isi ulang sandi atau kunci SSH karena data servernya berubah.", "Enter the SSH password or key again because the server details changed."))),
         }
     }
 

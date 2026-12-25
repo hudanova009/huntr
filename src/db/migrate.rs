@@ -3,6 +3,7 @@
 //! the operator's data exactly as it was.
 
 use crate::website::address_from_scope;
+use crate::tr;
 use anyhow::{anyhow, Context, Result};
 use rusqlite::{params, Connection, OptionalExtension, OpenFlags};
 use std::path::{Path, PathBuf};
@@ -72,7 +73,7 @@ pub(crate) fn backup_before_migration(path: &Path) -> Result<Option<PathBuf>> {
         std::fs::remove_file(&partial)?;
     }
     conn.execute("VACUUM INTO ?1", params![partial.to_string_lossy()])
-        .context("gagal membuat salinan database sebelum migrasi")?;
+        .with_context(|| tr!("gagal membuat salinan database sebelum migrasi", "could not back up the database before the migration"))?;
     std::fs::rename(&partial, &backup)?;
     tracing::info!("Salinan database sebelum migrasi: {}", backup.display());
     Ok(Some(backup))
@@ -82,10 +83,11 @@ pub(crate) fn backup_before_migration(path: &Path) -> Result<Option<PathBuf>> {
 pub(crate) fn migrate(conn: &mut Connection) -> Result<()> {
     let version = user_version(conn)?;
     if version > SCHEMA_VERSION {
-        return Err(anyhow!(
+        return Err(anyhow!(tr!(
             "database dibuat oleh HAVEN yang lebih baru (versi {}); perbarui HAVEN",
+            "the database was made by a newer HAVEN (version {}); update HAVEN",
             version
-        ));
+        )));
     }
     let tx = conn.transaction()?;
     if version == SCHEMA_VERSION {
@@ -93,7 +95,7 @@ pub(crate) fn migrate(conn: &mut Connection) -> Result<()> {
         link_scans_to_websites(&tx)?;
         return Ok(tx.commit()?);
     }
-    to_v1(&tx).context("migrasi database gagal; data lama tidak berubah")?;
+    to_v1(&tx).with_context(|| tr!("migrasi database gagal; data lama tidak berubah", "the database migration failed; the old data is unchanged"))?;
     tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     tx.commit()?;
     Ok(())
