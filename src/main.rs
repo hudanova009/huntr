@@ -9,6 +9,7 @@ mod egress;
 mod llm;
 mod localfs;
 mod oob;
+mod patching;
 mod report;
 mod security;
 mod server;
