@@ -38,7 +38,7 @@ use crate::server::AppState;
 use crate::traffic::TrafficManager;
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use tracing_subscriber::EnvFilter;
 
 /// Built-in playbooks, one folder per language.
@@ -140,7 +140,7 @@ fn bootstrap_runtime(cfg: &AppConfig) -> Result<AppState> {
     let db = Database::open(&cfg.db_path(), secrets)?;
     let language = db.language();
     i18n::set_current(language);
-    let _ = db.sync_builtin_skills(Path::new(SKILLS_DIR), language);
+    let _ = db.sync_builtin_skills_auto(language);
 
     // Auto-seed env LLM config as a profile if DB has none yet
     if db.list_llm_profiles()?.is_empty() {

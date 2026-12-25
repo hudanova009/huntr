@@ -9,6 +9,11 @@ pub mod dirs;
 // this list as they consume base_dir / log_path / version_string.
 pub use dirs::{config_file_default, default_data_dir, default_key_dir};
 
+#[cfg(feature = "packaged")]
+pub mod embed;
+#[cfg(feature = "packaged")]
+pub use embed::{embedded_playbooks, embedded_ui_router};
+
 /// Whether this binary was built as the shipped single-exe (`--features packaged`).
 pub fn is_packaged() -> bool {
     cfg!(feature = "packaged")

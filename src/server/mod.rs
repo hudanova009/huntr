@@ -35,7 +35,7 @@ use futures::stream::Stream;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::convert::Infallible;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use tokio::net::TcpListener;
 use tokio_stream::wrappers::BroadcastStream;
 use tokio_stream::StreamExt;
@@ -189,6 +189,14 @@ pub fn build_router(state: AppState, static_dir: Option<PathBuf>) -> Router {
             tracing::info!("Serving Angular UI static bundle from {}", dir.display());
             router = router.fallback_service(ui_service(dir, index));
         }
+    } else {
+        // Packaged build with no disk UI: serve the Angular bundle embedded in
+        // the exe. The default build falls through with no UI, exactly as today.
+        #[cfg(feature = "packaged")]
+        {
+            tracing::info!("Serving Angular UI from bytes embedded in the exe");
+            router = router.fallback_service(crate::pack::embedded_ui_router());
+        }
     }
 
     router
@@ -273,7 +281,7 @@ async fn set_language(State(st): State<AppState>, Json(req): Json<LanguageReq>) 
         });
     };
     st.db.set_language(lang)?;
-    st.db.sync_builtin_skills(Path::new(crate::SKILLS_DIR), lang)?;
+    st.db.sync_builtin_skills_auto(lang)?;
     Ok(Json(json!({ "language": lang })))
 }
 

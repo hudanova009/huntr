@@ -410,7 +410,7 @@ CREATE INDEX IF NOT EXISTS idx_finding_patches_finding ON finding_patches(findin
 
 /// One built-in playbook in one language.
 #[derive(Debug, PartialEq)]
-struct Playbook {
+pub(crate) struct Playbook {
     name: String,
     category: String,
     content: String,
@@ -441,6 +441,16 @@ fn playbook_category(slug: &str, lang: Lang) -> &'static str {
     if lang == Lang::Id { id } else { en }
 }
 
+/// Parse one playbook's markdown into a `Playbook`. Pure: the same bytes give the
+/// same result whether they come from disk or from the embedded bundle. The name
+/// is the first line with its leading `#` stripped; the category is by slug.
+pub(crate) fn parse_playbook(slug: &str, raw: &str, lang: Lang) -> Playbook {
+    let content = normalized(raw);
+    let name = content.lines().next().unwrap_or(slug).trim_start_matches('#').trim().to_string();
+    let category = playbook_category(slug, lang).to_string();
+    Playbook { name, category, content }
+}
+
 /// Playbooks of one language by file name; an absent folder has none.
 fn read_playbooks(dir: &Path, lang: Lang) -> Result<BTreeMap<String, Playbook>> {
     let mut out = BTreeMap::new();
@@ -452,10 +462,8 @@ fn read_playbooks(dir: &Path, lang: Lang) -> Result<BTreeMap<String, Playbook>> 
         if path.extension().is_none_or(|e| e != "md") {
             continue;
         }
-        let content = normalized(&std::fs::read_to_string(&path)?);
-        let name = content.lines().next().unwrap_or(slug).trim_start_matches('#').trim().to_string();
-        let category = playbook_category(slug, lang).to_string();
-        out.insert(slug.to_string(), Playbook { name, category, content });
+        let raw = std::fs::read_to_string(&path)?;
+        out.insert(slug.to_string(), parse_playbook(slug, &raw, lang));
     }
     Ok(out)
 }
@@ -2446,11 +2454,39 @@ impl Database {
     pub fn sync_builtin_skills(&self, dir: &Path, lang: Lang) -> Result<usize> {
         let id = read_playbooks(&dir.join(Lang::Id.code()), Lang::Id)?;
         let en = read_playbooks(&dir.join(Lang::En.code()), Lang::En)?;
+        self.sync_playbooks(&id, &en, lang)
+    }
+
+    /// Install the built-in playbooks from the source this build uses: bytes
+    /// embedded in the exe when packaged (spec §5), the on-disk `skills/` folder
+    /// otherwise. Call sites stay free of `#[cfg]`.
+    pub fn sync_builtin_skills_auto(&self, lang: Lang) -> Result<usize> {
+        #[cfg(feature = "packaged")]
+        {
+            let id = crate::pack::embedded_playbooks(Lang::Id);
+            let en = crate::pack::embedded_playbooks(Lang::En);
+            self.sync_playbooks(&id, &en, lang)
+        }
+        #[cfg(not(feature = "packaged"))]
+        {
+            self.sync_builtin_skills(Path::new(crate::SKILLS_DIR), lang)
+        }
+    }
+
+    /// Install the given playbooks and show them in `lang`, from any source. A
+    /// playbook the operator changed no longer matches any built-in text and is
+    /// left alone.
+    fn sync_playbooks(
+        &self,
+        id: &BTreeMap<String, Playbook>,
+        en: &BTreeMap<String, Playbook>,
+        lang: Lang,
+    ) -> Result<usize> {
         let now = Utc::now().to_rfc3339();
         let mut conn = self.conn.lock().unwrap();
         let tx = conn.transaction()?;
         let mut changed = 0usize;
-        for (slug, text) in if lang == Lang::Id { &id } else { &en } {
+        for (slug, text) in if lang == Lang::Id { id } else { en } {
             let stored = tx
                 .query_row("SELECT name, category, content FROM skills WHERE slug=?1 AND is_builtin=1", params![slug], |r| {
                     Ok(Playbook { name: r.get(0)?, category: r.get(1)?, content: normalized(&r.get::<_, String>(2)?) })
