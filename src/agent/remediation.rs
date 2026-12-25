@@ -13,6 +13,8 @@ use tokio::sync::Mutex;
 const PAGE_CHARS: usize = 10_000;
 /// LLM turns allowed for one patch.
 const MAX_STEPS: usize = 12;
+/// From this many remaining turns on, the AI is told to stop reading and decide.
+const DECIDE_STEPS: usize = 4;
 
 const REMEDIATION_PROMPT: &str = r#"You are HAVEN's Senior Security Code Remediation Engineer.
 A confirmed vulnerability or functional bug was found in the target application. You have READ-ONLY access to its source code (a local folder or a server over SSH). All paths are relative to the code root.
@@ -20,9 +22,11 @@ A confirmed vulnerability or functional bug was found in the target application.
 Your mission:
 1. Use `remote_search_code` to locate the exact route, controller, handler, or template responsible. Results look like `path:line:text`.
 2. Use `remote_read_file` to read the code. Files are shown in pages of whole lines headed `[baris X–Y dari Z]`. Pass `start_line` to open the page around a line number from the search results, or to continue reading.
-3. Call `propose_code_patch` ONCE with:
+3. Before proposing, search for and read the definition of EVERY project function your replacement calls, including functions the old code already used and those in other files (database wrappers, escaping helpers, auth helpers). Never trust a name: a wrapper may ignore extra arguments, and an escaping helper may not escape. If a helper cannot do what your fix needs, do not rely on it; write a fix inside your block that works with the helper exactly as it is today (for example, validate or escape the value correctly right there).
+4. Use only table columns, fields, functions and variables you have seen in the code; look up the schema before naming a column. Check that normal use by legitimate users still returns the same results after your change.
+5. Call `propose_code_patch` ONCE with:
    - `file_path`: exact relative path (e.g. `app/Http/Controllers/UserController.php`)
-   - `root_cause`: clear explanation (in Bahasa Indonesia) of why the code is vulnerable and how your fix closes it
+   - `root_cause`: clear explanation (in Bahasa Indonesia) of why the code is vulnerable and how your fix closes it. Claim only what the replacement really does
    - `search_block`: exact verbatim snippet to replace (2-30 lines, character-for-character, WITHOUT the page header). It must occur exactly once in the file, so include enough surrounding lines.
    - `replace_block`: secure drop-in replacement following the framework's idioms (parameterized queries, ownership/role checks, output escaping, strict MIME/ext validation, etc.). To delete code, keep a neighbouring line in both blocks.
 
@@ -213,7 +217,7 @@ async fn run_patch_loop(
     let mut nudged = false;
     let mut last_rejection: Option<String> = None;
 
-    for _step in 0..MAX_STEPS {
+    for step in 1..=MAX_STEPS {
         let resp = llm
             .next(&messages, &tools)
             .await
@@ -245,6 +249,14 @@ async fn run_patch_loop(
         });
 
         for tc in resp.tool_calls {
+            tracing::info!(
+                "Patch temuan #{} langkah {}/{}: {} {}",
+                finding.id,
+                step,
+                MAX_STEPS,
+                tc.name,
+                tc.arguments.to_string().chars().take(160).collect::<String>()
+            );
             let arg = |k: &str| tc.arguments.get(k).and_then(|v| v.as_str()).unwrap_or("");
             let output = match tc.name.as_str() {
                 "remote_search_code" => match source.search(arg("query")).await {
@@ -281,6 +293,17 @@ async fn run_patch_loop(
                 tool_name: Some(tc.name),
             });
         }
+
+        let left = MAX_STEPS - step;
+        if (1..=DECIDE_STEPS).contains(&left) {
+            messages.push(message(
+                ChatRole::User,
+                format!(
+                    "You have {} steps left. Do not re-read what you have already seen. Call `propose_code_patch` now with the fix that works with the helpers as they are. If no safe single-block fix exists, explain why in one sentence instead.",
+                    left
+                ),
+            ));
+        }
     }
 
     Err(match last_rejection {
@@ -290,7 +313,7 @@ async fn run_patch_loop(
             why
         ),
         None => anyhow!(
-            "Patch belum dibuat: batas langkah ({}) habis sebelum AI menemukan kode penyebabnya",
+            "Patch belum dibuat: batas langkah ({}) habis sebelum AI mengusulkan perbaikan",
             MAX_STEPS
         ),
     })
@@ -676,6 +699,18 @@ mod tests {
             assert!(!e.contains("AI Engine"), "{e}");
         }
         assert!(f.db.list_finding_patches(f.finding).unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn wandering_ai_is_told_to_decide_before_steps_run_out() {
+        let f = fixture("a = 1\n");
+        let llm = ScriptedLlm::new(vec![]);
+        run(&f, &llm).await.unwrap_err();
+        let seen = llm.seen.lock().unwrap();
+        assert_eq!(seen.len(), MAX_STEPS);
+        assert!(!seen[MAX_STEPS - 5].contains("steps left"));
+        assert!(seen[MAX_STEPS - 4].contains("4 steps left"));
+        assert!(seen[MAX_STEPS - 1].contains("1 steps left"));
     }
 
     #[tokio::test]
