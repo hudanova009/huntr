@@ -42,12 +42,13 @@
         <div class="row">
           <span class="pill" [class]="sevClass(f.severity)">{{ f.severity }}</span>
           <strong style="font-size: 1rem; color: var(--text-strong)">#{{ f.id }} {{ f.name }}</strong>
+          <span class="pill accent">{{ f.vuln_class }}</span>
           <span class="pill" [class.ok]="f.verification_status === 'verified'">
             {{ f.verification_status === 'verified' ? '✓ Verified' : f.verification_status }}
           </span>
           <span class="pill">{{ f.status }}</span>
         </div>
-        <div class="row">
+        <div class="row finding-actions-primary">
           <button
             class="sm"
             (click)="generatePatch(f)"
@@ -55,30 +56,39 @@
           >
             {{ busyFindingId() === f.id ? '⏳ Menganalisis Kode SSH…' : '🔧 Analisis Kode & Buat Patch (SSH)' }}
           </button>
-          <button class="success sm" (click)="setStatus(f, 'confirmed')">✓ Confirm</button>
-          <button class="secondary sm" (click)="setStatus(f, 'fixed')">Fixed</button>
-          <button class="danger sm" (click)="setStatus(f, 'false_positive')">False Positive</button>
         </div>
       </div>
 
+      <label>🔎 Penjelasan</label>
       <p style="font-size: 0.87rem; color: var(--text); margin: 0 0 0.6rem; line-height: 1.5">
         {{ f.summary }}
       </p>
 
       @if (f.measured_impact) {
         <div style="font-size: 0.82rem; color: #d97706; margin-bottom: 0.5rem">
-          <strong>Dampak Terukur:</strong> {{ f.measured_impact }}
+          <strong>💥 Dampak:</strong> {{ f.measured_impact }}
         </div>
       }
       @if (f.poc) {
-        <label>Proof of Concept (PoC)</label>
+        <label>🧪 Bukti (PoC)</label>
         <pre>{{ f.poc }}</pre>
       }
       @if (f.remediation) {
         <div style="font-size: 0.82rem; color: #16a34a; margin-top: 0.65rem">
-          <strong>Saran Perbaikan:</strong> {{ f.remediation }}
+          <strong>🛠️ Perbaikan disarankan:</strong> {{ f.remediation }}
         </div>
       }
+
+      <!-- Kontrol status: sekunder & tenang, bukan aksi utama -->
+      <div
+        class="finding-status"
+        style="margin-top: 0.75rem; padding-top: 0.6rem; border-top: 1px dashed var(--border); display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap"
+      >
+        <span style="font-size: 0.78rem; color: var(--muted)">Tandai status:</span>
+        <button class="secondary sm" (click)="setStatus(f, 'confirmed')">✓ Confirm</button>
+        <button class="secondary sm" (click)="setStatus(f, 'fixed')">Fixed</button>
+        <button class="secondary sm" (click)="setStatus(f, 'false_positive')">False Positive</button>
+      </div>
 
       <!-- GitLab-Style Red/Green Code Patches for this Finding -->
       @for (p of patchesFor(f.id); track p.id) {
