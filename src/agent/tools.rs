@@ -219,7 +219,7 @@ pub async fn execute_tool(ctx: &ToolContext, name: &str, args: &Value) -> Result
                     .iter()
                     .all(|g| g.state == "met" || g.state == "abandoned");
             if all_met {
-                ctx.db.update_task_status(ctx.exploration_id, "achieved")?;
+                ctx.db.finish_task(ctx.exploration_id, "goals_met")?;
             }
             Ok(json!({"goal_id": goal_id, "state": "met", "task_achieved": all_met}).to_string())
         }
@@ -837,6 +837,7 @@ async fn run_shell_command(command: &str, timeout_secs: u64) -> Result<String> {
             .find(|p| std::path::Path::new(p).exists())
         {
             Command::new(bash_path)
+                .kill_on_drop(true)
                 .args(["-c", command])
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
@@ -847,6 +848,7 @@ async fn run_shell_command(command: &str, timeout_secs: u64) -> Result<String> {
                 command
             );
             Command::new("powershell")
+                .kill_on_drop(true)
                 .args(["-NoProfile", "-Command", &wrapped])
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
@@ -856,6 +858,7 @@ async fn run_shell_command(command: &str, timeout_secs: u64) -> Result<String> {
 
     #[cfg(not(windows))]
     let child = Command::new("bash")
+        .kill_on_drop(true)
         .args(["-c", command])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

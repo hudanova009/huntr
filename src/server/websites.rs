@@ -276,6 +276,9 @@ async fn create_scan(
     if load(&st, id)?.url.is_empty() {
         return Err(bad_request(tr!("Isi alamat website ini sebelum memulai scan.", "Enter this website's address before starting a scan.")));
     }
+    if req.auto_start {
+        st.engine.ensure_website_free(id)?;
+    }
     let task = st.db.create_website_scan(
         id,
         &req.title,
@@ -827,5 +830,45 @@ pub(super) mod tests {
         crate::i18n::set_current(crate::i18n::Lang::Id);
         crate::bootstrap_runtime(&a.state.cfg).unwrap();
         assert_eq!(crate::i18n::current(), crate::i18n::Lang::En);
+    }
+
+    #[tokio::test]
+    async fn owner_can_finish_a_scan() {
+        let a = app();
+        let site = a.add(json!({"name": "A", "url": "http://a.id"})).await;
+        let body = json!({"title": "S", "goal": "g", "scan_type": "web-owasp"});
+        let (status, reply) = a.call("POST", &format!("/websites/{site}/scans"), body.clone()).await;
+        assert_eq!(status, StatusCode::CREATED);
+        let scan = reply["task"]["id"].as_i64().unwrap();
+
+        // A second scan is refused before anything is saved.
+        let (status, reply) = a.call("POST", &format!("/websites/{site}/scans"), body).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(reply["error"], format!("Scan #{scan} website ini masih berjalan."));
+        assert_eq!(a.get(&format!("/websites/{site}")).await["scans"].as_array().unwrap().len(), 1);
+
+        let (status, reply) = a.call("POST", &format!("/tasks/{scan}/finish"), Value::Null).await;
+        assert_eq!(status, StatusCode::OK, "{reply}");
+        assert_eq!((&reply["task"]["status"], &reply["task"]["end_reason"]), (&json!("achieved"), &json!("owner")));
+        assert_eq!(a.call("POST", &format!("/tasks/{scan}/finish"), Value::Null).await.0, StatusCode::CONFLICT);
+        assert_eq!(a.call("POST", "/tasks/99/finish", Value::Null).await.0, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn pause_only_stops_a_running_scan() {
+        let a = app();
+        let site = a.add(json!({"name": "A", "url": "http://a.id"})).await;
+        let body = json!({"title": "S", "goal": "g", "scan_type": "web-owasp", "auto_start": false});
+        let scan = a.call("POST", &format!("/websites/{site}/scans"), body).await.1["task"]["id"].as_i64().unwrap();
+        let pause = format!("/tasks/{scan}/pause");
+        assert_eq!(a.call("POST", &pause, Value::Null).await.0, StatusCode::CONFLICT);
+        assert_eq!(a.call("POST", &format!("/tasks/{scan}/start"), Value::Null).await.0, StatusCode::OK);
+        assert_eq!(a.call("POST", &pause, Value::Null).await.0, StatusCode::OK);
+        a.state.db.update_task_status(scan, "achieved").unwrap();
+        assert_eq!(a.call("POST", &pause, Value::Null).await.0, StatusCode::CONFLICT);
+        assert_eq!(a.state.db.get_task(scan).unwrap().unwrap().status, "achieved");
+        for action in ["start", "pause"] {
+            assert_eq!(a.call("POST", &format!("/tasks/99/{action}"), Value::Null).await.0, StatusCode::NOT_FOUND);
+        }
     }
 }

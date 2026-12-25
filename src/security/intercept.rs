@@ -148,6 +148,7 @@ impl Interceptor {
             .create_pending_approval(exploration_id, agent_name, tool_name, input_json, reason)?;
         let (tx, rx) = oneshot::channel();
         self.waiters.lock().unwrap().insert(pending.id, tx);
+        let _open = OpenRequest { gate: self, id: pending.id };
 
         match timeout(self.wait_timeout, rx).await {
             Ok(Ok(true)) => Ok(GateDecision::Allow {
@@ -181,6 +182,21 @@ impl Interceptor {
             let _ = tx.send(approved);
         }
         Ok(())
+    }
+}
+
+/// Closes a request nobody waits for anymore, because its scan was stopped.
+struct OpenRequest<'a> {
+    gate: &'a Interceptor,
+    id: i64,
+}
+
+impl Drop for OpenRequest<'_> {
+    fn drop(&mut self) {
+        if self.gate.waiters.lock().unwrap().remove(&self.id).is_some() {
+            let note = tr!("Scan berhenti sebelum dijawab", "The scan stopped before an answer");
+            let _ = self.gate.db.decide_pending_approval(self.id, false, "system", Some(&note));
+        }
     }
 }
 
@@ -336,5 +352,19 @@ mod tests {
             .await
             .unwrap();
         assert!(matches!(res, GateDecision::Deny { .. }));
+    }
+
+    /// Nobody waits for the answer anymore once the scan has stopped.
+    #[tokio::test]
+    async fn request_of_a_stopped_scan_is_closed() {
+        let db = Database::open_in_memory(SecretBox::from_bytes([9u8; 32])).unwrap();
+        let scan = db.create_task("T", "D", "G", &[("domain".into(), "example.com".into())], true, false, false).unwrap().id;
+        let gate = Interceptor::new(db.clone());
+        let input = json!({"url": "http://other.id"});
+        let asking = gate.evaluate(Some(scan), "worker-1", "web_fetch", &input, true, false);
+        assert!(timeout(Duration::from_millis(50), asking).await.is_err(), "still waiting for a person");
+        assert!(db.list_pending_approvals(Some(scan), true).unwrap().is_empty());
+        let closed = &db.list_pending_approvals(Some(scan), false).unwrap()[0];
+        assert_eq!((closed.status.as_str(), closed.decided_by.as_deref()), ("denied", Some("system")));
     }
 }

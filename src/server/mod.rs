@@ -1,4 +1,4 @@
-use crate::agent::engine::Engine;
+use crate::agent::engine::{Conflict, Engine};
 use crate::agent::remediation::{
     apply_patch, describe_replay, generate_patch_for_finding, reject_patch, resolve_code_source, undo_patch,
     PatchActionError,
@@ -7,7 +7,7 @@ use crate::agent::tools::run_identity_diff_for_task;
 use crate::browser::BrowserClient;
 use crate::config::AppConfig;
 use crate::crypto::JwtSigner;
-use crate::db::{Database, NewAsset};
+use crate::db::{Database, NewAsset, TaskRecord};
 use crate::egress::{EgressGovernor, NoiseProfile};
 use crate::i18n::Lang;
 use crate::llm::LlmPool;
@@ -100,6 +100,7 @@ pub fn build_router(state: AppState, static_dir: Option<PathBuf>) -> Router {
         .route("/tasks/{id}", get(get_task).put(update_task).delete(delete_task))
         .route("/tasks/{id}/start", post(start_task))
         .route("/tasks/{id}/pause", post(pause_task))
+        .route("/tasks/{id}/finish", post(finish_task))
         .route("/tasks/{id}/flags", put(update_task_flags))
         .route("/tasks/{id}/graph", get(get_task_graph))
         .route("/tasks/{id}/activity", get(get_task_activity))
@@ -340,10 +341,7 @@ async fn get_task(
     State(st): State<AppState>,
     AxumPath(id): AxumPath<i64>,
 ) -> Result<Json<Value>, ApiError> {
-    let task = st
-        .db
-        .get_task(id)?
-        .ok_or_else(|| ApiError::not_found(tr!("Scan tidak ditemukan.", "Scan not found.")))?;
+    let task = load_task(&st, id)?;
     let scope = st.db.list_task_scope(id)?;
     let constraints = st.db.list_constraints(id)?;
     let coverage = st.db.coverage_summary(id)?;
@@ -414,10 +412,17 @@ async fn delete_task(
     Ok(Json(json!({ "ok": true, "deleted_id": id })))
 }
 
+fn load_task(st: &AppState, id: i64) -> Result<TaskRecord, ApiError> {
+    st.db
+        .get_task(id)?
+        .ok_or_else(|| ApiError::not_found(tr!("Scan tidak ditemukan.", "Scan not found.")))
+}
+
 async fn start_task(
     State(st): State<AppState>,
     AxumPath(id): AxumPath<i64>,
 ) -> Result<Json<Value>, ApiError> {
+    load_task(&st, id)?;
     st.engine.start_task(id)?;
     Ok(Json(json!({ "ok": true, "status": "running" })))
 }
@@ -426,8 +431,18 @@ async fn pause_task(
     State(st): State<AppState>,
     AxumPath(id): AxumPath<i64>,
 ) -> Result<Json<Value>, ApiError> {
+    load_task(&st, id)?;
     st.engine.pause_task(id)?;
     Ok(Json(json!({ "ok": true, "status": "paused" })))
+}
+
+async fn finish_task(
+    State(st): State<AppState>,
+    AxumPath(id): AxumPath<i64>,
+) -> Result<Json<Value>, ApiError> {
+    load_task(&st, id)?;
+    st.engine.finish_scan(id)?;
+    Ok(Json(json!({ "task": load_task(&st, id)? })))
 }
 
 #[derive(Deserialize)]
@@ -444,10 +459,7 @@ async fn update_task_flags(
 ) -> Result<Json<Value>, ApiError> {
     st.db
         .update_task_flags(id, req.target_gate, req.turbo_mode, req.llm_rotate)?;
-    let task = st
-        .db
-        .get_task(id)?
-        .ok_or_else(|| ApiError::not_found(tr!("Scan tidak ditemukan.", "Scan not found.")))?;
+    let task = load_task(&st, id)?;
     Ok(Json(json!({ "task": task })))
 }
 
@@ -506,10 +518,7 @@ async fn get_task_report(
     AxumPath(id): AxumPath<i64>,
     Query(q): Query<ReportQuery>,
 ) -> Result<Response, ApiError> {
-    let task = st
-        .db
-        .get_task(id)?
-        .ok_or_else(|| ApiError::not_found(tr!("Scan tidak ditemukan.", "Scan not found.")))?;
+    let task = load_task(&st, id)?;
     let findings = st.db.list_findings(Some(id))?;
     let coverage = st.db.coverage_summary(id)?;
     match q.format.as_deref().unwrap_or("md") {
@@ -1437,8 +1446,9 @@ impl From<PatchActionError> for ApiError {
 
 impl From<anyhow::Error> for ApiError {
     fn from(err: anyhow::Error) -> Self {
+        let status = if err.is::<Conflict>() { StatusCode::CONFLICT } else { StatusCode::INTERNAL_SERVER_ERROR };
         Self {
-            status: StatusCode::INTERNAL_SERVER_ERROR,
+            status,
             message: err.to_string(),
         }
     }

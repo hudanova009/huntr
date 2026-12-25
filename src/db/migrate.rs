@@ -8,7 +8,7 @@ use anyhow::{anyhow, Context, Result};
 use rusqlite::{params, Connection, OptionalExtension, OpenFlags};
 use std::path::{Path, PathBuf};
 
-pub(crate) const SCHEMA_VERSION: i64 = 1;
+pub(crate) const SCHEMA_VERSION: i64 = 2;
 
 fn user_version(conn: &Connection) -> Result<i64> {
     Ok(conn.query_row("PRAGMA user_version", [], |r| r.get(0))?)
@@ -90,14 +90,30 @@ pub(crate) fn migrate(conn: &mut Connection) -> Result<()> {
         )));
     }
     let tx = conn.transaction()?;
-    if version == SCHEMA_VERSION {
-        // An older build used on this database may have added scans without a website.
-        link_scans_to_websites(&tx)?;
-        return Ok(tx.commit()?);
-    }
-    to_v1(&tx).with_context(|| tr!("migrasi database gagal; data lama tidak berubah", "the database migration failed; the old data is unchanged"))?;
+    upgrade(&tx, version).with_context(|| tr!("migrasi database gagal; data lama tidak berubah", "the database migration failed; the old data is unchanged"))?;
     tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     tx.commit()?;
+    Ok(())
+}
+
+fn upgrade(conn: &Connection, version: i64) -> Result<()> {
+    if version < 1 {
+        to_v1(conn)?;
+    } else {
+        // An older build used on this database may have added scans without a website.
+        link_scans_to_websites(conn)?;
+    }
+    if version < 2 {
+        to_v2(conn)?;
+    }
+    Ok(())
+}
+
+/// v2: why a scan ended.
+fn to_v2(conn: &Connection) -> Result<()> {
+    if !column_exists(conn, "explorations", "end_reason")? {
+        conn.execute_batch("ALTER TABLE explorations ADD COLUMN end_reason TEXT NOT NULL DEFAULT '';")?;
+    }
     Ok(())
 }
 
@@ -419,7 +435,7 @@ CREATE TABLE finding_patches (
         let conn = Connection::open(&path).unwrap();
         assert_eq!(one::<i64>(&conn, "SELECT count(*) FROM websites"), 3);
         assert_eq!(one::<i64>(&conn, "PRAGMA user_version"), SCHEMA_VERSION);
-        let bak = Connection::open(d.path().join("haven.db.sebelum-v1.bak")).unwrap();
+        let bak = Connection::open(d.path().join(format!("haven.db.sebelum-v{SCHEMA_VERSION}.bak"))).unwrap();
         assert_eq!(one::<i64>(&bak, "SELECT count(*) FROM task_credentials"), 3);
     }
 
@@ -454,7 +470,7 @@ CREATE TABLE finding_patches (
         drop(Database::open(&path, secrets()).unwrap());
         let conn = Connection::open(&path).unwrap();
         assert_eq!(one::<i64>(&conn, "PRAGMA user_version"), SCHEMA_VERSION);
-        assert!(!d.path().join("haven.db.sebelum-v1.bak").exists());
+        assert!(!d.path().join(format!("haven.db.sebelum-v{SCHEMA_VERSION}.bak")).exists());
     }
 
     #[test]
@@ -535,12 +551,36 @@ CREATE TABLE finding_patches (
         let d = tempfile::tempdir().unwrap();
         let path = d.path().join("haven.db");
         legacy_db(&path);
-        let old = d.path().join("haven.db.sebelum-v1.bak");
+        let old = d.path().join(format!("haven.db.sebelum-v{SCHEMA_VERSION}.bak"));
         std::fs::write(&old, "salinan percobaan pertama").unwrap();
         let fresh = backup_before_migration(&path).unwrap().unwrap();
         assert_ne!(fresh, old);
         assert_eq!(std::fs::read_to_string(&old).unwrap(), "salinan percobaan pertama");
         let bak = Connection::open(&fresh).unwrap();
         assert_eq!(one::<i64>(&bak, "SELECT count(*) FROM explorations"), 4);
+    }
+
+    #[test]
+    fn version_1_gets_the_new_columns_and_keeps_its_data() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("haven.db");
+        let scan = {
+            let db = Database::open(&path, secrets()).unwrap();
+            db.create_task("Lama", "", "g", &[("url".into(), "http://a.id".into())], true, false, false).unwrap().id
+        };
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch(
+                "UPDATE explorations SET status='achieved', verification_status='done';
+                 ALTER TABLE explorations DROP COLUMN end_reason;
+                 PRAGMA user_version = 1;",
+            )
+            .unwrap();
+        assert!(needs_migration(&path).unwrap());
+        let db = Database::open(&path, secrets()).unwrap();
+        let task = db.get_task(scan).unwrap().unwrap();
+        assert_eq!((task.title.as_str(), task.status.as_str(), task.end_reason.as_str()), ("Lama", "achieved", ""));
+        assert!(d.path().join("haven.db.sebelum-v2.bak").exists());
+        assert!(!needs_migration(&path).unwrap());
     }
 }

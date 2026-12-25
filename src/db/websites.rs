@@ -260,6 +260,20 @@ impl Database {
             .collect())
     }
 
+    /// The scan of this website that searches or verifies now.
+    pub fn active_scan_of_website(&self, website_id: i64) -> Result<Option<i64>> {
+        let conn = self.conn.lock().unwrap();
+        Ok(conn
+            .query_row(
+                "SELECT id FROM explorations WHERE website_id=?1
+                 AND (status='running' OR (status='achieved' AND verification_status IN ('pending','running')))
+                 ORDER BY id DESC LIMIT 1",
+                params![website_id],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
     /// Start a new scan of a website; its scope is the address plus the extra scope.
     #[allow(clippy::too_many_arguments)]
     pub fn create_website_scan(

@@ -476,6 +476,9 @@ pub struct TaskRecord {
     pub verification_summary: String,
     #[serde(default)]
     pub verified_at: Option<String>,
+    /// Why the search ended: goals_met, nothing_left, budget, owner, or empty.
+    #[serde(default)]
+    pub end_reason: String,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -892,76 +895,46 @@ impl Database {
 
     pub fn get_task(&self, id: i64) -> Result<Option<TaskRecord>> {
         let conn = self.conn.lock().unwrap();
-        conn.query_row(
-            "SELECT id, title, description, goal, status, company_id, target_gate, turbo_mode, llm_rotate, round_no, verification_status, verification_summary, verified_at, created_at, updated_at, website_id, scan_type
-             FROM explorations WHERE id=?1",
-            params![id],
-            |r| {
-                Ok(TaskRecord {
-                    id: r.get(0)?,
-                    title: r.get(1)?,
-                    description: r.get(2)?,
-                    goal: r.get(3)?,
-                    status: r.get(4)?,
-                    company_id: r.get(5)?,
-                    target_gate: r.get::<_, i32>(6)? != 0,
-                    turbo_mode: r.get::<_, i32>(7)? != 0,
-                    llm_rotate: r.get::<_, i32>(8)? != 0,
-                    round_no: r.get(9)?,
-                    verification_status: r.get(10)?,
-                    verification_summary: r.get(11)?,
-                    verified_at: r.get(12)?,
-                    created_at: r.get(13)?,
-                    updated_at: r.get(14)?,
-                    website_id: r.get(15)?,
-                    scan_type: r.get(16)?,
-                })
-            },
-        )
-        .optional()
-        .map_err(Into::into)
+        Ok(conn
+            .query_row(&format!("SELECT {TASK_COLS} FROM explorations WHERE id=?1"), params![id], map_task)
+            .optional()?)
     }
 
     pub fn list_tasks(&self) -> Result<Vec<TaskRecord>> {
         let conn = self.conn.lock().unwrap();
-        let mut stmt = conn.prepare(
-            "SELECT id, title, description, goal, status, company_id, target_gate, turbo_mode, llm_rotate, round_no, verification_status, verification_summary, verified_at, created_at, updated_at, website_id, scan_type
-             FROM explorations ORDER BY id DESC",
-        )?;
+        let mut stmt = conn.prepare(&format!("SELECT {TASK_COLS} FROM explorations ORDER BY id DESC"))?;
         let rows = stmt
-            .query_map([], |r| {
-                Ok(TaskRecord {
-                    id: r.get(0)?,
-                    title: r.get(1)?,
-                    description: r.get(2)?,
-                    goal: r.get(3)?,
-                    status: r.get(4)?,
-                    company_id: r.get(5)?,
-                    target_gate: r.get::<_, i32>(6)? != 0,
-                    turbo_mode: r.get::<_, i32>(7)? != 0,
-                    llm_rotate: r.get::<_, i32>(8)? != 0,
-                    round_no: r.get(9)?,
-                    verification_status: r.get(10)?,
-                    verification_summary: r.get(11)?,
-                    verified_at: r.get(12)?,
-                    created_at: r.get(13)?,
-                    updated_at: r.get(14)?,
-                    website_id: r.get(15)?,
-                    scan_type: r.get(16)?,
-                })
-            })?
+            .query_map([], map_task)?
             .collect::<std::result::Result<Vec<_>, _>>()?;
         Ok(rows)
     }
 
+    /// A scan that runs again has no end reason anymore.
     pub fn update_task_status(&self, id: i64, status: &str) -> Result<()> {
-        let now = Utc::now().to_rfc3339();
         let conn = self.conn.lock().unwrap();
         conn.execute(
-            "UPDATE explorations SET status=?1, updated_at=?2 WHERE id=?3",
-            params![status, now, id],
+            "UPDATE explorations SET status=?1, end_reason=CASE WHEN ?1='achieved' THEN end_reason ELSE '' END, updated_at=?2 WHERE id=?3",
+            params![status, Utc::now().to_rfc3339(), id],
         )?;
         Ok(())
+    }
+
+    /// End the search of a running or paused scan. False when it was neither.
+    pub fn finish_task(&self, id: i64, reason: &str) -> Result<bool> {
+        let conn = self.conn.lock().unwrap();
+        Ok(conn.execute(
+            "UPDATE explorations SET status='achieved', end_reason=?1, updated_at=?2 WHERE id=?3 AND status IN ('running','paused')",
+            params![reason, Utc::now().to_rfc3339(), id],
+        )? > 0)
+    }
+
+    /// False when the scan was not running.
+    pub fn pause_running_task(&self, id: i64) -> Result<bool> {
+        let conn = self.conn.lock().unwrap();
+        Ok(conn.execute(
+            "UPDATE explorations SET status='paused', updated_at=?1 WHERE id=?2 AND status='running'",
+            params![Utc::now().to_rfc3339(), id],
+        )? > 0)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2612,6 +2585,31 @@ impl Database {
             .collect::<std::result::Result<Vec<_>, _>>()?;
         Ok(rows)
     }
+}
+
+const TASK_COLS: &str = "id, title, description, goal, status, company_id, target_gate, turbo_mode, llm_rotate, round_no, verification_status, verification_summary, verified_at, created_at, updated_at, website_id, scan_type, end_reason";
+
+fn map_task(r: &rusqlite::Row<'_>) -> rusqlite::Result<TaskRecord> {
+    Ok(TaskRecord {
+        id: r.get(0)?,
+        title: r.get(1)?,
+        description: r.get(2)?,
+        goal: r.get(3)?,
+        status: r.get(4)?,
+        company_id: r.get(5)?,
+        target_gate: r.get::<_, i32>(6)? != 0,
+        turbo_mode: r.get::<_, i32>(7)? != 0,
+        llm_rotate: r.get::<_, i32>(8)? != 0,
+        round_no: r.get(9)?,
+        verification_status: r.get(10)?,
+        verification_summary: r.get(11)?,
+        verified_at: r.get(12)?,
+        created_at: r.get(13)?,
+        updated_at: r.get(14)?,
+        website_id: r.get(15)?,
+        scan_type: r.get(16)?,
+        end_reason: r.get(17)?,
+    })
 }
 
 fn map_patch(r: &rusqlite::Row<'_>) -> rusqlite::Result<FindingPatchRecord> {
