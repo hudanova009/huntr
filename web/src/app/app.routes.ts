@@ -6,24 +6,6 @@ export const routes: Routes = [
     loadComponent: () => import('./pages/home/home').then((m) => m.Home),
   },
   {
-    path: 'tasks',
-    loadComponent: () => import('./pages/tasks/tasks').then((m) => m.Tasks),
-  },
-  {
-    path: 'findings',
-    loadComponent: () => import('./pages/findings/findings').then((m) => m.Findings),
-  },
-  {
-    path: 'traffic',
-    redirectTo: 'findings?tab=traffic',
-    pathMatch: 'full',
-  },
-  {
-    path: 'approvals',
-    redirectTo: 'findings?tab=safety',
-    pathMatch: 'full',
-  },
-  {
     path: 'website/:wid',
     loadComponent: () => import('./pages/website/website-shell').then((m) => m.WebsiteShell),
     children: [
@@ -50,14 +32,12 @@ export const routes: Routes = [
     path: 'pengaturan',
     loadComponent: () => import('./pages/settings/settings').then((m) => m.Settings),
   },
-  {
-    path: 'settings',
-    loadComponent: () => import('./pages/settings/settings').then((m) => m.Settings),
-  },
-  {
-    path: 'wire-lab',
-    redirectTo: 'settings?tab=lab',
-    pathMatch: 'full',
-  },
+  // Addresses of the former screens
+  { path: 'tasks', redirectTo: '/' },
+  { path: 'findings', redirectTo: '/' },
+  { path: 'traffic', redirectTo: '/' },
+  { path: 'approvals', redirectTo: '/' },
+  { path: 'settings', redirectTo: '/pengaturan' },
+  { path: 'wire-lab', redirectTo: '/pengaturan?tab=lab' },
   { path: '**', redirectTo: '' },
 ];

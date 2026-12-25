@@ -323,12 +323,33 @@ export interface LlmProfile {
   max_tokens: number;
 }
 
-export interface EngineEvent {
-  exploration_id: number;
-  kind: string;
-  worker: string;
-  summary: string;
-  ts: string;
+export interface LlmProfileInput {
+  name: string;
+  format: string;
+  base_url: string;
+  model: string;
+  /** Empty keeps the saved key. */
+  api_key: string;
+  priority: number;
+  is_default: boolean;
+  context_window_k?: number;
+  max_tokens?: number;
+}
+
+export interface RawHttpResult {
+  status_line: string;
+  status_code: number;
+  raw_response_head: string;
+  body: string;
+  duration_ms: number;
+  error?: string | null;
+}
+
+export interface RaceResult {
+  count: number;
+  status_distribution: Record<string, number>;
+  time_window_ms: number;
+  attempts: RawHttpResult[];
 }
 
 @Injectable({ providedIn: 'root' })
@@ -472,55 +493,9 @@ export class HavenApi {
     );
   }
 
-  listTasks(): Observable<{ tasks: TaskRecord[] }> {
-    return this.http.get<{ tasks: TaskRecord[] }>(`${this.baseUrl}/tasks`);
-  }
 
-  createTask(payload: {
-    title: string;
-    description: string;
-    goal: string;
-    scope: { kind: string; value: string }[];
-    target_gate: boolean;
-    turbo_mode: boolean;
-    llm_rotate: boolean;
-    auto_start: boolean;
-  }): Observable<{ task: TaskRecord }> {
-    return this.http.post<{ task: TaskRecord }>(`${this.baseUrl}/tasks`, payload);
-  }
 
-  getTask(id: number): Observable<{
-    task: TaskRecord;
-    progress: TaskProgress;
-    scope: { id: number; kind: string; value: string; approved: boolean }[];
-    credentials: TaskCredential[];
-    ssh: SshTargetConfig | null;
-    verifications: FindingVerification[];
-  }> {
-    return this.http.get<{
-      task: TaskRecord;
-      progress: TaskProgress;
-      scope: { id: number; kind: string; value: string; approved: boolean }[];
-      credentials: TaskCredential[];
-      ssh: SshTargetConfig | null;
-      verifications: FindingVerification[];
-    }>(`${this.baseUrl}/tasks/${id}`);
-  }
 
-  updateTask(
-    id: number,
-    payload: {
-      title: string;
-      description: string;
-      goal: string;
-      scope: { kind: string; value: string }[];
-      target_gate: boolean;
-      turbo_mode: boolean;
-      llm_rotate: boolean;
-    },
-  ): Observable<{ task: TaskRecord }> {
-    return this.http.put<{ task: TaskRecord }>(`${this.baseUrl}/tasks/${id}`, payload);
-  }
 
   deleteTask(id: number): Observable<{ ok: boolean; deleted_id: number }> {
     return this.http.delete<{ ok: boolean; deleted_id: number }>(`${this.baseUrl}/tasks/${id}`);
@@ -534,12 +509,6 @@ export class HavenApi {
     return this.http.post<{ ok: boolean }>(`${this.baseUrl}/tasks/${id}/pause`, {});
   }
 
-  updateTaskFlags(
-    id: number,
-    flags: { target_gate?: boolean; turbo_mode?: boolean; llm_rotate?: boolean },
-  ): Observable<{ task: TaskRecord }> {
-    return this.http.put<{ task: TaskRecord }>(`${this.baseUrl}/tasks/${id}/flags`, flags);
-  }
 
   getTaskGraph(id: number): Observable<{
     nodes: ExplorationNode[];
@@ -568,30 +537,8 @@ export class HavenApi {
     return `${this.baseUrl}/tasks/${id}/report?format=${format}`;
   }
 
-  // Credentials & Identity Diff
-  listCredentials(taskId: number): Observable<{ credentials: TaskCredential[] }> {
-    return this.http.get<{ credentials: TaskCredential[] }>(
-      `${this.baseUrl}/tasks/${taskId}/credentials`,
-    );
-  }
+  // Test accounts
 
-  addCredential(
-    taskId: number,
-    payload: {
-      role_label: string;
-      username: string;
-      password: string;
-      login_url: string;
-      auth_header: string;
-      cookies: string;
-      notes: string;
-    },
-  ): Observable<{ credential: TaskCredential }> {
-    return this.http.post<{ credential: TaskCredential }>(
-      `${this.baseUrl}/tasks/${taskId}/credentials`,
-      payload,
-    );
-  }
 
   deleteCredential(credId: number): Observable<{ ok: boolean }> {
     return this.http.delete<{ ok: boolean }>(`${this.baseUrl}/credentials/${credId}`);
@@ -644,78 +591,16 @@ export class HavenApi {
     return this.http.post<BrowserState>(`${this.baseUrl}/tasks/${taskId}/browser/headed`, { headed }, quietly());
   }
 
-  // Dev Server SSH
-  getSshConfig(taskId: number): Observable<{ ssh: SshTargetConfig | null }> {
-    return this.http.get<{ ssh: SshTargetConfig | null }>(`${this.baseUrl}/tasks/${taskId}/ssh`);
-  }
 
-  saveSshConfig(
-    taskId: number,
-    payload: {
-      host: string;
-      port: number;
-      username: string;
-      auth_type: string;
-      secret: string;
-      app_root_path: string;
-      auto_git_branch: boolean;
-    },
-  ): Observable<{ ssh: SshTargetConfig }> {
-    return this.http.put<{ ssh: SshTargetConfig }>(
-      `${this.baseUrl}/tasks/${taskId}/ssh`,
-      payload,
-    );
-  }
 
-  testSshConfig(taskId: number): Observable<{ ok: boolean; message: string }> {
-    return this.http.post<{ ok: boolean; message: string }>(
-      `${this.baseUrl}/tasks/${taskId}/ssh/test`,
-      {},
-    );
-  }
 
-  deleteSshConfig(taskId: number): Observable<{ ok: boolean }> {
-    return this.http.delete<{ ok: boolean }>(`${this.baseUrl}/tasks/${taskId}/ssh`);
-  }
 
-  // Local Code Folder (standalone remediation target)
-  getLocalCode(taskId: number): Observable<{ local_code: LocalCodeConfig | null }> {
-    return this.http.get<{ local_code: LocalCodeConfig | null }>(
-      `${this.baseUrl}/tasks/${taskId}/local-code`,
-    );
-  }
 
-  saveLocalCode(
-    taskId: number,
-    payload: { app_root_path: string; auto_git_branch: boolean },
-  ): Observable<{ local_code: LocalCodeConfig }> {
-    return this.http.put<{ local_code: LocalCodeConfig }>(
-      `${this.baseUrl}/tasks/${taskId}/local-code`,
-      payload,
-    );
-  }
 
-  validateLocalCode(
-    taskId: number,
-    app_root_path: string,
-  ): Observable<{ ok: boolean; root: string; entries: string[] }> {
-    return this.http.post<{ ok: boolean; root: string; entries: string[] }>(
-      `${this.baseUrl}/tasks/${taskId}/local-code/validate`,
-      { app_root_path },
-    );
-  }
 
-  deleteLocalCode(taskId: number): Observable<{ ok: boolean }> {
-    return this.http.delete<{ ok: boolean }>(`${this.baseUrl}/tasks/${taskId}/local-code`);
-  }
 
-  getCodeSource(taskId: number): Observable<{ configured: boolean; kind: string; root: string }> {
-    return this.http.get<{ configured: boolean; kind: string; root: string }>(
-      `${this.baseUrl}/tasks/${taskId}/code-source`,
-    );
-  }
 
-  // Findings & GitLab-Style Code Patches
+  // Findings and fixes
   listFindings(taskId?: number): Observable<{ findings: FindingRecord[] }> {
     const q = taskId ? `?task_id=${taskId}` : '';
     return this.http.get<{ findings: FindingRecord[] }>(`${this.baseUrl}/findings${q}`, quietly());
@@ -774,7 +659,7 @@ export class HavenApi {
     );
   }
 
-  // Skills / Playbooks Manager
+  // Playbooks
   listSkills(): Observable<{ skills: SkillRecord[] }> {
     return this.http.get<{ skills: SkillRecord[] }>(`${this.baseUrl}/skills`);
   }
@@ -786,7 +671,7 @@ export class HavenApi {
     content: string;
     enabled: boolean;
   }): Observable<{ skill: SkillRecord }> {
-    return this.http.post<{ skill: SkillRecord }>(`${this.baseUrl}/skills`, payload);
+    return this.http.post<{ skill: SkillRecord }>(`${this.baseUrl}/skills`, payload, quietly());
   }
 
   updateSkill(
@@ -800,7 +685,7 @@ export class HavenApi {
     return this.http.delete<{ ok: boolean }>(`${this.baseUrl}/skills/${id}`);
   }
 
-  // Traffic & Intercept
+  // Traffic and approvals
   searchTraffic(query: { task_id?: number; host?: string; q?: string }): Observable<{ exchanges: TrafficExchange[] }> {
     const params = Object.fromEntries(Object.entries(query).filter(([, value]) => value));
     return this.http.get<{ exchanges: TrafficExchange[] }>(`${this.baseUrl}/traffic`, { params, ...quietly() });
@@ -836,7 +721,7 @@ export class HavenApi {
     action: string;
     priority: number;
   }): Observable<{ rule: InterceptRule }> {
-    return this.http.post<{ rule: InterceptRule }>(`${this.baseUrl}/intercept/rules`, rule);
+    return this.http.post<{ rule: InterceptRule }>(`${this.baseUrl}/intercept/rules`, rule, quietly());
   }
 
   listPendingApprovals(query: { task_id?: number; all?: boolean }): Observable<{ pending: PendingApproval[] }> {
@@ -853,36 +738,17 @@ export class HavenApi {
     });
   }
 
-  // LLM & Egress & Wire Lab
+  // AI services, speed and HTTP lab
   listLlmProfiles(): Observable<{ profiles: LlmProfile[] }> {
     return this.http.get<{ profiles: LlmProfile[] }>(`${this.baseUrl}/llm/profiles`);
   }
 
-  upsertLlmProfile(payload: {
-    name: string;
-    format: string;
-    base_url: string;
-    model: string;
-    api_key: string;
-    priority: number;
-    is_default: boolean;
-  }): Observable<{ profile: LlmProfile }> {
-    return this.http.post<{ profile: LlmProfile }>(`${this.baseUrl}/llm/profiles`, payload);
+  upsertLlmProfile(payload: LlmProfileInput): Observable<{ profile: LlmProfile }> {
+    return this.http.post<{ profile: LlmProfile }>(`${this.baseUrl}/llm/profiles`, payload, quietly());
   }
 
-  updateLlmProfile(
-    id: number,
-    payload: {
-      name: string;
-      format: string;
-      base_url: string;
-      model: string;
-      api_key: string;
-      priority: number;
-      is_default: boolean;
-    },
-  ): Observable<{ profile: LlmProfile }> {
-    return this.http.put<{ profile: LlmProfile }>(`${this.baseUrl}/llm/profiles/${id}`, payload);
+  updateLlmProfile(id: number, payload: LlmProfileInput): Observable<{ profile: LlmProfile }> {
+    return this.http.put<{ profile: LlmProfile }>(`${this.baseUrl}/llm/profiles/${id}`, payload, quietly());
   }
 
   deleteLlmProfile(id: number): Observable<{ ok: boolean; deleted_id: number }> {
@@ -895,6 +761,7 @@ export class HavenApi {
     return this.http.post<{ ok: boolean; reply: string }>(
       `${this.baseUrl}/llm/profiles/${id}/test`,
       {},
+      quietly(),
     );
   }
 
@@ -904,15 +771,15 @@ export class HavenApi {
     api_key: string;
     profile_name?: string;
   }): Observable<{ models: string[] }> {
-    return this.http.post<{ models: string[] }>(`${this.baseUrl}/llm/models`, payload);
+    return this.http.post<{ models: string[] }>(`${this.baseUrl}/llm/models`, payload, quietly());
   }
 
   getEgressProfile(): Observable<{
-    profile: { name: string; rps: number; burst: number };
+    profile: { name: string; user_agent?: string | null };
     stats: { host: string; sent: number }[];
   }> {
     return this.http.get<{
-      profile: { name: string; rps: number; burst: number };
+      profile: { name: string; user_agent?: string | null };
       stats: { host: string; sent: number }[];
     }>(`${this.baseUrl}/egress/profile`);
   }
@@ -927,8 +794,8 @@ export class HavenApi {
     headers: { name: string; value: string }[];
     body: string;
     raw_wire?: string;
-  }): Observable<unknown> {
-    return this.http.post(`${this.baseUrl}/wire/raw`, payload);
+  }): Observable<{ result: RawHttpResult }> {
+    return this.http.post<{ result: RawHttpResult }>(`${this.baseUrl}/wire/raw`, payload, quietly());
   }
 
   runRaceHttp(payload: {
@@ -939,11 +806,8 @@ export class HavenApi {
       body: string;
     };
     count: number;
-  }): Observable<unknown> {
-    return this.http.post(`${this.baseUrl}/wire/race`, payload);
+  }): Observable<{ result: RaceResult }> {
+    return this.http.post<{ result: RaceResult }>(`${this.baseUrl}/wire/race`, payload, quietly());
   }
 
-  eventsUrl(): string {
-    return `${this.baseUrl}/events`;
-  }
 }
