@@ -161,7 +161,7 @@ describe('FindingCard', () => {
   });
 
   it('names the other findings a fix closes, and why', () => {
-    patches = [patch({ shared_with: [5, 9], finding_id: 4 })];
+    patches = [patch({ shared_with: [4, 9], finding_id: 4 })];
     const { text } = open({ fix: fixJob({ note: 'Kueri yang sama dipakai di dua halaman.' }) });
     expect(text()).toContain('Perbaikan ini juga menutup temuan #4, #9.');
     expect(text()).toContain('Kueri yang sama dipakai di dua halaman.');

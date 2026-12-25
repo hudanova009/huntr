@@ -56,11 +56,7 @@ export class FindingCard {
   protected readonly inCode = computed(() => IN_CODE.includes(this.patch()?.status ?? ''));
   protected readonly testing = computed(() => this.inCode() && this.patch()?.retest_state === 'running');
   /** The other findings this fix closes, as "#4, #9". */
-  protected readonly alsoCloses = computed(() => {
-    const p = this.patch();
-    const all = p ? [p.finding_id, ...p.shared_with] : [];
-    return all.filter((id) => id !== this.id()).map((id) => `#${id}`).join(', ');
-  });
+  protected readonly alsoCloses = computed(() => (this.patch()?.shared_with ?? []).map((id) => `#${id}`).join(', '));
   protected readonly waiting = computed(() => ['proposed', 'rolled_back'].includes(this.patch()?.status ?? ''));
   protected readonly shortProof = computed(() => this.finding().poc.split('\n').length <= PROOF_LINES);
 
