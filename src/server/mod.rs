@@ -252,8 +252,8 @@ async fn get_task(
     let constraints = st.db.list_constraints(id)?;
     let coverage = st.db.coverage_summary(id)?;
     let progress = st.db.compute_task_progress(id)?;
-    let credentials = st.db.list_task_credentials(id)?;
-    let ssh_target = st.db.get_ssh_target(id)?;
+    let credentials = st.db.list_credentials_for_task(id)?;
+    let ssh_target = st.db.get_website_ssh(st.db.website_id_of_task(id)?)?;
     let verifications = st.db.list_finding_verifications(id)?;
     let (tokens, turns, cost_micros) = st.db.task_usage_totals(id)?;
     Ok(Json(json!({
@@ -909,7 +909,7 @@ async fn list_task_credentials(
     State(st): State<AppState>,
     AxumPath(id): AxumPath<i64>,
 ) -> Result<Json<Value>, ApiError> {
-    let creds = st.db.list_task_credentials(id)?;
+    let creds = st.db.list_credentials_for_task(id)?;
     Ok(Json(json!({ "credentials": creds })))
 }
 
@@ -935,8 +935,8 @@ async fn create_task_credential(
     AxumPath(id): AxumPath<i64>,
     Json(req): Json<CreateCredReq>,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
-    let cred = st.db.upsert_task_credential(
-        id,
+    let cred = st.db.add_website_credential(
+        st.db.website_id_of_task(id)?,
         &req.role_label,
         &req.username,
         &req.password,
@@ -952,7 +952,7 @@ async fn delete_task_credential(
     State(st): State<AppState>,
     AxumPath(id): AxumPath<i64>,
 ) -> Result<Json<Value>, ApiError> {
-    let deleted = st.db.delete_task_credential(id)?;
+    let deleted = st.db.delete_credential(id)?;
     if !deleted {
         return Err(ApiError::not_found("credential not found"));
     }
@@ -1066,7 +1066,7 @@ async fn get_task_ssh(
     State(st): State<AppState>,
     AxumPath(id): AxumPath<i64>,
 ) -> Result<Json<Value>, ApiError> {
-    let cfg = st.db.get_ssh_target(id)?;
+    let cfg = st.db.get_website_ssh(st.db.website_id_of_task(id)?)?;
     Ok(Json(json!({ "ssh": cfg })))
 }
 
@@ -1098,8 +1098,8 @@ async fn upsert_task_ssh(
     AxumPath(id): AxumPath<i64>,
     Json(req): Json<UpsertSshReq>,
 ) -> Result<Json<Value>, ApiError> {
-    let cfg = st.db.upsert_ssh_target(
-        id,
+    let cfg = st.db.upsert_website_ssh(
+        st.db.website_id_of_task(id)?,
         &req.host,
         req.port,
         &req.username,
@@ -1115,7 +1115,7 @@ async fn delete_task_ssh(
     State(st): State<AppState>,
     AxumPath(id): AxumPath<i64>,
 ) -> Result<Json<Value>, ApiError> {
-    let _ = st.db.delete_ssh_target(id)?;
+    let _ = st.db.delete_website_ssh(st.db.website_id_of_task(id)?)?;
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -1125,7 +1125,7 @@ async fn test_task_ssh(
 ) -> Result<Json<Value>, ApiError> {
     let cfg = st
         .db
-        .get_ssh_target(id)?
+        .get_website_ssh(st.db.website_id_of_task(id)?)?
         .ok_or_else(|| ApiError::not_found("SSH config not set for this task"))?;
     let info = ssh::test_connection(&cfg).await?;
     Ok(Json(json!({ "ok": true, "message": info })))
@@ -1135,7 +1135,7 @@ async fn get_task_local_code(
     State(st): State<AppState>,
     AxumPath(id): AxumPath<i64>,
 ) -> Result<Json<Value>, ApiError> {
-    let cfg = st.db.get_local_code_target(id)?;
+    let cfg = st.db.get_website_local_code(st.db.website_id_of_task(id)?)?;
     Ok(Json(json!({ "local_code": cfg })))
 }
 
@@ -1169,7 +1169,7 @@ async fn upsert_task_local_code(
     crate::localfs::validate_root(&req.app_root_path)?;
     let cfg = st
         .db
-        .upsert_local_code_target(id, &req.app_root_path, req.auto_git_branch)?;
+        .upsert_website_local_code(st.db.website_id_of_task(id)?, &req.app_root_path, req.auto_git_branch)?;
     Ok(Json(json!({ "local_code": cfg })))
 }
 
@@ -1177,7 +1177,7 @@ async fn delete_task_local_code(
     State(st): State<AppState>,
     AxumPath(id): AxumPath<i64>,
 ) -> Result<Json<Value>, ApiError> {
-    let _ = st.db.delete_local_code_target(id)?;
+    let _ = st.db.delete_website_local_code(st.db.website_id_of_task(id)?)?;
     Ok(Json(json!({ "ok": true })))
 }
 

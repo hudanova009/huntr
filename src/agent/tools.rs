@@ -571,7 +571,7 @@ pub async fn execute_tool(ctx: &ToolContext, name: &str, args: &Value) -> Result
             Ok(found.content)
         }
         "list_task_credentials" => {
-            let creds = ctx.db.list_task_credentials(ctx.exploration_id)?;
+            let creds = ctx.db.list_credentials_for_task(ctx.exploration_id)?;
             let safe: Vec<Value> = creds
                 .into_iter()
                 .map(|c| {
@@ -596,7 +596,7 @@ pub async fn execute_tool(ctx: &ToolContext, name: &str, args: &Value) -> Result
                 .ok_or_else(|| anyhow!("missing 'credential_id'"))?;
             let cred = ctx
                 .db
-                .get_task_credential(cred_id)?
+                .credential_for_task(ctx.exploration_id, cred_id)?
                 .ok_or_else(|| anyhow!("credential #{} not found", cred_id))?;
             let url = args
                 .get("login_url")
@@ -726,7 +726,7 @@ pub async fn execute_tool(ctx: &ToolContext, name: &str, args: &Value) -> Result
             let (val, is_secret) = if let Some(cid) = args.get("credential_id").and_then(|v| v.as_i64()) {
                 let cred = ctx
                     .db
-                    .get_task_credential(cid)?
+                    .credential_for_task(ctx.exploration_id, cid)?
                     .ok_or_else(|| anyhow!("credential #{} not found", cid))?;
                 let field = args.get("field").and_then(|v| v.as_str()).unwrap_or("username");
                 if field == "password" {
@@ -1362,7 +1362,7 @@ pub async fn run_identity_diff_for_task(
     method: &str,
     body: &str,
 ) -> Result<Value> {
-    let creds = db.list_task_credentials(exploration_id)?;
+    let creds = db.list_credentials_for_task(exploration_id)?;
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(20))
         .redirect(reqwest::redirect::Policy::none())

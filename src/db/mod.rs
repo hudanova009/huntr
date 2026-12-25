@@ -1,3 +1,6 @@
+mod migrate;
+mod websites;
+
 use crate::crypto::SecretBox;
 use anyhow::{anyhow, Context, Result};
 use chrono::Utc;
@@ -52,6 +55,19 @@ CREATE TABLE IF NOT EXISTS assets (
 CREATE INDEX IF NOT EXISTS idx_assets_type ON assets(type);
 CREATE INDEX IF NOT EXISTS idx_assets_company ON assets(company_id);
 
+CREATE TABLE IF NOT EXISTS websites (
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    name             TEXT NOT NULL,
+    url              TEXT NOT NULL DEFAULT '',
+    url_key          TEXT NOT NULL UNIQUE,
+    extra_scope      TEXT NOT NULL DEFAULT '[]',
+    screenshot       BLOB,
+    screenshot_at    TEXT,
+    screenshot_error TEXT NOT NULL DEFAULT '',
+    created_at       TEXT NOT NULL,
+    updated_at       TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS explorations (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     title       TEXT NOT NULL,
@@ -66,6 +82,8 @@ CREATE TABLE IF NOT EXISTS explorations (
     verification_status  TEXT NOT NULL DEFAULT 'pending',
     verification_summary TEXT NOT NULL DEFAULT '',
     verified_at TEXT,
+    website_id  INTEGER REFERENCES websites(id) ON DELETE CASCADE,
+    scan_type   TEXT NOT NULL DEFAULT 'custom',
     created_at  TEXT NOT NULL,
     updated_at  TEXT NOT NULL
 );
@@ -293,9 +311,9 @@ CREATE TABLE IF NOT EXISTS skills (
     updated_at TEXT NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS task_credentials (
+CREATE TABLE IF NOT EXISTS website_credentials (
     id             INTEGER PRIMARY KEY AUTOINCREMENT,
-    exploration_id INTEGER NOT NULL REFERENCES explorations(id) ON DELETE CASCADE,
+    website_id     INTEGER NOT NULL REFERENCES websites(id) ON DELETE CASCADE,
     role_label     TEXT NOT NULL,
     username       TEXT NOT NULL DEFAULT '',
     password       TEXT NOT NULL DEFAULT '',
@@ -306,10 +324,10 @@ CREATE TABLE IF NOT EXISTS task_credentials (
     created_at     TEXT NOT NULL,
     updated_at     TEXT NOT NULL
 );
-CREATE INDEX IF NOT EXISTS idx_task_creds_exp ON task_credentials(exploration_id);
+CREATE INDEX IF NOT EXISTS idx_website_creds ON website_credentials(website_id);
 
-CREATE TABLE IF NOT EXISTS task_ssh_targets (
-    exploration_id  INTEGER PRIMARY KEY REFERENCES explorations(id) ON DELETE CASCADE,
+CREATE TABLE IF NOT EXISTS website_ssh_targets (
+    website_id      INTEGER PRIMARY KEY REFERENCES websites(id) ON DELETE CASCADE,
     host            TEXT NOT NULL,
     port            INTEGER NOT NULL DEFAULT 22,
     username        TEXT NOT NULL,
@@ -320,13 +338,16 @@ CREATE TABLE IF NOT EXISTS task_ssh_targets (
     updated_at      TEXT NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS local_code_target (
-    exploration_id  INTEGER PRIMARY KEY REFERENCES explorations(id) ON DELETE CASCADE,
+CREATE TABLE IF NOT EXISTS website_local_code (
+    website_id      INTEGER PRIMARY KEY REFERENCES websites(id) ON DELETE CASCADE,
     app_root_path   TEXT NOT NULL,
     auto_git_branch INTEGER NOT NULL DEFAULT 0,
     created_at      TEXT NOT NULL
 );
+"#;
 
+/// Kept separate because the v1 migration rebuilds this table with the same definition.
+const FINDING_PATCHES_SQL: &str = r#"
 CREATE TABLE IF NOT EXISTS finding_patches (
     id             INTEGER PRIMARY KEY AUTOINCREMENT,
     finding_id     INTEGER NOT NULL REFERENCES findings(id) ON DELETE CASCADE,
@@ -336,7 +357,9 @@ CREATE TABLE IF NOT EXISTS finding_patches (
     original_code  TEXT NOT NULL,
     patched_code   TEXT NOT NULL,
     unified_diff   TEXT NOT NULL,
-    status         TEXT NOT NULL DEFAULT 'proposed' CHECK (status IN ('proposed','applied','rolled_back','verified_fixed')),
+    search_block   TEXT NOT NULL DEFAULT '',
+    replace_block  TEXT NOT NULL DEFAULT '',
+    status         TEXT NOT NULL DEFAULT 'proposed' CHECK (status IN ('proposed','applied','rejected','rolled_back','verified_fixed')),
     backup_path    TEXT NOT NULL DEFAULT '',
     retest_result  TEXT NOT NULL DEFAULT '',
     created_at     TEXT NOT NULL,
@@ -385,6 +408,8 @@ pub struct TaskRecord {
     pub goal: String,
     pub status: String,
     pub company_id: Option<i64>,
+    pub website_id: i64,
+    pub scan_type: String,
     pub target_gate: bool,
     pub turbo_mode: bool,
     pub llm_rotate: bool,
@@ -602,7 +627,7 @@ pub struct SkillRecord {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TaskCredentialRecord {
     pub id: i64,
-    pub exploration_id: i64,
+    pub website_id: i64,
     pub role_label: String,
     pub username: String,
     #[serde(skip_serializing)]
@@ -621,7 +646,7 @@ pub struct TaskCredentialRecord {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SshTargetRecord {
-    pub exploration_id: i64,
+    pub website_id: i64,
     pub host: String,
     pub port: i32,
     pub username: String,
@@ -636,7 +661,7 @@ pub struct SshTargetRecord {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LocalCodeTarget {
-    pub exploration_id: i64,
+    pub website_id: i64,
     pub app_root_path: String,
     pub auto_git_branch: bool,
     pub created_at: String,
@@ -678,25 +703,21 @@ impl Database {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
+        migrate::backup_before_migration(path)?;
         let conn = Connection::open(path)
             .with_context(|| format!("failed to open sqlite db at {}", path.display()))?;
-        conn.execute_batch(SCHEMA_SQL)?;
-        Self::run_migrations(&conn);
-        // Self-heal any URL scope entries accidentally stored as cidr
-        let _ = conn.execute(
-            "UPDATE task_scope SET kind='url' WHERE kind='cidr' AND (value LIKE 'http://%' OR value LIKE 'https://%')",
-            [],
-        );
-        Ok(Self {
-            conn: Arc::new(Mutex::new(conn)),
-            secrets,
-        })
+        Self::init(conn, secrets)
     }
 
     pub fn open_in_memory(secrets: SecretBox) -> Result<Self> {
-        let conn = Connection::open_in_memory()?;
+        Self::init(Connection::open_in_memory()?, secrets)
+    }
+
+    fn init(mut conn: Connection, secrets: SecretBox) -> Result<Self> {
         conn.execute_batch(SCHEMA_SQL)?;
+        conn.execute_batch(FINDING_PATCHES_SQL)?;
         Self::run_migrations(&conn);
+        migrate::migrate(&mut conn)?;
         // Self-heal any URL scope entries accidentally stored as cidr
         let _ = conn.execute(
             "UPDATE task_scope SET kind='url' WHERE kind='cidr' AND (value LIKE 'http://%' OR value LIKE 'https://%')",
@@ -762,52 +783,24 @@ impl Database {
         turbo_mode: bool,
         llm_rotate: bool,
     ) -> Result<TaskRecord> {
-        let now = Utc::now().to_rfc3339();
-        let conn = self.conn.lock().unwrap();
-        conn.execute(
-            "INSERT INTO explorations(title, description, goal, status, target_gate, turbo_mode, llm_rotate, created_at, updated_at)
-             VALUES (?1, ?2, ?3, 'open', ?4, ?5, ?6, ?7, ?7)",
-            params![
+        self.create_scan_from_scope(
+            &websites::NewScan {
                 title,
                 description,
                 goal,
-                target_gate as i32,
-                turbo_mode as i32,
-                llm_rotate as i32,
-                now
-            ],
-        )?;
-        let id = conn.last_insert_rowid();
-
-        // Seed the `begin` root node of the exploration graph
-        conn.execute(
-            "INSERT INTO exploration_nodes(exploration_id, kind, payload, priority, state, origin, created_at, updated_at)
-             VALUES (?1, 'begin', ?2, 0, 'open', 'system', ?3, ?3)",
-            params![id, json!({"title": title, "goal": goal}).to_string(), now],
-        )?;
-
-        for (kind, value) in scope_targets {
-            let k = kind.trim().to_ascii_lowercase();
-            let v = value.trim();
-            if v.is_empty() {
-                continue;
-            }
-            let _ = conn.execute(
-                "INSERT OR IGNORE INTO task_scope(exploration_id, kind, value, approved, created_at)
-                 VALUES (?1, ?2, ?3, 1, ?4)",
-                params![id, k, v, now],
-            );
-        }
-
-        drop(conn);
-        self.get_task(id)?
-            .ok_or_else(|| anyhow!("newly created task disappeared"))
+                scan_type: "custom",
+                target_gate,
+                turbo_mode,
+                llm_rotate,
+            },
+            scope_targets,
+        )
     }
 
     pub fn get_task(&self, id: i64) -> Result<Option<TaskRecord>> {
         let conn = self.conn.lock().unwrap();
         conn.query_row(
-            "SELECT id, title, description, goal, status, company_id, target_gate, turbo_mode, llm_rotate, round_no, verification_status, verification_summary, verified_at, created_at, updated_at
+            "SELECT id, title, description, goal, status, company_id, target_gate, turbo_mode, llm_rotate, round_no, verification_status, verification_summary, verified_at, created_at, updated_at, website_id, scan_type
              FROM explorations WHERE id=?1",
             params![id],
             |r| {
@@ -827,6 +820,8 @@ impl Database {
                     verified_at: r.get(12)?,
                     created_at: r.get(13)?,
                     updated_at: r.get(14)?,
+                    website_id: r.get(15)?,
+                    scan_type: r.get(16)?,
                 })
             },
         )
@@ -837,7 +832,7 @@ impl Database {
     pub fn list_tasks(&self) -> Result<Vec<TaskRecord>> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
-            "SELECT id, title, description, goal, status, company_id, target_gate, turbo_mode, llm_rotate, round_no, verification_status, verification_summary, verified_at, created_at, updated_at
+            "SELECT id, title, description, goal, status, company_id, target_gate, turbo_mode, llm_rotate, round_no, verification_status, verification_summary, verified_at, created_at, updated_at, website_id, scan_type
              FROM explorations ORDER BY id DESC",
         )?;
         let rows = stmt
@@ -858,6 +853,8 @@ impl Database {
                     verified_at: r.get(12)?,
                     created_at: r.get(13)?,
                     updated_at: r.get(14)?,
+                    website_id: r.get(15)?,
+                    scan_type: r.get(16)?,
                 })
             })?
             .collect::<std::result::Result<Vec<_>, _>>()?;
@@ -2420,316 +2417,6 @@ impl Database {
     }
 
     // -------------------------------------------------------------------------
-    // Task Credentials Vault (AES-256-GCM Encrypted)
-    // -------------------------------------------------------------------------
-    #[allow(clippy::too_many_arguments)]
-    pub fn upsert_task_credential(
-        &self,
-        exploration_id: i64,
-        role_label: &str,
-        username: &str,
-        password: &str,
-        login_url: &str,
-        auth_header: &str,
-        cookies: &str,
-        notes: &str,
-    ) -> Result<TaskCredentialRecord> {
-        let now = Utc::now().to_rfc3339();
-        let enc_pass = self.secrets.seal("task_credentials.password", password)?;
-        let enc_hdr = self.secrets.seal("task_credentials.auth_header", auth_header)?;
-        let enc_ck = self.secrets.seal("task_credentials.cookies", cookies)?;
-        let conn = self.conn.lock().unwrap();
-        conn.execute(
-            "INSERT INTO task_credentials(exploration_id, role_label, username, password, login_url, auth_header, cookies, notes, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9)",
-            params![
-                exploration_id,
-                role_label.trim(),
-                username.trim(),
-                enc_pass,
-                login_url.trim(),
-                enc_hdr,
-                enc_ck,
-                notes.trim(),
-                now
-            ],
-        )?;
-        let id = conn.last_insert_rowid();
-        drop(conn);
-        self.get_task_credential(id)?
-            .ok_or_else(|| anyhow!("credential missing after insert"))
-    }
-
-    pub fn update_credential_session(
-        &self,
-        id: i64,
-        auth_header: Option<&str>,
-        cookies: Option<&str>,
-    ) -> Result<()> {
-        let now = Utc::now().to_rfc3339();
-        let conn = self.conn.lock().unwrap();
-        if let Some(h) = auth_header {
-            let enc = self.secrets.seal("task_credentials.auth_header", h)?;
-            conn.execute(
-                "UPDATE task_credentials SET auth_header=?1, updated_at=?2 WHERE id=?3",
-                params![enc, now, id],
-            )?;
-        }
-        if let Some(c) = cookies {
-            let enc = self.secrets.seal("task_credentials.cookies", c)?;
-            conn.execute(
-                "UPDATE task_credentials SET cookies=?1, updated_at=?2 WHERE id=?3",
-                params![enc, now, id],
-            )?;
-        }
-        Ok(())
-    }
-
-    pub fn get_task_credential(&self, id: i64) -> Result<Option<TaskCredentialRecord>> {
-        let conn = self.conn.lock().unwrap();
-        let row = conn
-            .query_row(
-                "SELECT id, exploration_id, role_label, username, password, login_url, auth_header, cookies, notes, updated_at
-                 FROM task_credentials WHERE id=?1",
-                params![id],
-                |r| {
-                    Ok((
-                        r.get::<_, i64>(0)?,
-                        r.get::<_, i64>(1)?,
-                        r.get::<_, String>(2)?,
-                        r.get::<_, String>(3)?,
-                        r.get::<_, String>(4)?,
-                        r.get::<_, String>(5)?,
-                        r.get::<_, String>(6)?,
-                        r.get::<_, String>(7)?,
-                        r.get::<_, String>(8)?,
-                        r.get::<_, String>(9)?,
-                    ))
-                },
-            )
-            .optional()?;
-        let Some((id, exploration_id, role_label, username, enc_p, login_url, enc_h, enc_c, notes, updated_at)) = row else {
-            return Ok(None);
-        };
-        let password = self.secrets.open("task_credentials.password", &enc_p)?;
-        let auth_header = self.secrets.open("task_credentials.auth_header", &enc_h)?;
-        let cookies = self.secrets.open("task_credentials.cookies", &enc_c)?;
-        Ok(Some(TaskCredentialRecord {
-            id,
-            exploration_id,
-            role_label,
-            username,
-            has_password: !password.is_empty(),
-            password,
-            login_url,
-            has_auth_header: !auth_header.is_empty(),
-            auth_header,
-            has_cookies: !cookies.is_empty(),
-            cookies,
-            notes,
-            updated_at,
-        }))
-    }
-
-    pub fn list_task_credentials(&self, exploration_id: i64) -> Result<Vec<TaskCredentialRecord>> {
-        let conn = self.conn.lock().unwrap();
-        let mut stmt = conn.prepare(
-            "SELECT id, exploration_id, role_label, username, password, login_url, auth_header, cookies, notes, updated_at
-             FROM task_credentials WHERE exploration_id=?1 ORDER BY id ASC",
-        )?;
-        let rows = stmt
-            .query_map(params![exploration_id], |r| {
-                Ok((
-                    r.get::<_, i64>(0)?,
-                    r.get::<_, i64>(1)?,
-                    r.get::<_, String>(2)?,
-                    r.get::<_, String>(3)?,
-                    r.get::<_, String>(4)?,
-                    r.get::<_, String>(5)?,
-                    r.get::<_, String>(6)?,
-                    r.get::<_, String>(7)?,
-                    r.get::<_, String>(8)?,
-                    r.get::<_, String>(9)?,
-                ))
-            })?
-            .collect::<std::result::Result<Vec<_>, _>>()?;
-        let mut out = Vec::with_capacity(rows.len());
-        for (id, exploration_id, role_label, username, enc_p, login_url, enc_h, enc_c, notes, updated_at) in rows {
-            let password = self.secrets.open("task_credentials.password", &enc_p)?;
-            let auth_header = self.secrets.open("task_credentials.auth_header", &enc_h)?;
-            let cookies = self.secrets.open("task_credentials.cookies", &enc_c)?;
-            out.push(TaskCredentialRecord {
-                id,
-                exploration_id,
-                role_label,
-                username,
-                has_password: !password.is_empty(),
-                password,
-                login_url,
-                has_auth_header: !auth_header.is_empty(),
-                auth_header,
-                has_cookies: !cookies.is_empty(),
-                cookies,
-                notes,
-                updated_at,
-            });
-        }
-        Ok(out)
-    }
-
-    pub fn delete_task_credential(&self, id: i64) -> Result<bool> {
-        let conn = self.conn.lock().unwrap();
-        let deleted = conn.execute("DELETE FROM task_credentials WHERE id=?1", params![id])?;
-        Ok(deleted > 0)
-    }
-
-    // -------------------------------------------------------------------------
-    // Remote Dev Server SSH Targets (AES-256-GCM Encrypted)
-    // -------------------------------------------------------------------------
-    #[allow(clippy::too_many_arguments)]
-    pub fn upsert_ssh_target(
-        &self,
-        exploration_id: i64,
-        host: &str,
-        port: i32,
-        username: &str,
-        auth_type: &str,
-        secret: &str,
-        app_root_path: &str,
-        auto_git_branch: bool,
-    ) -> Result<SshTargetRecord> {
-        let now = Utc::now().to_rfc3339();
-        let enc_secret = self.secrets.seal("task_ssh_targets.secret", secret)?;
-        let conn = self.conn.lock().unwrap();
-        conn.execute(
-            "INSERT INTO task_ssh_targets(exploration_id, host, port, username, auth_type, secret, app_root_path, auto_git_branch, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
-             ON CONFLICT(exploration_id) DO UPDATE SET
-               host=excluded.host,
-               port=excluded.port,
-               username=excluded.username,
-               auth_type=excluded.auth_type,
-               secret=CASE WHEN excluded.secret <> '' THEN excluded.secret ELSE task_ssh_targets.secret END,
-               app_root_path=excluded.app_root_path,
-               auto_git_branch=excluded.auto_git_branch,
-               updated_at=excluded.updated_at",
-            params![
-                exploration_id,
-                host.trim(),
-                port,
-                username.trim(),
-                auth_type,
-                enc_secret,
-                app_root_path.trim(),
-                auto_git_branch as i32,
-                now
-            ],
-        )?;
-        drop(conn);
-        self.get_ssh_target(exploration_id)?
-            .ok_or_else(|| anyhow!("ssh target missing after upsert"))
-    }
-
-    pub fn get_ssh_target(&self, exploration_id: i64) -> Result<Option<SshTargetRecord>> {
-        let conn = self.conn.lock().unwrap();
-        let row = conn
-            .query_row(
-                "SELECT exploration_id, host, port, username, auth_type, secret, app_root_path, auto_git_branch, updated_at
-                 FROM task_ssh_targets WHERE exploration_id=?1",
-                params![exploration_id],
-                |r| {
-                    Ok((
-                        r.get::<_, i64>(0)?,
-                        r.get::<_, String>(1)?,
-                        r.get::<_, i32>(2)?,
-                        r.get::<_, String>(3)?,
-                        r.get::<_, String>(4)?,
-                        r.get::<_, String>(5)?,
-                        r.get::<_, String>(6)?,
-                        r.get::<_, i32>(7)? != 0,
-                        r.get::<_, String>(8)?,
-                    ))
-                },
-            )
-            .optional()?;
-        let Some((exploration_id, host, port, username, auth_type, enc_secret, app_root_path, auto_git_branch, updated_at)) = row else {
-            return Ok(None);
-        };
-        let secret = self.secrets.open("task_ssh_targets.secret", &enc_secret)?;
-        Ok(Some(SshTargetRecord {
-            exploration_id,
-            host,
-            port,
-            username,
-            auth_type,
-            has_secret: !secret.is_empty(),
-            secret,
-            app_root_path,
-            auto_git_branch,
-            updated_at,
-        }))
-    }
-
-    pub fn delete_ssh_target(&self, exploration_id: i64) -> Result<bool> {
-        let conn = self.conn.lock().unwrap();
-        let deleted = conn.execute(
-            "DELETE FROM task_ssh_targets WHERE exploration_id=?1",
-            params![exploration_id],
-        )?;
-        Ok(deleted > 0)
-    }
-
-    pub fn upsert_local_code_target(
-        &self,
-        exploration_id: i64,
-        app_root_path: &str,
-        auto_git_branch: bool,
-    ) -> Result<LocalCodeTarget> {
-        let now = Utc::now().to_rfc3339();
-        let conn = self.conn.lock().unwrap();
-        conn.execute(
-            "INSERT INTO local_code_target(exploration_id, app_root_path, auto_git_branch, created_at)
-             VALUES (?1, ?2, ?3, ?4)
-             ON CONFLICT(exploration_id) DO UPDATE SET
-               app_root_path=excluded.app_root_path,
-               auto_git_branch=excluded.auto_git_branch",
-            params![exploration_id, app_root_path.trim(), auto_git_branch as i32, now],
-        )?;
-        drop(conn);
-        self.get_local_code_target(exploration_id)?
-            .ok_or_else(|| anyhow!("local code target missing after upsert"))
-    }
-
-    pub fn get_local_code_target(&self, exploration_id: i64) -> Result<Option<LocalCodeTarget>> {
-        let conn = self.conn.lock().unwrap();
-        let row = conn
-            .query_row(
-                "SELECT exploration_id, app_root_path, auto_git_branch, created_at
-                 FROM local_code_target WHERE exploration_id=?1",
-                params![exploration_id],
-                |r| {
-                    Ok(LocalCodeTarget {
-                        exploration_id: r.get(0)?,
-                        app_root_path: r.get(1)?,
-                        auto_git_branch: r.get::<_, i32>(2)? != 0,
-                        created_at: r.get(3)?,
-                    })
-                },
-            )
-            .optional()?;
-        Ok(row)
-    }
-
-    pub fn delete_local_code_target(&self, exploration_id: i64) -> Result<bool> {
-        let conn = self.conn.lock().unwrap();
-        let deleted = conn.execute(
-            "DELETE FROM local_code_target WHERE exploration_id=?1",
-            params![exploration_id],
-        )?;
-        Ok(deleted > 0)
-    }
-
-    // -------------------------------------------------------------------------
     // Finding Patches (GitLab-style Code Remediation & Auto-Retest)
     // -------------------------------------------------------------------------
     #[allow(clippy::too_many_arguments)]
@@ -2971,30 +2658,6 @@ fn mask_api_key(key: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn test_local_code_target_crud() {
-        let db = Database::open_in_memory(SecretBox::from_bytes([7u8; 32])).unwrap();
-        let task = db
-            .create_task(
-                "Local App",
-                "scope",
-                "goal",
-                &[("domain".into(), "example.com".into())],
-                true,
-                false,
-                false,
-            )
-            .unwrap();
-        let exp = task.id;
-        assert!(db.get_local_code_target(exp).unwrap().is_none());
-        let rec = db.upsert_local_code_target(exp, "D:/PROJECT/app", true).unwrap();
-        assert_eq!(rec.app_root_path, "D:/PROJECT/app");
-        assert!(rec.auto_git_branch);
-        assert!(db.get_local_code_target(exp).unwrap().is_some());
-        assert!(db.delete_local_code_target(exp).unwrap());
-        assert!(db.get_local_code_target(exp).unwrap().is_none());
-    }
 
     #[test]
     fn test_finding_type_defaults_and_functional_bug() {

@@ -33,6 +33,8 @@ export interface TaskProgress {
 
 export interface TaskRecord {
   id: number;
+  website_id: number;
+  scan_type: string;
   title: string;
   description: string;
   goal: string;
@@ -144,7 +146,7 @@ export interface SkillRecord {
 
 export interface TaskCredential {
   id: number;
-  exploration_id: number;
+  website_id: number;
   role_label: string;
   username: string;
   has_password: boolean;
@@ -156,7 +158,7 @@ export interface TaskCredential {
 }
 
 export interface SshTargetConfig {
-  exploration_id: number;
+  website_id: number;
   host: string;
   port: number;
   username: string;
@@ -168,7 +170,7 @@ export interface SshTargetConfig {
 }
 
 export interface LocalCodeConfig {
-  exploration_id: number;
+  website_id: number;
   app_root_path: string;
   auto_git_branch: boolean;
   created_at?: string;

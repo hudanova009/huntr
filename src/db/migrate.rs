@@ -1,0 +1,432 @@
+//! Versioned schema migrations (`PRAGMA user_version`). Each upgrade runs in one
+//! transaction after a one-time copy of the database file, so a failure leaves
+//! the operator's data exactly as it was.
+
+use crate::website::address_from_scope;
+use anyhow::{anyhow, Context, Result};
+use rusqlite::{params, Connection, OptionalExtension, OpenFlags};
+use std::path::{Path, PathBuf};
+
+pub(crate) const SCHEMA_VERSION: i64 = 1;
+
+fn user_version(conn: &Connection) -> Result<i64> {
+    Ok(conn.query_row("PRAGMA user_version", [], |r| r.get(0))?)
+}
+
+pub(crate) fn table_exists(conn: &Connection, name: &str) -> Result<bool> {
+    let n: i64 = conn.query_row(
+        "SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?1",
+        params![name],
+        |r| r.get(0),
+    )?;
+    Ok(n > 0)
+}
+
+fn column_exists(conn: &Connection, table: &str, column: &str) -> Result<bool> {
+    let n: i64 = conn.query_row(
+        "SELECT count(*) FROM pragma_table_info(?1) WHERE name=?2",
+        params![table, column],
+        |r| r.get(0),
+    )?;
+    Ok(n > 0)
+}
+
+/// Copy an existing pre-migration database next to the original. Returns the
+/// copy's path, or `None` when there is nothing to migrate.
+pub(crate) fn backup_before_migration(path: &Path) -> Result<Option<PathBuf>> {
+    if !path.exists() {
+        return Ok(None);
+    }
+    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)
+        .with_context(|| format!("gagal membuka database {}", path.display()))?;
+    if user_version(&conn)? >= SCHEMA_VERSION || !table_exists(&conn, "explorations")? {
+        return Ok(None);
+    }
+    let sibling = |suffix: &str| {
+        let mut name = path.as_os_str().to_owned();
+        name.push(suffix);
+        PathBuf::from(name)
+    };
+    let backup = sibling(&format!(".sebelum-v{}.bak", SCHEMA_VERSION));
+    if backup.exists() {
+        return Ok(Some(backup));
+    }
+    // Write under a temporary name so an interrupted copy never passes as a backup.
+    let partial = sibling(".salinan-sementara");
+    if partial.exists() {
+        std::fs::remove_file(&partial)?;
+    }
+    conn.execute("VACUUM INTO ?1", params![partial.to_string_lossy()])
+        .context("gagal membuat salinan database sebelum migrasi")?;
+    std::fs::rename(&partial, &backup)?;
+    tracing::info!("Salinan database sebelum migrasi: {}", backup.display());
+    Ok(Some(backup))
+}
+
+/// Bring the database to `SCHEMA_VERSION`, or change nothing at all.
+pub(crate) fn migrate(conn: &mut Connection) -> Result<()> {
+    let version = user_version(conn)?;
+    if version > SCHEMA_VERSION {
+        return Err(anyhow!(
+            "database dibuat oleh HAVEN yang lebih baru (versi {}); perbarui HAVEN",
+            version
+        ));
+    }
+    if version == SCHEMA_VERSION {
+        return Ok(());
+    }
+    let tx = conn.transaction()?;
+    to_v1(&tx).context("migrasi database gagal; data lama tidak berubah")?;
+    tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+    tx.commit()?;
+    Ok(())
+}
+
+/// v1: scans belong to websites; code source and test accounts move to the
+/// website; patches store the replaced block.
+fn to_v1(conn: &Connection) -> Result<()> {
+    if !column_exists(conn, "explorations", "website_id")? {
+        conn.execute_batch(
+            "ALTER TABLE explorations ADD COLUMN website_id INTEGER REFERENCES websites(id) ON DELETE CASCADE;",
+        )?;
+    }
+    if !column_exists(conn, "explorations", "scan_type")? {
+        conn.execute_batch("ALTER TABLE explorations ADD COLUMN scan_type TEXT NOT NULL DEFAULT 'custom';")?;
+    }
+    conn.execute_batch(
+        "CREATE INDEX IF NOT EXISTS idx_explorations_website ON explorations(website_id, id DESC);",
+    )?;
+
+    link_scans_to_websites(conn)?;
+    move_config_to_websites(conn)?;
+    rebuild_finding_patches(conn)
+}
+
+fn link_scans_to_websites(conn: &Connection) -> Result<()> {
+    let scans: Vec<(i64, String, String)> = conn
+        .prepare("SELECT id, title, created_at FROM explorations WHERE website_id IS NULL ORDER BY id")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<std::result::Result<_, _>>()?;
+    for (scan_id, title, created_at) in scans {
+        let scope: Vec<(String, String)> = conn
+            .prepare("SELECT kind, value FROM task_scope WHERE exploration_id=?1 ORDER BY id")?
+            .query_map(params![scan_id], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<std::result::Result<_, _>>()?;
+        let (name, url, key) = match address_from_scope(&scope) {
+            Some(a) => (a.label, a.url, a.key),
+            None => (title, String::new(), format!("legacy:{}", scan_id)),
+        };
+        let existing: Option<i64> = conn
+            .query_row("SELECT id FROM websites WHERE url_key=?1", params![key], |r| r.get(0))
+            .optional()?;
+        let website_id = match existing {
+            Some(id) => id,
+            None => {
+                conn.execute(
+                    "INSERT INTO websites(name, url, url_key, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?4)",
+                    params![name, url, key, created_at],
+                )?;
+                conn.last_insert_rowid()
+            }
+        };
+        conn.execute(
+            "UPDATE explorations SET website_id=?1 WHERE id=?2",
+            params![website_id, scan_id],
+        )?;
+    }
+    Ok(())
+}
+
+fn move_config_to_websites(conn: &Connection) -> Result<()> {
+    // One code source per website: the one configured on its newest scan wins.
+    if table_exists(conn, "task_ssh_targets")? {
+        conn.execute_batch(
+            "INSERT INTO website_ssh_targets(website_id, host, port, username, auth_type, secret, app_root_path, auto_git_branch, updated_at)
+             SELECT e.website_id, t.host, t.port, t.username, t.auth_type, t.secret, t.app_root_path, t.auto_git_branch, t.updated_at
+             FROM task_ssh_targets t JOIN explorations e ON e.id = t.exploration_id
+             WHERE t.exploration_id = (
+                SELECT MAX(t2.exploration_id) FROM task_ssh_targets t2
+                JOIN explorations e2 ON e2.id = t2.exploration_id WHERE e2.website_id = e.website_id);
+             DROP TABLE task_ssh_targets;",
+        )?;
+    }
+    if table_exists(conn, "local_code_target")? {
+        conn.execute_batch(
+            "INSERT INTO website_local_code(website_id, app_root_path, auto_git_branch, created_at)
+             SELECT e.website_id, t.app_root_path, t.auto_git_branch, t.created_at
+             FROM local_code_target t JOIN explorations e ON e.id = t.exploration_id
+             WHERE t.exploration_id = (
+                SELECT MAX(t2.exploration_id) FROM local_code_target t2
+                JOIN explorations e2 ON e2.id = t2.exploration_id WHERE e2.website_id = e.website_id);
+             DROP TABLE local_code_target;",
+        )?;
+    }
+    // Same role and username is the same account; the newest entry wins.
+    if table_exists(conn, "task_credentials")? {
+        conn.execute_batch(
+            "INSERT INTO website_credentials(id, website_id, role_label, username, password, login_url, auth_header, cookies, notes, created_at, updated_at)
+             SELECT c.id, e.website_id, c.role_label, c.username, c.password, c.login_url, c.auth_header, c.cookies, c.notes, c.created_at, c.updated_at
+             FROM task_credentials c JOIN explorations e ON e.id = c.exploration_id
+             WHERE c.id = (
+                SELECT MAX(c2.id) FROM task_credentials c2
+                JOIN explorations e2 ON e2.id = c2.exploration_id
+                WHERE e2.website_id = e.website_id
+                  AND lower(trim(c2.role_label)) = lower(trim(c.role_label))
+                  AND lower(trim(c2.username)) = lower(trim(c.username)));
+             DROP TABLE task_credentials;",
+        )?;
+    }
+    Ok(())
+}
+
+/// The status list is a CHECK constraint, so the table has to be rebuilt.
+fn rebuild_finding_patches(conn: &Connection) -> Result<()> {
+    if column_exists(conn, "finding_patches", "search_block")? {
+        return Ok(());
+    }
+    conn.execute_batch("ALTER TABLE finding_patches RENAME TO finding_patches_v0;")?;
+    conn.execute_batch(super::FINDING_PATCHES_SQL)?;
+    conn.execute_batch(
+        "INSERT INTO finding_patches(id, finding_id, exploration_id, file_path, root_cause, original_code, patched_code,
+            unified_diff, search_block, replace_block, status, backup_path, retest_result, created_at, updated_at)
+         SELECT id, finding_id, exploration_id, file_path, root_cause, original_code, patched_code,
+            unified_diff, original_code, patched_code, status, backup_path, retest_result, created_at, updated_at
+         FROM finding_patches_v0;
+         DROP TABLE finding_patches_v0;
+         CREATE INDEX IF NOT EXISTS idx_finding_patches_finding ON finding_patches(finding_id);",
+    )?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::crypto::SecretBox;
+    use crate::db::Database;
+
+    /// Tables as they were before websites existed.
+    const LEGACY_SQL: &str = r#"
+CREATE TABLE companies (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, nkey TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL);
+CREATE TABLE explorations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', goal TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','running','paused','achieved','failed','cancelled')),
+    company_id INTEGER REFERENCES companies(id) ON DELETE SET NULL,
+    target_gate INTEGER NOT NULL DEFAULT 1, turbo_mode INTEGER NOT NULL DEFAULT 0, llm_rotate INTEGER NOT NULL DEFAULT 0,
+    round_no INTEGER NOT NULL DEFAULT 0, verification_status TEXT NOT NULL DEFAULT 'pending',
+    verification_summary TEXT NOT NULL DEFAULT '', verified_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE TABLE exploration_nodes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, exploration_id INTEGER NOT NULL REFERENCES explorations(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL, payload TEXT NOT NULL DEFAULT '{}', priority INTEGER NOT NULL DEFAULT 0, state TEXT NOT NULL DEFAULT 'open',
+    origin TEXT, owner TEXT, blocked_reason TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, completed_at TEXT);
+CREATE TABLE task_scope (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, exploration_id INTEGER NOT NULL REFERENCES explorations(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK (kind IN ('domain','ip','cidr','url')), value TEXT NOT NULL,
+    approved INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, UNIQUE(exploration_id, kind, value));
+CREATE TABLE findings (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, exploration_id INTEGER NOT NULL REFERENCES explorations(id) ON DELETE CASCADE,
+    node_id INTEGER REFERENCES exploration_nodes(id) ON DELETE SET NULL, name TEXT NOT NULL, vuln_class TEXT NOT NULL DEFAULT '',
+    severity TEXT NOT NULL DEFAULT 'Medium', confidence TEXT NOT NULL DEFAULT 'high', proof_basis TEXT NOT NULL DEFAULT 'executed-live',
+    status TEXT NOT NULL DEFAULT 'open', verification_status TEXT NOT NULL DEFAULT 'unverified', summary TEXT NOT NULL DEFAULT '',
+    poc TEXT NOT NULL DEFAULT '', measured_impact TEXT NOT NULL DEFAULT '', remediation TEXT NOT NULL DEFAULT '',
+    report_md TEXT NOT NULL DEFAULT '', finding_type TEXT NOT NULL DEFAULT 'keamanan', created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE TABLE task_credentials (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, exploration_id INTEGER NOT NULL REFERENCES explorations(id) ON DELETE CASCADE,
+    role_label TEXT NOT NULL, username TEXT NOT NULL DEFAULT '', password TEXT NOT NULL DEFAULT '', login_url TEXT NOT NULL DEFAULT '',
+    auth_header TEXT NOT NULL DEFAULT '', cookies TEXT NOT NULL DEFAULT '', notes TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE TABLE task_ssh_targets (
+    exploration_id INTEGER PRIMARY KEY REFERENCES explorations(id) ON DELETE CASCADE, host TEXT NOT NULL, port INTEGER NOT NULL DEFAULT 22,
+    username TEXT NOT NULL, auth_type TEXT NOT NULL DEFAULT 'password', secret TEXT NOT NULL DEFAULT '', app_root_path TEXT NOT NULL,
+    auto_git_branch INTEGER NOT NULL DEFAULT 1, updated_at TEXT NOT NULL);
+CREATE TABLE local_code_target (
+    exploration_id INTEGER PRIMARY KEY REFERENCES explorations(id) ON DELETE CASCADE, app_root_path TEXT NOT NULL,
+    auto_git_branch INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL);
+CREATE TABLE finding_patches (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, finding_id INTEGER NOT NULL REFERENCES findings(id) ON DELETE CASCADE,
+    exploration_id INTEGER NOT NULL REFERENCES explorations(id) ON DELETE CASCADE, file_path TEXT NOT NULL,
+    root_cause TEXT NOT NULL DEFAULT '', original_code TEXT NOT NULL, patched_code TEXT NOT NULL, unified_diff TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'proposed' CHECK (status IN ('proposed','applied','rolled_back','verified_fixed')),
+    backup_path TEXT NOT NULL DEFAULT '', retest_result TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+"#;
+
+    fn secrets() -> SecretBox {
+        SecretBox::from_bytes([3u8; 32])
+    }
+
+    fn legacy_db(path: &Path) {
+        let conn = Connection::open(path).unwrap();
+        conn.execute_batch(LEGACY_SQL).unwrap();
+        for (id, title) in [(1, "Lama"), (2, "Scan 1"), (3, "Scan 2"), (4, "Tanpa alamat")] {
+            conn.execute(
+                "INSERT INTO explorations(id,title,goal,created_at,updated_at) VALUES (?1,?2,'g','t','t')",
+                params![id, title],
+            )
+            .unwrap();
+        }
+        for (exp, kind, value) in [
+            (1, "url", "http://127.0.0.1:4350/"),
+            (2, "ip", "127.0.0.1"),
+            (2, "url", "http://127.0.0.1:3000"),
+            (3, "url", "http://127.0.0.1:3000"),
+        ] {
+            conn.execute(
+                "INSERT INTO task_scope(exploration_id,kind,value,created_at) VALUES (?1,?2,?3,'t')",
+                params![exp, kind, value],
+            )
+            .unwrap();
+        }
+        for (exp, root) in [(2, "D:/lama"), (3, "D:/baru")] {
+            conn.execute(
+                "INSERT INTO local_code_target(exploration_id,app_root_path,created_at) VALUES (?1,?2,'t')",
+                params![exp, root],
+            )
+            .unwrap();
+        }
+        let ssh_secret = secrets().seal("task_ssh_targets.secret", "rahasia-ssh").unwrap();
+        conn.execute(
+            "INSERT INTO task_ssh_targets(exploration_id,host,username,secret,app_root_path,updated_at) VALUES (2,'h','u',?1,'/srv/app','t')",
+            params![ssh_secret],
+        )
+        .unwrap();
+        for (exp, role, user, pass) in [
+            (2, "Admin", "a", "lama"),
+            (2, "Warga", "w", "w1"),
+            (3, "admin", "a", "baru"),
+        ] {
+            let enc = secrets().seal("task_credentials.password", pass).unwrap();
+            conn.execute(
+                "INSERT INTO task_credentials(exploration_id,role_label,username,password,created_at,updated_at) VALUES (?1,?2,?3,?4,'t','t')",
+                params![exp, role, user, enc],
+            )
+            .unwrap();
+        }
+        conn.execute(
+            "INSERT INTO findings(id,exploration_id,name,created_at,updated_at) VALUES (1,3,'SQLi','t','t')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO finding_patches(finding_id,exploration_id,file_path,original_code,patched_code,unified_diff,status,backup_path,created_at,updated_at)
+             VALUES (1,3,'a.js','lama','baru','d','applied','a.js.haven.bak','t','t')",
+            [],
+        )
+        .unwrap();
+    }
+
+    fn one<T: rusqlite::types::FromSql>(conn: &Connection, sql: &str) -> T {
+        conn.query_row(sql, [], |r| r.get(0)).unwrap()
+    }
+
+    fn strings(conn: &Connection, sql: &str) -> Vec<String> {
+        conn.prepare(sql)
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn groups_legacy_scans_and_keeps_newest_config() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("haven.db");
+        legacy_db(&path);
+        drop(Database::open(&path, secrets()).unwrap());
+
+        let conn = Connection::open(&path).unwrap();
+        assert_eq!(
+            strings(
+                &conn,
+                "SELECT w.url_key FROM explorations e JOIN websites w ON w.id=e.website_id ORDER BY e.id"
+            ),
+            vec!["http://127.0.0.1:4350", "http://127.0.0.1:3000", "http://127.0.0.1:3000", "legacy:4"]
+        );
+        assert_eq!(one::<i64>(&conn, "SELECT count(*) FROM websites"), 3);
+        assert_eq!(one::<String>(&conn, "SELECT url FROM websites WHERE url_key='legacy:4'"), "");
+        assert_eq!(one::<String>(&conn, "SELECT name FROM websites WHERE url_key='legacy:4'"), "Tanpa alamat");
+        assert_eq!(strings(&conn, "SELECT app_root_path FROM website_local_code"), vec!["D:/baru"]);
+        assert_eq!(strings(&conn, "SELECT app_root_path FROM website_ssh_targets"), vec!["/srv/app"]);
+
+        // Duplicate account keeps the newest password; other accounts are not lost.
+        assert_eq!(
+            strings(&conn, "SELECT role_label FROM website_credentials ORDER BY role_label COLLATE NOCASE"),
+            vec!["admin", "Warga"]
+        );
+        let enc: String = one(&conn, "SELECT password FROM website_credentials WHERE username='a'");
+        assert_eq!(secrets().open("task_credentials.password", &enc).unwrap(), "baru");
+        let enc: String = one(&conn, "SELECT secret FROM website_ssh_targets");
+        assert_eq!(secrets().open("task_ssh_targets.secret", &enc).unwrap(), "rahasia-ssh");
+
+        for t in ["task_credentials", "task_ssh_targets", "local_code_target"] {
+            assert!(!table_exists(&conn, t).unwrap(), "{t} harus sudah dipindahkan");
+        }
+
+        // An old patch replaced the whole file, so its block is the whole file.
+        assert_eq!(
+            one::<String>(&conn, "SELECT search_block||'|'||replace_block||'|'||status||'|'||backup_path FROM finding_patches"),
+            "lama|baru|applied|a.js.haven.bak"
+        );
+        conn.execute("UPDATE finding_patches SET status='rejected'", []).unwrap();
+    }
+
+    #[test]
+    fn migrates_once_and_backs_up_once() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("haven.db");
+        legacy_db(&path);
+        drop(Database::open(&path, secrets()).unwrap());
+        drop(Database::open(&path, secrets()).unwrap());
+
+        let conn = Connection::open(&path).unwrap();
+        assert_eq!(one::<i64>(&conn, "SELECT count(*) FROM websites"), 3);
+        assert_eq!(one::<i64>(&conn, "PRAGMA user_version"), SCHEMA_VERSION);
+        let bak = Connection::open(d.path().join("haven.db.sebelum-v1.bak")).unwrap();
+        assert_eq!(one::<i64>(&bak, "SELECT count(*) FROM task_credentials"), 3);
+    }
+
+    #[test]
+    fn failed_migration_leaves_legacy_data_intact() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("haven.db");
+        legacy_db(&path);
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE website_local_code (website_id INTEGER PRIMARY KEY, app_root_path TEXT NOT NULL,
+                    auto_git_branch INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL);
+                 CREATE TRIGGER gagal BEFORE INSERT ON website_local_code BEGIN SELECT RAISE(ABORT,'simulasi gagal'); END;",
+            )
+            .unwrap();
+        }
+        let err = Database::open(&path, secrets()).err().expect("harus gagal").to_string();
+        assert!(err.contains("migrasi"), "{err}");
+
+        let conn = Connection::open(&path).unwrap();
+        assert_eq!(one::<i64>(&conn, "PRAGMA user_version"), 0);
+        assert_eq!(one::<i64>(&conn, "SELECT count(*) FROM task_credentials"), 3);
+        assert_eq!(one::<i64>(&conn, "SELECT count(*) FROM local_code_target"), 2);
+        assert_eq!(one::<i64>(&conn, "SELECT count(*) FROM websites"), 0);
+    }
+
+    #[test]
+    fn fresh_database_opens_at_current_version_without_backup() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("haven.db");
+        drop(Database::open(&path, secrets()).unwrap());
+        let conn = Connection::open(&path).unwrap();
+        assert_eq!(one::<i64>(&conn, "PRAGMA user_version"), SCHEMA_VERSION);
+        assert!(!d.path().join("haven.db.sebelum-v1.bak").exists());
+    }
+
+    #[test]
+    fn newer_database_is_refused() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("haven.db");
+        drop(Database::open(&path, secrets()).unwrap());
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch("PRAGMA user_version = 99")
+            .unwrap();
+        assert!(Database::open(&path, secrets()).is_err());
+    }
+}

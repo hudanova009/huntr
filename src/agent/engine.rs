@@ -430,7 +430,7 @@ impl Engine {
         }
 
         // Fase 4: opt-in autonomous functional test-map stage (per-role, under login).
-        let creds_n = self.db.list_task_credentials(exploration_id).unwrap_or_default().len();
+        let creds_n = self.db.list_credentials_for_task(exploration_id).unwrap_or_default().len();
         if should_run_functional(
             self.cfg.functional_testing,
             self.llm.has_configured_profile(),
@@ -766,7 +766,7 @@ impl Engine {
         }
 
         let findings = self.db.list_findings(Some(exploration_id)).unwrap_or_default();
-        let creds = self.db.list_task_credentials(exploration_id).unwrap_or_default();
+        let creds = self.db.list_credentials_for_task(exploration_id).unwrap_or_default();
         let plan = decide_verify_plan(self.llm.has_configured_profile(), findings.len(), creds.len());
 
         if let VerifyPlan::Skip(reason) = &plan {
@@ -866,7 +866,7 @@ impl Engine {
         let Ok(Some(task)) = self.db.get_task(exploration_id) else {
             return;
         };
-        let creds = self.db.list_task_credentials(exploration_id).unwrap_or_default();
+        let creds = self.db.list_credentials_for_task(exploration_id).unwrap_or_default();
         if creds.is_empty() {
             return;
         }

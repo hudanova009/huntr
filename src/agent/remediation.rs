@@ -29,15 +29,15 @@ pub enum CodeSource {
 
 /// Resolve the code source for a task: local folder first, then SSH, else error.
 pub fn resolve_code_source(db: &Database, exploration_id: i64) -> Result<CodeSource> {
-    if let Some(local) = db.get_local_code_target(exploration_id)? {
+    let website_id = db.website_id_of_task(exploration_id)?;
+    if let Some(local) = db.get_website_local_code(website_id)? {
         return Ok(CodeSource::Local(local));
     }
-    if let Some(ssh_cfg) = db.get_ssh_target(exploration_id)? {
+    if let Some(ssh_cfg) = db.get_website_ssh(website_id)? {
         return Ok(CodeSource::Ssh(ssh_cfg));
     }
     Err(anyhow!(
-        "Belum ada sumber kode untuk Task #{}. Atur 'Kode Lokal' atau 'Dev Server SSH' di halaman Scans terlebih dahulu.",
-        exploration_id
+        "Sumber kode website ini belum diatur. Isi folder lokal atau SSH di tab Sumber Kode."
     ))
 }
 
@@ -298,12 +298,12 @@ mod tests {
             .unwrap();
         let exp = task.id;
         assert!(resolve_code_source(&db, exp).is_err());
-        db.upsert_ssh_target(exp, "h", 22, "u", "password", "s", "/var/www/app", true)
+        db.upsert_website_ssh(task.website_id, "h", 22, "u", "password", "s", "/var/www/app", true)
             .unwrap();
         let ssh_src = resolve_code_source(&db, exp).unwrap();
         assert!(matches!(ssh_src, CodeSource::Ssh(_)));
         assert_eq!(ssh_src.kind(), "ssh");
-        db.upsert_local_code_target(exp, "D:/x", false).unwrap();
+        db.upsert_website_local_code(task.website_id, "D:/x", false).unwrap();
         let local_src = resolve_code_source(&db, exp).unwrap();
         assert!(matches!(local_src, CodeSource::Local(_)));
         assert_eq!(local_src.kind(), "local");
