@@ -29,6 +29,9 @@ export class Findings implements OnInit {
   protected readonly activeTab = signal<ResultsTab>('findings');
   protected readonly findings = signal<FindingRecord[]>([]);
   protected readonly typeFilter = signal<'all' | 'keamanan' | 'fungsional'>('all');
+  protected readonly codeSourceByTask = signal<
+    Record<number, { configured: boolean; kind: string; root: string }>
+  >({});
   protected readonly patchesByFinding = signal<Record<number, FindingPatchRecord[]>>({});
   protected readonly diffViewMode = signal<'unified' | 'split'>('unified');
   protected readonly busyFindingId = signal<number | null>(null);
@@ -72,6 +75,11 @@ export class Findings implements OnInit {
         for (const f of r.findings) {
           this.loadPatches(f.id);
         }
+        for (const id of [...new Set(r.findings.map((f) => f.exploration_id))]) {
+          this.api.getCodeSource(id).subscribe({
+            next: (s) => this.codeSourceByTask.update((m) => ({ ...m, [id]: s })),
+          });
+        }
       },
     });
     this.searchTraffic();
@@ -97,6 +105,14 @@ export class Findings implements OnInit {
 
   protected countByType(t: 'keamanan' | 'fungsional'): number {
     return this.findings().filter((f) => this.typeOf(f) === t).length;
+  }
+
+  /** Badge showing where a patch for this finding would be written, or '' if unset. */
+  protected sourceBadge(f: FindingRecord): string {
+    const s = this.codeSourceByTask()[f.exploration_id];
+    if (!s || !s.configured) return '';
+    const icon = s.kind === 'local' ? '📁 Lokal' : '🔌 SSH';
+    return `${icon}: ${s.root}`;
   }
 
   protected filteredFindings(): FindingRecord[] {

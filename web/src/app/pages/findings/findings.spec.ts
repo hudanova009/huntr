@@ -38,6 +38,8 @@ function makeApiStub(): Partial<HavenApi> {
     searchTraffic: () => of({ exchanges: [] }) as any,
     listPendingApprovals: () => of({ pending: [] }) as any,
     listInterceptRules: () => of({ rules: [] }) as any,
+    getCodeSource: () =>
+      of({ configured: true, kind: 'local', root: 'D:/PROJECT/aptiscan/sample' }) as any,
   };
 }
 
@@ -93,6 +95,12 @@ describe('Findings card', () => {
     const btn = el.querySelector('.finding-actions-primary button');
     expect(btn?.textContent).toContain('Buat Patch');
     expect(btn?.textContent).not.toContain('SSH');
+  });
+
+  it('menampilkan badge sumber kode pada kartu temuan', async () => {
+    const el = await render();
+    expect(el.textContent).toContain('📁 Lokal');
+    expect(el.textContent).toContain('sample');
   });
 
   it('memisahkan temuan berdasarkan tipe (Kerentanan vs Bug Fungsional)', async () => {

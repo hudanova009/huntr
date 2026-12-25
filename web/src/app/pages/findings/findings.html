@@ -72,6 +72,9 @@
           @if (f.vuln_class) {
             <span class="pill accent">{{ f.vuln_class }}</span>
           }
+          @if (sourceBadge(f)) {
+            <span class="pill" title="Patch untuk temuan ini akan ditulis ke sumber kode ini">{{ sourceBadge(f) }}</span>
+          }
           <span class="pill" [class.ok]="f.verification_status === 'verified'">
             {{ f.verification_status === 'verified' ? '✓ Verified' : f.verification_status }}
           </span>

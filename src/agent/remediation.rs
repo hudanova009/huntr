@@ -49,6 +49,14 @@ impl CodeSource {
         }
     }
 
+    /// Short machine kind for the UI badge: "local" or "ssh".
+    pub fn kind(&self) -> &'static str {
+        match self {
+            CodeSource::Local(_) => "local",
+            CodeSource::Ssh(_) => "ssh",
+        }
+    }
+
     pub async fn search(&self, query: &str) -> Result<String> {
         match self {
             CodeSource::Ssh(s) => ssh::search_code(s, query).await,
@@ -99,7 +107,7 @@ pub async fn generate_patch_for_finding(
     let tools = vec![
         ToolDefinition {
             name: "remote_search_code".into(),
-            description: "Search source code inside app_root_path on the remote dev server (read-only grep).".into(),
+            description: "Search the code source for this task (local project folder OR remote SSH dev server), read-only, confined to the configured root.".into(),
             input_schema: json!({
                 "type": "object",
                 "properties": { "query": { "type": "string" } },
@@ -108,7 +116,7 @@ pub async fn generate_patch_for_finding(
         },
         ToolDefinition {
             name: "remote_read_file".into(),
-            description: "Read a source file relative to app_root_path on the remote dev server via SFTP.".into(),
+            description: "Read a source file by path relative to the configured code root (local folder or SSH).".into(),
             input_schema: json!({
                 "type": "object",
                 "properties": { "file_path": { "type": "string" } },
@@ -132,7 +140,7 @@ pub async fn generate_patch_for_finding(
     ];
 
     let user_prompt = format!(
-        "Finding #{}: [{}] {}\nClass: {}\nSummary: {}\nPoC:\n{}\nRemediation hint: {}\n\nLocate the vulnerable file inside `{}` on the dev server and call `propose_code_patch`.",
+        "Finding #{}: [{}] {}\nClass: {}\nSummary: {}\nPoC:\n{}\nRemediation hint: {}\n\nLocate the vulnerable file inside the code root `{}` and call `propose_code_patch`.",
         finding.id,
         finding.severity,
         finding.name,
@@ -215,7 +223,8 @@ pub async fn generate_patch_for_finding(
     }
 
     Err(anyhow!(
-        "Remediation agent selesai tanpa menghasilkan patch yang valid — pastikan sumber kode (SSH/folder lokal) dan path benar."
+        "Agen AI belum menghasilkan patch yang valid (sumber kode '{}' sudah terbaca). Biasanya karena model AI belum aktif/terbatas — cek Pengaturan → AI Engine, pastikan Profil Utama terpasang dan Tes Koneksi hijau, lalu coba lagi.",
+        source.root_label()
     ))
 }
 
@@ -291,14 +300,13 @@ mod tests {
         assert!(resolve_code_source(&db, exp).is_err());
         db.upsert_ssh_target(exp, "h", 22, "u", "password", "s", "/var/www/app", true)
             .unwrap();
-        assert!(matches!(
-            resolve_code_source(&db, exp).unwrap(),
-            CodeSource::Ssh(_)
-        ));
+        let ssh_src = resolve_code_source(&db, exp).unwrap();
+        assert!(matches!(ssh_src, CodeSource::Ssh(_)));
+        assert_eq!(ssh_src.kind(), "ssh");
         db.upsert_local_code_target(exp, "D:/x", false).unwrap();
-        assert!(matches!(
-            resolve_code_source(&db, exp).unwrap(),
-            CodeSource::Local(_)
-        ));
+        let local_src = resolve_code_source(&db, exp).unwrap();
+        assert!(matches!(local_src, CodeSource::Local(_)));
+        assert_eq!(local_src.kind(), "local");
+        assert_eq!(local_src.root_label(), "D:/x");
     }
 }

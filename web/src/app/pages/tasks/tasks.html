@@ -237,7 +237,7 @@
         🔑 Akun Uji ({{ credentials().length }})
       </button>
       <button class="tab-btn" [class.active]="detailTab() === 'ssh'" (click)="switchDetailTab('ssh')">
-        🔌 SSH {{ sshConfig() ? '✓' : '' }}
+        🔧 Sumber Kode {{ (sshConfig() || localConfig()) ? '✓' : '' }}
       </button>
       <button class="tab-btn" [class.active]="detailTab() === 'activity'" (click)="switchDetailTab('activity')">
         📜 Aktivitas ({{ activityTotal() }})

@@ -109,6 +109,7 @@ pub fn build_router(state: AppState, static_dir: Option<PathBuf>) -> Router {
         .route("/tasks/{id}/ssh/test", post(test_task_ssh))
         .route("/tasks/{id}/local-code", get(get_task_local_code).put(upsert_task_local_code).delete(delete_task_local_code))
         .route("/tasks/{id}/local-code/validate", post(validate_task_local_code))
+        .route("/tasks/{id}/code-source", get(get_task_code_source))
         .route("/findings/{id}/patches", get(list_finding_patches))
         .route("/findings/{id}/generate-patch", post(generate_finding_patch))
         .route("/patches/{id}/apply", post(apply_finding_patch))
@@ -1136,6 +1137,21 @@ async fn get_task_local_code(
 ) -> Result<Json<Value>, ApiError> {
     let cfg = st.db.get_local_code_target(id)?;
     Ok(Json(json!({ "local_code": cfg })))
+}
+
+/// Resolved code source for a task (which backend a patch would write to).
+async fn get_task_code_source(
+    State(st): State<AppState>,
+    AxumPath(id): AxumPath<i64>,
+) -> Result<Json<Value>, ApiError> {
+    match resolve_code_source(&st.db, id) {
+        Ok(src) => Ok(Json(json!({
+            "configured": true,
+            "kind": src.kind(),
+            "root": src.root_label(),
+        }))),
+        Err(_) => Ok(Json(json!({ "configured": false, "kind": "none", "root": "" }))),
+    }
 }
 
 #[derive(Deserialize)]

@@ -513,6 +513,12 @@ export class HavenApi {
     return this.http.delete<{ ok: boolean }>(`${this.baseUrl}/tasks/${taskId}/local-code`);
   }
 
+  getCodeSource(taskId: number): Observable<{ configured: boolean; kind: string; root: string }> {
+    return this.http.get<{ configured: boolean; kind: string; root: string }>(
+      `${this.baseUrl}/tasks/${taskId}/code-source`,
+    );
+  }
+
   // Findings & GitLab-Style Code Patches
   listFindings(taskId?: number): Observable<{ findings: FindingRecord[] }> {
     const q = taskId ? `?task_id=${taskId}` : '';
