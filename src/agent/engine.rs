@@ -1,4 +1,4 @@
-use crate::agent::prompts::{GOALS_PROMPT, PLANNER_PROMPT, VERIFY_PROMPT, WORKER_PROMPT};
+use crate::agent::prompts::{localized, GOALS_PROMPT, PLANNER_PROMPT, VERIFY_PROMPT, WORKER_PROMPT};
 use crate::agent::tools::{execute_tool, goals_tools, planner_tools, verify_tools, worker_tools, ToolContext};
 use crate::browser::BrowserClient;
 use crate::config::AppConfig;
@@ -220,7 +220,7 @@ impl Engine {
                             exploration_id,
                             None,
                             "goals",
-                            GOALS_PROMPT,
+                            &localized(GOALS_PROMPT),
                             &input,
                             &goals_tools(),
                             4,
@@ -374,7 +374,7 @@ impl Engine {
                     exploration_id,
                     None,
                     "planner",
-                    PLANNER_PROMPT,
+                    &localized(PLANNER_PROMPT),
                     &user_msg,
                     &planner_tools(),
                     max_turns,
@@ -494,7 +494,7 @@ impl Engine {
                     exploration_id,
                     Some(intent.id),
                     &worker_name,
-                    WORKER_PROMPT,
+                    &localized(WORKER_PROMPT),
                     &prompt_input,
                     &worker_tools(),
                     intent_max_turns.max(2),
@@ -817,7 +817,7 @@ impl Engine {
                 exploration_id,
                 None,
                 "verifier",
-                VERIFY_PROMPT,
+                &localized(VERIFY_PROMPT),
                 &user_msg,
                 &verify_tools(),
                 max_turns,

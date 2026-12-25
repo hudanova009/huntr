@@ -48,3 +48,42 @@ You act as planner, executor, and skeptical auditor in one loop:
 - Record assets (`insert_assets`), facts (`record_fact`), and verified findings (`report_finding`) immediately.
 - Apply an adversarial self-check before reporting any finding: verify reachability, preconditions, downstream controls, scope, and reproducibility.
 - Operate strictly within authorized scope."#;
+
+/// Appended to every agent system prompt so all human-facing output is written
+/// in technical Bahasa Indonesia while payloads, code and canonical vuln names
+/// stay verbatim. Kept as a single source (DRY) and attached at the call sites
+/// via [`localized`].
+pub const LANGUAGE_DIRECTIVE: &str = "\n\n## Bahasa keluaran\nTulis SEMUA teks yang dibaca manusia — nama & ringkasan temuan, PoC naratif, dampak terukur, rekomendasi perbaikan, serta deskripsi fact/intent — dalam Bahasa Indonesia teknis untuk programmer. Pertahankan verbatim: payload, kode, perintah, header/status HTTP, dan nama baku kerentanan (mis. SQL Injection, XSS, IDOR). Jangan terjemahkan identifier atau cuplikan bukti.";
+
+/// Returns `base` with the Bahasa Indonesia output directive appended.
+pub fn localized(base: &str) -> String {
+    format!("{base}{LANGUAGE_DIRECTIVE}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn localized_appends_indonesian_directive() {
+        let p = localized(WORKER_PROMPT);
+        assert!(p.starts_with(WORKER_PROMPT), "teks dasar harus dipertahankan");
+        assert!(p.contains("Bahasa Indonesia"), "harus memuat direktif bahasa");
+        assert!(p.len() > WORKER_PROMPT.len());
+    }
+
+    #[test]
+    fn localized_covers_every_live_prompt() {
+        for base in [GOALS_PROMPT, PLANNER_PROMPT, WORKER_PROMPT, VERIFY_PROMPT] {
+            let p = localized(base);
+            assert!(p.starts_with(base));
+            assert!(p.contains("Bahasa Indonesia"));
+        }
+    }
+
+    #[test]
+    fn language_directive_preserves_verbatim_clause() {
+        assert!(LANGUAGE_DIRECTIVE.contains("verbatim"));
+        assert!(LANGUAGE_DIRECTIVE.contains("Bahasa Indonesia"));
+    }
+}
