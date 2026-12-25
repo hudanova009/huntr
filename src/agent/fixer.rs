@@ -91,7 +91,7 @@ impl Engine {
             };
             self.emit(exploration_id, "fixer", "fix", &text);
             if busy {
-                tokio::time::sleep(self.fix_wait).await;
+                tokio::time::sleep(self.busy_wait).await;
             }
         }
     }

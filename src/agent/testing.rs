@@ -79,6 +79,6 @@ pub fn test_engine() -> (Engine, Database) {
         BrowserClient::new(1, tmp.join("no-browser")).unwrap(), // nothing listens there
     );
     eng.idle_wait = Duration::from_millis(5);
-    eng.fix_wait = Duration::from_millis(5);
+    eng.busy_wait = Duration::from_millis(5);
     (eng, db)
 }

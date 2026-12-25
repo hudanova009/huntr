@@ -1,6 +1,6 @@
 //! The queue of fixes to prepare: one job per finding, kept across restarts.
 
-use super::{map_patch, Database, FindingPatchRecord, PATCH_COLS};
+use super::{map_patch, map_task, Database, FindingPatchRecord, TaskRecord, PATCH_COLS, TASK_COLS};
 use anyhow::Result;
 use chrono::Utc;
 use rusqlite::{params, OptionalExtension, Row};
@@ -359,6 +359,19 @@ impl Database {
         Ok(conn
             .query_row(&format!("SELECT {COLS} FROM fix_jobs WHERE finding_id=?1"), params![finding_id], map_job)
             .optional()?)
+    }
+
+    /// Finished scans whose fixes are still being prepared, newest first.
+    pub fn scans_preparing_fixes(&self) -> Result<Vec<TaskRecord>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {TASK_COLS} FROM explorations WHERE status='achieved' AND fixes_paused=0 AND EXISTS (
+                SELECT 1 FROM fix_jobs j JOIN findings f ON f.id=j.finding_id
+                WHERE j.exploration_id=explorations.id AND j.state IN ('queued','working') AND f.status IN ('open','confirmed'))
+             ORDER BY id DESC"
+        ))?;
+        let scans = stmt.query_map([], map_task)?.collect::<rusqlite::Result<_>>()?;
+        Ok(scans)
     }
 
     pub fn scans_with_queued_fixes(&self) -> Result<Vec<i64>> {

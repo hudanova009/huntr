@@ -10,7 +10,7 @@ use crate::agent::tools::{
 use crate::browser::BrowserClient;
 use crate::compare::is_dismissed;
 use crate::config::AppConfig;
-use crate::db::{Database, TaskRecord};
+use crate::db::{Database, FindingRecord, TaskRecord};
 use crate::egress::EgressGovernor;
 use crate::llm::{is_temporary, ChatMessage, ChatRole, LlmPool, ToolDefinition};
 use crate::oob::OobStore;
@@ -31,6 +31,9 @@ use tokio::task::{JoinHandle, JoinSet};
 
 /// Planning rounds in a row without anything new that end a scan.
 const EMPTY_ROUNDS: usize = 3;
+
+/// How often the verification asks a busy AI: for at least ten minutes.
+const VERIFY_TRIES: usize = 20;
 
 /// The scan is not in a state that allows the request.
 #[derive(Debug)]
@@ -86,7 +89,7 @@ pub struct Engine {
     pub(super) retests: Arc<Mutex<HashMap<i64, Retest>>>,
     pub(super) claims: Arc<Mutex<HashMap<i64, RetestClaim>>>,
     /// Wait before asking a busy AI service again.
-    pub(super) fix_wait: Duration,
+    pub(super) busy_wait: Duration,
 }
 
 pub(super) struct RunningTask {
@@ -124,7 +127,7 @@ impl Engine {
             fixers: Arc::new(Mutex::new(HashMap::new())),
             retests: Arc::new(Mutex::new(HashMap::new())),
             claims: Arc::new(Mutex::new(HashMap::new())),
-            fix_wait: Duration::from_secs(30),
+            busy_wait: Duration::from_secs(30),
         }
     }
 
@@ -433,47 +436,7 @@ impl Engine {
             },
         ));
 
-        // Round 0: Goal decomposition if no goal nodes exist yet
-        if let Ok(existing_goals) = self.db.list_nodes(exploration_id, Some("goal")) {
-            if existing_goals.is_empty() && self.llm.has_configured_profile() {
-                if let Ok(Some(task)) = self.db.get_task(exploration_id) {
-                    self.emit(exploration_id, "goals", "round", &tr!("Menyusun tujuan pengujian", "Breaking the goal into steps"));
-                    let input = format!(
-                        "Task title: {}\nDescription: {}\nGoal: {}",
-                        task.title, task.description, task.goal
-                    );
-                    if let Err(e) = self
-                        .run_agent_turns(
-                            exploration_id,
-                            None,
-                            "goals",
-                            GOALS_PROMPT,
-                            &input,
-                            &goals_tools(),
-                            4,
-                            false,
-                            &ledger,
-                        )
-                        .await
-                    {
-                        let msg = tr!("AI gagal menyusun tujuan: {}", "The AI could not set the goals: {}", e);
-                        let _ = self.db.record_activity(
-                            exploration_id,
-                            None,
-                            Some("goals"),
-                            "error",
-                            None,
-                            true,
-                            Some(&msg),
-                            Some(&msg),
-                            0,
-                            0,
-                        );
-                        self.emit(exploration_id, "goals", "error", &msg);
-                    }
-                }
-            }
-        }
+        self.set_goals(exploration_id, &ledger).await;
 
         // Spawn N concurrent workers
         let worker_count = self.cfg.worker_concurrency.max(1);
@@ -653,6 +616,31 @@ impl Engine {
         workers.shutdown().await;
     }
 
+    /// Break the goal of the scan into steps, unless that is done. A busy AI is
+    /// asked again: without steps the scan would soon look finished.
+    async fn set_goals(&self, exploration_id: i64, ledger: &BudgetLedger) {
+        let Ok(Some(task)) = self.db.get_task(exploration_id) else {
+            return;
+        };
+        let input = format!("Task title: {}\nDescription: {}\nGoal: {}", task.title, task.description, task.goal);
+        while self.llm.has_configured_profile() && self.db.list_nodes(exploration_id, Some("goal")).is_ok_and(|goals| goals.is_empty()) {
+            self.emit(exploration_id, "goals", "round", &tr!("Menyusun tujuan pengujian", "Breaking the goal into steps"));
+            let Err(e) = self
+                .run_agent_turns(exploration_id, None, "goals", GOALS_PROMPT, &input, &goals_tools(), 4, false, ledger)
+                .await
+            else {
+                return;
+            };
+            let msg = tr!("AI gagal menyusun tujuan: {}", "The AI could not set the goals: {}", e);
+            let _ = self.db.record_activity(exploration_id, None, Some("goals"), "error", None, true, Some(&msg), Some(&msg), 0, 0);
+            self.emit(exploration_id, "goals", "error", &msg);
+            if !is_temporary(&e) {
+                return;
+            }
+            tokio::time::sleep(self.busy_wait).await;
+        }
+    }
+
     /// What the previous scan found, until the planner made its first tasks.
     fn findings_to_test_again(&self, exploration_id: i64) -> String {
         if self.db.list_nodes(exploration_id, Some("intent")).is_ok_and(|intents| !intents.is_empty()) {
@@ -786,7 +774,7 @@ impl Engine {
                         0,
                     );
                     if is_transient {
-                        tokio::time::sleep(Duration::from_secs(8)).await;
+                        tokio::time::sleep(self.busy_wait.min(Duration::from_secs(8))).await;
                     }
                 }
             }
@@ -1026,55 +1014,54 @@ impl Engine {
             .map(|c| format!("- credential_id={} role=\"{}\" login_url={}", c.id, c.role_label, c.login_url))
             .collect::<Vec<_>>()
             .join("\n");
-        let user_msg = match &plan {
-            VerifyPlan::VerifyFindings(n) => {
-                let finding_lines = findings
-                    .iter()
-                    .map(|f| {
-                        format!(
-                            "- finding_id={} [{}] {} :: {}",
-                            f.id,
-                            f.severity,
-                            f.name,
-                            f.poc.chars().take(180).collect::<String>()
-                        )
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                let creds_block = if cred_lines.is_empty() {
-                    "(none configured — verify only publicly reachable findings)"
-                } else {
-                    cred_lines.as_str()
-                };
-                format!(
-                    "Re-confirm {} finding(s) in a REAL logged-in browser, then call verify_finding for each.\n\n[Credentials]\n{}\n\n[Findings]\n{}",
-                    n, creds_block, finding_lines
-                )
-            }
+        let creds_block = if cred_lines.is_empty() {
+            "(none configured — verify only publicly reachable findings)"
+        } else {
+            cred_lines.as_str()
+        };
+        let request = |left: &[&FindingRecord]| match &plan {
             VerifyPlan::SmokeTest => format!(
                 "No findings were produced. Smoke-test: log in with each role and open the main page to confirm the credentials work.\n\n[Credentials]\n{}\n\nTask goal/target: {}",
                 cred_lines, task.goal
             ),
-            VerifyPlan::Skip(_) => return,
+            _ => format!(
+                "Re-confirm {} finding(s) in a REAL logged-in browser, then call verify_finding for each.\n\n[Credentials]\n{}\n\n[Findings]\n{}",
+                left.len(),
+                creds_block,
+                left.iter()
+                    .map(|f| format!("- finding_id={} [{}] {} :: {}", f.id, f.severity, f.name, f.poc.chars().take(180).collect::<String>()))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            ),
+        };
+        let judged = || -> Vec<(i64, i64)> {
+            let records = self.db.list_finding_verifications(exploration_id).unwrap_or_default();
+            records.iter().map(|r| (r.id, r.finding_id)).collect()
         };
 
         let max_turns = (self.cfg.budgets.verification_turns.max(2)) as usize;
-        let res = self
-            .run_agent_turns(
-                exploration_id,
-                None,
-                "verifier",
-                VERIFY_PROMPT,
-                &user_msg,
-                &verify_tools(),
-                max_turns,
-                false,
-                &ledger,
-            )
-            .await;
-        if let Err(e) = res {
+        let before = judged(); // of an earlier run of this scan
+        let mut tries = 0;
+        let stopped_early = loop {
+            let done: Vec<i64> = judged().into_iter().filter(|r| !before.contains(r)).map(|(_, finding)| finding).collect();
+            let left: Vec<&FindingRecord> = findings.iter().filter(|f| !done.contains(&f.id)).collect();
+            if left.is_empty() && !findings.is_empty() {
+                break false;
+            }
+            let Err(e) = self
+                .run_agent_turns(exploration_id, None, "verifier", VERIFY_PROMPT, &request(&left), &verify_tools(), max_turns, false, &ledger)
+                .await
+            else {
+                break false;
+            };
             self.emit(exploration_id, "verifier", "error", &tr!("Verifikasi gagal: {}", "Verification failed: {}", e));
-        }
+            tries += 1;
+            // It fills a place for scans, so it cannot wait for the AI forever.
+            if !is_temporary(&e) || tries == VERIFY_TRIES {
+                break true;
+            }
+            tokio::time::sleep(self.busy_wait).await;
+        };
 
         let records = self.db.list_finding_verifications(exploration_id).unwrap_or_default();
         let verified = records.iter().filter(|r| r.outcome == "verified").count();
@@ -1087,6 +1074,11 @@ impl Engine {
                 "Browser verification finished: {} proven, {} not reproduced, {} blocked, out of {} findings.",
                 verified, not_repro, blocked, findings.len()
             ),
+        };
+        let summary = if stopped_early {
+            tr!("{} AI berhenti menjawab, jadi sisanya belum diperiksa.", "{} The AI stopped answering, so the rest was not checked.", summary)
+        } else {
+            summary
         };
         let _ = self.db.set_task_verification(exploration_id, "done", Some(&summary));
         self.emit(exploration_id, "verifier", "status", &summary);
@@ -1283,6 +1275,7 @@ pub fn classify_browser_blocked(tool_output: &str) -> bool {
 mod tests {
     use super::*;
     use crate::agent::testing::{is_first, test_engine, text, tool, until, use_ai};
+    use serde_json::Value;
 
     #[test]
     fn test_decide_verify_plan() {
@@ -1722,5 +1715,186 @@ mod tests {
         eng.start_task(old).unwrap();
         let paused = |id| db.get_task(id).unwrap().unwrap().fixes_paused;
         assert_eq!((paused(old), paused(new)), (true, false));
+    }
+
+    /// The word of `words` this request is about.
+    fn about<'a>(body: &Value, words: &[&'a str]) -> &'a str {
+        let asked = body["messages"].to_string();
+        words.iter().find(|w| asked.contains(**w)).copied().unwrap_or("")
+    }
+
+    fn scan_for(db: &Database, address: &str, goal: &str) -> i64 {
+        db.create_task("s", "", goal, &[("url".into(), address.into())], true, false, false).unwrap().id
+    }
+
+    fn hole(name: &str) -> Value {
+        json!({"name": name, "vuln_class": "sqli", "severity": "High", "poc": "GET /?q='", "summary": "s"})
+    }
+
+    #[tokio::test]
+    async fn two_scans_keep_their_data_apart() {
+        let (eng, db) = test_engine();
+        let mut sites = Vec::new();
+        for _ in 0..2 {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            sites.push(format!("http://{}", listener.local_addr().unwrap()));
+            let app = axum::Router::new().fallback(|| async { "page" });
+            tokio::spawn(async move { axum::serve(listener, app).await });
+        }
+        let urls = sites.clone();
+        use_ai(&db, move |body| {
+            let word = about(body, &["alfa", "beta"]);
+            let turn = body["messages"].as_array().unwrap().len() / 2;
+            let system = body["messages"][0]["content"].as_str().unwrap();
+            if system.starts_with(PLANNER_PROMPT) && turn == 1 && body.to_string().contains("Round #1\\n") {
+                tool("add_intent", json!({"summary": format!("look at {word}")}))
+            } else if system.starts_with(WORKER_PROMPT) && turn == 1 {
+                tool("web_fetch", json!({"url": format!("{}/{word}", urls[(word == "beta") as usize])}))
+            } else if system.starts_with(WORKER_PROMPT) && turn == 2 {
+                tool("report_finding", hole(word))
+            } else {
+                text("done")
+            }
+        })
+        .await;
+        let scans = [scan_for(&db, &sites[0], "alfa"), scan_for(&db, &sites[1], "beta")];
+        for scan in scans {
+            eng.start_task(scan).unwrap();
+        }
+        until("both scans end", || scans.iter().all(|s| end_of(&db, *s).2 == "done")).await;
+        for (i, word) in ["alfa", "beta"].into_iter().enumerate() {
+            let findings = db.list_findings(Some(scans[i])).unwrap();
+            assert_eq!(findings.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), [word]);
+            let traffic = db.search_traffic(Some(scans[i]), None, None, 10).unwrap();
+            assert_eq!(traffic.iter().map(|t| t.url.clone()).collect::<Vec<_>>(), [format!("{}/{word}", sites[i])]);
+            let tasks = db.list_nodes(scans[i], Some("intent")).unwrap();
+            assert_eq!(tasks.len(), 1);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_busy_ai_ends_neither_scan() {
+        let (eng, db) = test_engine();
+        let seen = db.clone();
+        let mut refused = std::collections::HashSet::new();
+        use_ai(&db, move |body| {
+            let word = about(body, &["alfa", "beta"]);
+            let system = body["messages"][0]["content"].as_str().unwrap();
+            let roles = [GOALS_PROMPT, PLANNER_PROMPT, WORKER_PROMPT, VERIFY_PROMPT];
+            let role = roles.iter().position(|r| system.starts_with(r)).unwrap();
+            // Each agent of each scan is refused at first.
+            if refused.insert((role, word)) {
+                return Some(json!({"http": 429, "error": "requests per day"}));
+            }
+            let first = body["messages"].as_array().unwrap().len() == 2;
+            match role {
+                0 if first => tool("set_goals", json!({"goals": [word]})),
+                1 if first && !seen.list_tasks().unwrap().iter().any(|t| t.goal == word && !seen.list_nodes(t.id, Some("intent")).unwrap().is_empty()) => {
+                    tool("add_intent", json!({"summary": format!("look at {word}")}))
+                }
+                2 if first => tool("report_finding", hole(word)),
+                3 if first => {
+                    let finding = seen.list_findings(None).unwrap().into_iter().find(|f| f.name == word).unwrap();
+                    tool("verify_finding", json!({"finding_id": finding.id, "outcome": "verified"}))
+                }
+                _ => text("done"),
+            }
+        })
+        .await;
+        let scans = [scan_for(&db, "http://a.id", "alfa"), scan_for(&db, "http://b.id", "beta")];
+        for scan in scans {
+            eng.start_task(scan).unwrap();
+        }
+        until("both scans end", || scans.iter().all(|s| end_of(&db, *s).2 == "done")).await;
+        for scan in scans {
+            assert_eq!(end_of(&db, scan).1, "nothing_left");
+            assert_eq!(db.list_nodes(scan, Some("goal")).unwrap().len(), 1, "the goals were set later");
+            assert_eq!(db.list_findings(Some(scan)).unwrap().len(), 1);
+            let verified = db.list_finding_verifications(scan).unwrap();
+            assert_eq!(verified.iter().map(|v| v.outcome.as_str()).collect::<Vec<_>>(), ["verified"]);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_verification_goes_on_where_the_ai_stopped() {
+        let (eng, db) = test_engine();
+        let scan = scan_of(&db, "http://a.id");
+        let [first, second] = ["one", "two"].map(|n| db.create_finding(scan, None, n, "sqli", "High", "high", "executed-live", "s", "p", "", "").unwrap().id);
+        let asked: Arc<Mutex<Vec<String>>> = Arc::default();
+        let heard = asked.clone();
+        use_ai(&db, move |body| {
+            let mut asked = heard.lock().unwrap();
+            if body["messages"].as_array().unwrap().len() > 2 {
+                return if asked.len() == 1 { Some(json!({"http": 429, "error": "requests per day"})) } else { text("done") };
+            }
+            asked.push(body["messages"][1]["content"].as_str().unwrap().to_string());
+            let next = if asked.len() == 1 { first } else { second };
+            tool("verify_finding", json!({"finding_id": next, "outcome": "verified"}))
+        })
+        .await;
+        db.update_task_status(scan, "paused").unwrap();
+        eng.finish_scan(scan).unwrap();
+        until("the verification ends", || end_of(&db, scan).2 == "done").await;
+        let asked = asked.lock().unwrap();
+        let names = |n: usize| [first, second].map(|id| asked[n].contains(&format!("finding_id={id} ")));
+        assert_eq!((asked.len(), names(0), names(1)), (2, [true, true], [false, true]));
+        assert_eq!(db.list_finding_verifications(scan).unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn an_ai_that_stays_busy_does_not_verify_forever() {
+        let (eng, db) = test_engine();
+        use_ai(&db, |_| Some(json!({"http": 429, "error": "requests per day"}))).await;
+        let scan = scan_of(&db, "http://a.id");
+        db.create_finding(scan, None, "SQLi", "sqli", "High", "high", "executed-live", "s", "p", "", "").unwrap();
+        db.update_task_status(scan, "paused").unwrap();
+        eng.finish_scan(scan).unwrap();
+        until("the verification ends", || end_of(&db, scan).2 == "done").await;
+        let said = db.get_task(scan).unwrap().unwrap().verification_summary;
+        assert!(said.contains("AI"), "the owner must see that nothing was checked: {said}");
+        until("its place is free", || eng.active_scans().unwrap().is_empty()).await;
+    }
+
+    #[tokio::test]
+    async fn stopping_one_scan_leaves_the_other() {
+        let (mut eng, db) = test_engine();
+        eng.busy_wait = Duration::from_secs(60);
+        use_ai(&db, |body| {
+            let system = body["messages"][0]["content"].as_str().unwrap();
+            match about(body, &["alfa", "beta"]) {
+                "beta" if is_first(body, PLANNER_PROMPT) => tool("add_intent", json!({"summary": "look at beta"})),
+                // Outside the scope: the worker waits for the owner.
+                "beta" if system.starts_with(WORKER_PROMPT) => tool("web_fetch", json!({"url": "http://other.id/beta"})),
+                _ if system.starts_with(crate::agent::remediation::REMEDIATION_PROMPT) => Some(json!({"http": 429, "error": "requests per day"})),
+                _ => text("done"),
+            }
+        })
+        .await;
+        let code = tempfile::tempdir().unwrap();
+        std::fs::write(code.path().join("a.js"), "a").unwrap();
+        let (one, other) = (scan_for(&db, "http://a.id", "alfa"), scan_for(&db, "http://b.id", "beta"));
+        db.upsert_website_local_code(db.website_id_of_task(other).unwrap(), &code.path().to_string_lossy(), false).unwrap();
+        db.create_finding(other, None, "beta hole", "sqli", "High", "high", "executed-live", "s", "p", "", "").unwrap();
+        eng.start_task(other).unwrap();
+        let works = || {
+            let state = |kind| db.list_nodes(other, Some(kind)).unwrap().first().map(|n| n.state.clone());
+            state("intent").as_deref() == Some("running")
+                && db.list_pending_approvals(Some(other), true).unwrap().len() == 1
+                && db.list_fix_jobs(other).unwrap()[0].error.contains("429")
+                && eng.fixers.lock().unwrap().contains_key(&other)
+                && eng.running.lock().unwrap().contains_key(&other)
+                && end_of(&db, other).0 == "running"
+        };
+        until("the other scan waits for its owner", works).await;
+        eng.start_task(one).unwrap();
+        eng.pause_task(one).unwrap();
+        assert!(works(), "paused");
+        eng.start_task(one).unwrap();
+        eng.finish_scan(one).unwrap();
+        until("the first scan ends", || end_of(&db, one).2 == "skipped" || end_of(&db, one).2 == "done").await;
+        assert!(works(), "finished");
+        eng.stop_task_for_delete(one);
+        db.delete_task(one).unwrap();
+        assert!(works(), "deleted");
     }
 }

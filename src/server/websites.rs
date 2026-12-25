@@ -20,6 +20,7 @@ const SEVERITIES: [&str; 5] = ["Critical", "High", "Medium", "Low", "Info"];
 
 pub(super) fn routes() -> Router<AppState> {
     Router::new()
+        .route("/active-scans", get(active_scans))
         .route("/scan-limit", get(get_scan_limit).put(put_scan_limit))
         .route("/websites", get(list).post(create))
         .route("/websites/{id}", get(detail).put(update).delete(remove))
@@ -295,6 +296,24 @@ async fn create_scan(
         start_new_scan(&st, task.id)?;
     }
     Ok((StatusCode::CREATED, Json(json!({ "task": task }))))
+}
+
+/// Everything that works now: active scans, then finished ones that prepare fixes.
+async fn active_scans(State(st): State<AppState>) -> Result<Json<Value>, ApiError> {
+    let active = st.engine.active_scans()?;
+    let mut preparing = st.db.scans_preparing_fixes()?;
+    preparing.retain(|scan| active.iter().all(|a| a.id != scan.id));
+    let mut scans = Vec::new();
+    for (scan, is_active) in active.iter().map(|s| (s, true)).chain(preparing.iter().map(|s| (s, false))) {
+        let Some(site) = st.db.get_website(scan.website_id)? else {
+            continue; // just deleted
+        };
+        let mut row = scan_json(&st, scan)?;
+        row["website_name"] = json!(site.name);
+        row["active"] = json!(is_active);
+        scans.push(row);
+    }
+    Ok(Json(json!({ "limit": st.db.scan_limit(), "scans": scans })))
 }
 
 async fn get_scan_limit(State(st): State<AppState>) -> Json<Value> {
@@ -609,6 +628,46 @@ pub(super) mod tests {
         assert_eq!(status, StatusCode::CONFLICT);
         assert!(said["error"].as_str().unwrap().contains("a (Scan #"), "{said}");
         assert_eq!(a.get("/tasks").await["tasks"].as_array().unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn active_scans_lists_running_verifying_and_preparing() {
+        let a = app();
+        let db = &a.state.db;
+        let mut scans = Vec::new();
+        for (name, status, verification) in [
+            ("finished", "achieved", "done"),
+            ("preparing", "achieved", "done"),
+            ("stopped queue", "achieved", "done"),
+            ("nobody needs it", "achieved", "done"),
+            ("verifying", "achieved", "running"),
+            ("paused", "paused", "pending"),
+            ("running", "running", "pending"),
+        ] {
+            let site = a.add(json!({"name": name, "url": format!("http://{}.id", name.replace(' ', "-")), "local_code": {"app_root_path": a.folder()}})).await;
+            let scan = db.create_website_scan(site, "S", "", "g", "custom", true, false, false).unwrap().id;
+            db.update_task_status(scan, status).unwrap();
+            db.set_task_verification(scan, verification, None).unwrap();
+            if name != "finished" {
+                let hole = db.create_finding(scan, None, "x", "sqli", "High", "high", "executed-live", "s", "p", "", "").unwrap().id;
+                db.enqueue_fix(hole).unwrap();
+                if name == "nobody needs it" {
+                    db.update_finding_status(hole, "ignored", None).unwrap();
+                }
+            }
+            scans.push(scan);
+        }
+        db.set_fixes_paused(scans[2], true).unwrap();
+        db.next_fix(scans[1]).unwrap().unwrap(); // being prepared, none waits
+        db.create_pending_approval(Some(scans[6]), "worker-1", "bash_exec", "{}", "r").unwrap();
+
+        let all = a.get("/active-scans").await;
+        assert_eq!(all["limit"], 2);
+        let rows: Vec<_> = all["scans"].as_array().unwrap().iter().map(|s| (s["website_name"].as_str().unwrap(), s["active"].as_bool().unwrap())).collect();
+        assert_eq!(rows, [("running", true), ("verifying", true), ("preparing", false)]);
+        let first = &all["scans"][0];
+        assert_eq!((&first["id"], &first["pending_approvals"], &first["fixes"]["pending"]), (&json!(scans[6]), &json!(1), &json!(1)));
+        assert!(first["progress"]["phase"].is_string() && first["website_id"].is_number());
     }
 
     #[tokio::test]
