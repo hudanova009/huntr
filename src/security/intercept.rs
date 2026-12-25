@@ -70,6 +70,16 @@ impl Interceptor {
             });
         }
 
+        // Its scope went with it, so nothing would limit it anymore.
+        if let Some(eid) = exploration_id {
+            if self.db.get_task(eid)?.is_none() {
+                return Ok(GateDecision::Deny {
+                    reason: tr!("Scan ini sudah dihapus", "This scan was deleted"),
+                    decided_by: "system".to_string(),
+                });
+            }
+        }
+
         // 1. Target Scope Gate check for network-touching tools
         if target_gate {
             if let Some(eid) = exploration_id {
@@ -528,6 +538,18 @@ mod tests {
         }
         let near = json!({"command": "curl http://127.0.0.1:87870/ http://127.0.0.1:3000/8787"});
         assert!(matches!(gate.evaluate(Some(scans[1]), "w", "bash_exec", &near, true, false).await.unwrap(), GateDecision::Allow { .. }));
+    }
+
+    /// Its scope is gone, so nothing would limit it.
+    #[tokio::test]
+    async fn a_deleted_scan_reaches_nothing() {
+        let db = Database::open_in_memory(crate::crypto::SecretBox::from_bytes([4u8; 32])).unwrap();
+        let scan = db.create_task("s", "", "g", &[("url".into(), "http://a.id".into())], true, false, false).unwrap().id;
+        let gate = Interceptor::new(db.clone());
+        let input = json!({"url": "http://a.id/x"});
+        assert!(matches!(gate.evaluate(Some(scan), "w", "web_fetch", &input, true, false).await.unwrap(), GateDecision::Allow { .. }));
+        db.delete_task(scan).unwrap();
+        assert!(matches!(gate.evaluate(Some(scan), "w", "web_fetch", &input, true, false).await.unwrap(), GateDecision::Deny { .. }));
     }
 
     /// Any name can lead to this computer.

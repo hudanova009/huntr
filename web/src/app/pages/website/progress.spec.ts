@@ -67,6 +67,14 @@ describe('Progress', () => {
   }
   afterEach(() => TestBed.resetTestingModule());
 
+  it('says how the verification ended, once it did', () => {
+    const verification_summary = 'Verifikasi browser selesai: 1 terbukti. AI berhenti menjawab, jadi sisanya belum diperiksa.';
+    expect(open({ verification_status: 'done', verification_summary }).text()).toContain('AI berhenti menjawab');
+    TestBed.resetTestingModule();
+    // Left over from before the scan went on.
+    expect(open({ status: 'running', verification_status: 'pending', verification_summary }).text()).not.toContain('AI berhenti menjawab');
+  });
+
   it('pauses a running scan once, then updates', () => {
     const { api, fixture, buttons } = open({ status: 'running' });
     expect(buttons()).not.toContain('Lanjutkan');

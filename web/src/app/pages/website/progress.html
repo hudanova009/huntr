@@ -69,6 +69,9 @@
         </li>
       }
     </ol>
+    @if (verified(); as result) {
+      <p class="muted verified">{{ result }}</p>
+    }
   </section>
 
   @if (scan.fixes?.total) {

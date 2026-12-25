@@ -4,7 +4,7 @@ use crate::agent::prompts::{
     localized, FUNCTIONAL_MAP_PROMPT, GOALS_PROMPT, PLANNER_PROMPT, VERIFY_PROMPT, WORKER_PROMPT,
 };
 use crate::agent::tools::{
-    execute_tool, functional_tools, goals_tools, planner_tools, verify_tools, worker_tools,
+    execute_tool, functional_tools, goals_tools, planner_tools, shell_folder, verify_tools, worker_tools,
     ToolContext,
 };
 use crate::browser::BrowserClient;
@@ -295,18 +295,18 @@ impl Engine {
     /// Finish any mandatory verification interrupted by a daemon restart. The stage
     /// runs after a task is already `achieved`, so `resume_running_tasks` (which only
     /// picks up `running` tasks) would otherwise leave it stuck forever.
-    pub async fn resume_interrupted_verifications(&self) {
-        let Ok(tasks) = self.db.list_tasks() else {
+    /// Each is a scan at work again: side by side, and gone when the scan is deleted.
+    pub fn resume_interrupted_verifications(&self) {
+        let Ok(scans) = self.db.active_scans() else {
             return;
         };
-        for t in tasks {
-            if t.status == "achieved" && matches!(t.verification_status.as_str(), "pending" | "running") {
-                if t.verification_status == "running" {
-                    // Re-arm an interrupted run so run_verification_stage will execute it.
-                    let _ = self.db.set_task_verification(t.id, "pending", None);
-                }
+        let mut map = self.running.lock().unwrap();
+        for t in scans {
+            if t.status == "achieved" && !map.contains_key(&t.id) {
                 tracing::info!("Resuming interrupted verification for task #{}", t.id);
-                self.run_verification_stage(t.id).await;
+                // An interrupted run is marked "running"; the stage only starts a pending one.
+                let _ = self.db.set_task_verification(t.id, "pending", None);
+                self.spawn_scan(&mut map, t.id, false);
             }
         }
     }
@@ -358,6 +358,7 @@ impl Engine {
         if let Some(rt) = self.running.lock().unwrap().remove(&exploration_id) {
             rt.handle.abort();
         }
+        let _ = std::fs::remove_dir_all(shell_folder(exploration_id));
         self.stop_fixer(exploration_id);
         self.stop_retests_of_scan(exploration_id);
         self.todos.lock().unwrap().remove(&exploration_id);
@@ -1047,19 +1048,25 @@ impl Engine {
             let done: Vec<i64> = judged().into_iter().filter(|r| !before.contains(r)).map(|(_, finding)| finding).collect();
             let left: Vec<&FindingRecord> = findings.iter().filter(|f| !done.contains(&f.id)).collect();
             if left.is_empty() && !findings.is_empty() {
-                break false;
+                break None;
             }
             let Err(e) = self
                 .run_agent_turns(exploration_id, None, "verifier", VERIFY_PROMPT, &request(&left), &verify_tools(), max_turns, false, &ledger)
                 .await
             else {
-                break false;
+                break None;
             };
-            self.emit(exploration_id, "verifier", "error", &tr!("Verifikasi gagal: {}", "Verification failed: {}", e));
+            let msg = tr!("Verifikasi gagal: {}", "Verification failed: {}", e);
+            let _ = self.db.record_activity(exploration_id, None, Some("verifier"), "error", None, true, Some(&msg), Some(&msg), 0, 0);
+            self.emit(exploration_id, "verifier", "error", &msg);
             tries += 1;
+            if !is_temporary(&e) {
+                let why: String = e.to_string().chars().take(300).collect();
+                break Some(tr!("Berhenti lebih awal, jadi sisanya belum diperiksa: {}", "It stopped early, so the rest was not checked: {}", why));
+            }
             // It fills a place for scans, so it cannot wait for the AI forever.
-            if !is_temporary(&e) || tries == VERIFY_TRIES {
-                break true;
+            if tries == VERIFY_TRIES {
+                break Some(tr!("AI berhenti menjawab, jadi sisanya belum diperiksa.", "The AI stopped answering, so the rest was not checked."));
             }
             tokio::time::sleep(self.busy_wait).await;
         };
@@ -1076,10 +1083,9 @@ impl Engine {
                 verified, not_repro, blocked, findings.len()
             ),
         };
-        let summary = if stopped_early {
-            tr!("{} AI berhenti menjawab, jadi sisanya belum diperiksa.", "{} The AI stopped answering, so the rest was not checked.", summary)
-        } else {
-            summary
+        let summary = match stopped_early {
+            Some(why) => format!("{summary} {why}"),
+            None => summary,
         };
         let _ = self.db.set_task_verification(exploration_id, "done", Some(&summary));
         self.emit(exploration_id, "verifier", "status", &summary);
@@ -1688,9 +1694,9 @@ mod tests {
         db.update_task_status(task.id, "achieved").unwrap();
         // Simulate a daemon crash mid-verification: status achieved, verification stuck "running".
         db.set_task_verification(task.id, "running", None).unwrap();
-        eng.resume_interrupted_verifications().await;
+        eng.resume_interrupted_verifications();
         // Must re-arm and drive it to a terminal state, never leave it stuck at "running".
-        assert_eq!(db.get_task(task.id).unwrap().unwrap().verification_status, "skipped");
+        until("it is decided", || end_of(&db, task.id).2 == "skipped").await;
     }
 
     #[tokio::test]
@@ -1858,6 +1864,49 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn interrupted_verifications_go_on_side_by_side() {
+        let (mut eng, db) = test_engine();
+        eng.busy_wait = Duration::from_millis(60);
+        let asked: Arc<Mutex<Vec<String>>> = Arc::default();
+        let heard = asked.clone();
+        use_ai(&db, move |body| {
+            heard.lock().unwrap().push(about(body, &["alfa", "beta"]).to_string());
+            Some(json!({"http": 429, "error": "requests per day"}))
+        })
+        .await;
+        let scans = [("http://a.id", "alfa"), ("http://b.id", "beta")].map(|(address, word)| {
+            let scan = scan_of(&db, address);
+            db.create_finding(scan, None, word, "sqli", "High", "high", "executed-live", "s", "p", "", "").unwrap();
+            db.update_task_status(scan, "achieved").unwrap();
+            db.set_task_verification(scan, "running", None).unwrap();
+            scan
+        });
+        eng.resume_interrupted_verifications();
+        let times = |word: &str| asked.lock().unwrap().iter().filter(|w| *w == word).count();
+        until("both are asked about", || times("alfa") > 0 && times("beta") > 0).await;
+        assert!(times("alfa") < VERIFY_TRIES && times("beta") < VERIFY_TRIES, "one after the other");
+
+        eng.stop_task_for_delete(scans[0]);
+        db.delete_task(scans[0]).unwrap();
+        let (gone, other) = (times("alfa"), times("beta"));
+        until("the other one goes on", || times("beta") >= other + 4).await;
+        assert!(times("alfa") <= gone + 1, "a deleted scan is still verified");
+    }
+
+    #[tokio::test]
+    async fn the_owner_sees_why_a_verification_stopped() {
+        let (eng, db) = test_engine();
+        use_ai(&db, |_| Some(json!({"http": 400, "error": "no such model"}))).await;
+        let scan = scan_of(&db, "http://a.id");
+        db.create_finding(scan, None, "SQLi", "sqli", "High", "high", "executed-live", "s", "p", "", "").unwrap();
+        db.update_task_status(scan, "paused").unwrap();
+        eng.finish_scan(scan).unwrap();
+        until("the verification ends", || end_of(&db, scan).2 == "done").await;
+        let said = db.get_task(scan).unwrap().unwrap().verification_summary;
+        assert!(said.contains("no such model") && !said.contains("berhenti menjawab"), "{said}");
+    }
+
+    #[tokio::test]
     async fn an_ai_that_stays_busy_does_not_verify_forever() {
         let (eng, db) = test_engine();
         use_ai(&db, |_| Some(json!({"http": 429, "error": "requests per day"}))).await;
@@ -1867,7 +1916,9 @@ mod tests {
         eng.finish_scan(scan).unwrap();
         until("the verification ends", || end_of(&db, scan).2 == "done").await;
         let said = db.get_task(scan).unwrap().unwrap().verification_summary;
-        assert!(said.contains("AI"), "the owner must see that nothing was checked: {said}");
+        assert!(said.contains("AI berhenti menjawab"), "the owner must see that nothing was checked: {said}");
+        let waits = db.list_activity(scan, 100).unwrap().into_iter().filter(|a| a.kind == "error" && a.summary.as_deref().unwrap_or_default().contains("429")).count();
+        assert_eq!(waits, VERIFY_TRIES, "the owner sees that it waits for the AI");
         until("its place is free", || eng.active_scans().unwrap().is_empty()).await;
     }
 

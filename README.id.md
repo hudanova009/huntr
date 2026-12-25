@@ -129,7 +129,7 @@ Status tersimpan di **database SQLite mode WAL** tertanam — task, graf ganda, 
 ### Bukti, bukan log obrolan
 
 - **Satu website, banyak scan.** Setiap website menyimpan scan, temuan, lalu lintas, akun uji, dan folder kodenya sendiri; scan ulang kapan saja dan pindah di antara hasilnya.
-- **Dua scan sekaligus.** *Scan aktif* di bagian atas setiap halaman menunjukkan apa yang sedang berjalan dan sudah sampai mana, dan satu klik memindahkan Anda di antaranya. Batasnya bisa diubah di **Pengaturan → Kecepatan**; scan yang harus menunggu menyebutkan alasannya.
+- **Dua scan sekaligus.** *Scan aktif* di bagian atas setiap halaman menunjukkan apa yang sedang berjalan dan sudah sampai mana, dan satu klik memindahkan Anda di antaranya. Batasnya bisa diubah di **Pengaturan → Kecepatan**; scan yang tidak muat ditolak beserta alasannya.
 - **Temuan terikat trafik.** Tiap temuan merujuk request dan response persis yang ditangkap recording proxy atau tool raw-HTTP.
 - **Browser langsung, terekam.** Sidecar Playwright mengendalikan Chrome/Edge sungguhan; operator bisa menonton langsung, mengambil alih sesi, atau membiarkan agen berjalan.
 - **Laporan tiga format.** Ekspor scan apa pun sebagai Markdown, CSV, atau JSON — langsung dari UI atau `haven report`.

@@ -37,6 +37,11 @@ export class Progress {
   /** Why this scan cannot go on or verify its findings now. */
   protected readonly waits = computed(() => (this.active() ? '' : this.store.blocked()));
   protected readonly ended = computed(() => endReason(this.t(), this.store.scan()!));
+  /** What the verification says about itself, once it ended. */
+  protected readonly verified = computed(() => {
+    const { status, verification_status, verification_summary } = this.store.scan()!;
+    return status === 'achieved' && ['done', 'skipped'].includes(verification_status ?? '') ? verification_summary : '';
+  });
   protected readonly fixesPaused = computed(() => fixesPaused(this.store.scan()!));
   protected readonly sending = signal(false);
 

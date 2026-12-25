@@ -509,6 +509,7 @@ impl LlmPool {
             return Err(http_error("OpenAI", status, &raw_text));
         }
         let v: Value = serde_json::from_str(&raw_text)?;
+        refuse_error_inside("OpenAI", &v)?;
         let msg = v.pointer("/choices/0/message").cloned().unwrap_or(json!({}));
         let text = msg
             .get("content")
@@ -630,6 +631,7 @@ impl LlmPool {
         }
 
         let v: Value = serde_json::from_str(&raw_text)?;
+        refuse_error_inside("OpenAI Responses", &v)?;
         let mut text = String::new();
         let mut tool_calls = Vec::new();
         if let Some(outputs) = v.get("output").and_then(|o| o.as_array()) {
@@ -767,6 +769,16 @@ fn http_error(service: &str, status: reqwest::StatusCode, answer: &str) -> anyho
     if busy { Busy(why).into() } else { anyhow!(why) }
 }
 
+/// Some services answer "200 OK" and write the refusal inside.
+fn refuse_error_inside(service: &str, answer: &Value) -> Result<()> {
+    let Some(error) = ["/error", "/choices/0/error"].iter().find_map(|at| answer.pointer(at)).filter(|e| !e.is_null()) else {
+        return Ok(());
+    };
+    let code = error.get("code").and_then(|c| c.as_u64().or_else(|| c.as_str()?.parse().ok()));
+    let status = code.and_then(|c| reqwest::StatusCode::from_u16(c as u16).ok()).unwrap_or(reqwest::StatusCode::OK);
+    Err(http_error(service, status, &error.to_string()))
+}
+
 /// Whether the AI service may answer the same request later: it is busy, used up
 /// for now, too slow, or not running. Never read from a text: the AI and the
 /// tested application write texts too.
@@ -848,6 +860,28 @@ mod tests {
         let built = build_openai_messages("sys", &[tool_result]);
         let tool_msg = built.iter().find(|m| m["role"] == "tool").unwrap();
         assert_eq!(tool_msg["name"].as_str(), Some("browser_navigate"));
+    }
+
+    /// Some services answer "200 OK" and write the refusal inside.
+    #[tokio::test]
+    async fn a_refusal_inside_a_good_answer_is_an_error() {
+        use axum::{routing::post, Json, Router};
+        for (answer, busy) in [
+            (json!({"error": {"code": 429, "message": "requests per day"}}), true),
+            (json!({"choices": [{"message": {"content": ""}, "error": {"code": 502, "message": "provider, requests per day"}}]}), true),
+            (json!({"error": {"code": "rate_limit_exceeded", "message": "requests per day"}}), true),
+            (json!({"error": {"code": 402, "message": "no credits"}}), false),
+        ] {
+            let db = Database::open_in_memory(crate::crypto::SecretBox::from_bytes([5u8; 32])).unwrap();
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = format!("http://{}/v1", listener.local_addr().unwrap());
+            let said = answer.clone();
+            let app = Router::new().route("/v1/chat/completions", post(move || async move { Json(said) }));
+            tokio::spawn(async move { axum::serve(listener, app).await });
+            db.upsert_llm_profile("main", "openai", &url, "", "m", "", 1, true, 200, 0).unwrap();
+            let refused = LlmPool::new(db).unwrap().complete(None, "test", "s", &[], &[], false).await;
+            assert_eq!(refused.as_ref().map(|_| ()).map_err(is_temporary), Err(busy), "{answer}");
+        }
     }
 
     /// Used up for today, with a second service that never works.

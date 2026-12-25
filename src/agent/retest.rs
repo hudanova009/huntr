@@ -354,7 +354,8 @@ mod tests {
     async fn closed_marks_patch_and_finding() {
         let lab = lab(StatusCode::OK).await;
         // An answer from before the fix proves nothing.
-        lab.eng.egress.cache_put(format!("GET:{}/search?q='", lab.address), "old".into());
+        let search = format!("{}/search?q='", lab.address);
+        lab.eng.egress.cache_put(crate::agent::tools::answer_key(lab.record().exploration_id, &search, None), "old".into());
         let p = lab.retest(report(false, true)).await;
         assert_eq!((p.retest_state.as_str(), p.status.as_str()), ("closed", "verified_fixed"), "{}", p.retest_result);
         assert!(p.retest_result.contains("what the AI saw"));

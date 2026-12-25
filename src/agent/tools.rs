@@ -403,7 +403,7 @@ pub async fn execute_tool(ctx: &ToolContext, name: &str, args: &Value) -> Result
                 .and_then(|v| v.as_str())
                 .ok_or_else(|| anyhow!("missing 'command'"))?;
             let timeout_secs = args.get("timeout_secs").and_then(|v| v.as_u64()).unwrap_or(60).min(300);
-            run_shell_command(cmd, timeout_secs).await
+            run_shell_command(cmd, timeout_secs, &shell_folder(ctx.exploration_id)).await
         }
         "web_fetch" => {
             let url = args
@@ -418,7 +418,7 @@ pub async fn execute_tool(ctx: &ToolContext, name: &str, args: &Value) -> Result
             let body = args.get("body").and_then(|v| v.as_str()).unwrap_or("");
 
             // Check GET cache in egress governor
-            let cache_key = format!("{}:{}", method_str, url);
+            let cache_key = answer_key(ctx.exploration_id, url, args.get("headers"));
             if method_str == "GET" {
                 if let Some(cached) = ctx.egress.cache_get(&cache_key) {
                     return Ok(cached);
@@ -887,7 +887,20 @@ fn redirects_in_scope(ctx: &ToolContext) -> Result<reqwest::redirect::Policy> {
     }))
 }
 
-async fn run_shell_command(command: &str, timeout_secs: u64) -> Result<String> {
+/// Under what a GET answer is remembered. Another scan, or the same one with
+/// another login, must ask for itself.
+pub(super) fn answer_key(exploration_id: i64, url: &str, headers: Option<&Value>) -> String {
+    format!("{exploration_id} {url} {}", headers.unwrap_or(&Value::Null))
+}
+
+/// Where the shell commands of a scan run, so that files such as a cookie jar
+/// are not shared with another scan.
+pub(super) fn shell_folder(exploration_id: i64) -> std::path::PathBuf {
+    std::env::temp_dir().join(format!("haven-{}", std::process::id())).join(format!("scan-{exploration_id}"))
+}
+
+async fn run_shell_command(command: &str, timeout_secs: u64, folder: &std::path::Path) -> Result<String> {
+    std::fs::create_dir_all(folder)?;
     #[cfg(windows)]
     let child = {
         let git_bash_candidates = [
@@ -901,6 +914,7 @@ async fn run_shell_command(command: &str, timeout_secs: u64) -> Result<String> {
         {
             Command::new(bash_path)
                 .kill_on_drop(true)
+                .current_dir(folder)
                 .args(["-c", command])
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
@@ -912,6 +926,7 @@ async fn run_shell_command(command: &str, timeout_secs: u64) -> Result<String> {
             );
             Command::new("powershell")
                 .kill_on_drop(true)
+                .current_dir(folder)
                 .args(["-NoProfile", "-Command", &wrapped])
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
@@ -922,6 +937,7 @@ async fn run_shell_command(command: &str, timeout_secs: u64) -> Result<String> {
     #[cfg(not(windows))]
     let child = Command::new("bash")
         .kill_on_drop(true)
+        .current_dir(folder)
         .args(["-c", command])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -1695,6 +1711,44 @@ mod tests {
             todos: Default::default(),
             claims: Default::default(),
         }
+    }
+
+    /// A second scan in the same HAVEN.
+    fn next_to(ctx: &ToolContext, address: &str) -> ToolContext {
+        let scan = ctx.db.create_task("next", "", "g", &[("url".into(), address.into())], true, false, false).unwrap();
+        ToolContext { exploration_id: scan.id, ..ctx.clone() }
+    }
+
+    #[tokio::test]
+    async fn stored_answers_belong_to_one_scan_and_one_login() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/users", listener.local_addr().unwrap());
+        let app = axum::Router::new().fallback(|headers: axum::http::HeaderMap| async move { if headers.contains_key("cookie") { "ADMIN PAGE" } else { "please log in" } });
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        let one = ctx_for(&url);
+        let two = next_to(&one, &url);
+        let (guest, admin) = (json!({"url": url}), json!({"url": url, "headers": {"Cookie": "s=admin"}}));
+        for _ in 0..2 {
+            assert!(execute_tool(&one, "web_fetch", &admin).await.unwrap().contains("ADMIN PAGE"));
+        }
+        for ctx in [&two, &one] {
+            let answer = execute_tool(ctx, "web_fetch", &guest).await.unwrap();
+            assert!(answer.contains("please log in"), "{answer}");
+        }
+        let sent = |ctx: &ToolContext| ctx.db.search_traffic(Some(ctx.exploration_id), None, None, 10).unwrap().len();
+        assert_eq!((sent(&one), sent(&two)), (2, 1), "only the same request is answered from memory");
+    }
+
+    #[tokio::test]
+    async fn shell_commands_of_a_scan_have_their_own_folder() {
+        let one = mem_tool_ctx();
+        let two = next_to(&one, "http://other.id");
+        let run = |ctx: ToolContext, command: &'static str| async move { execute_tool(&ctx, "bash_exec", &json!({"command": command})).await.unwrap() };
+        run(one.clone(), "echo session-one > haven-login.txt").await;
+        let other = run(two, "cat haven-login.txt").await;
+        let own = run(one, "cat haven-login.txt").await;
+        assert!(own.contains("session-one"), "{own}");
+        assert!(!other.contains("session-one"), "{other}");
     }
 
     fn rand_suffix() -> u64 {

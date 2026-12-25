@@ -129,7 +129,7 @@ State lives in an embedded **SQLite database in WAL mode** — tasks, the dual g
 ### Evidence, not chat logs
 
 - **One website, many scans.** Every website keeps its own scans, findings, traffic, test accounts and code folder; scan it again at any time and switch between results.
-- **Two scans at the same time.** *Active scans* at the top of every page shows what is running and how far it is, and one click switches between them. The limit can be changed under **Settings → Speed**; a scan that has to wait says why.
+- **Two scans at the same time.** *Active scans* at the top of every page shows what is running and how far it is, and one click switches between them. The limit can be changed under **Settings → Speed**; a scan that does not fit is refused with the reason.
 - **Traffic-bound findings.** Every finding references the exact request and response captured by the recording proxy or the raw-HTTP tool.
 - **Live browser, recorded.** A Playwright sidecar drives real Chrome/Edge; the operator can watch it live, take over the session, or let the agent run.
 - **Reports in three formats.** Export any scan as Markdown, CSV, or JSON — straight from the UI or `haven report`.
