@@ -1,5 +1,6 @@
 //! Website endpoints: the site itself, its scans, code source and test accounts.
 
+use super::screenshots::{is_pending, screenshot_reason, start_capture};
 use super::{default_true, ApiError, AppState, CreateCredReq, UpsertLocalCodeReq, UpsertSshReq};
 use crate::db::{SshTargetRecord, TaskRecord, WebsiteRecord};
 use crate::tr;
@@ -31,11 +32,11 @@ pub(super) fn routes() -> Router<AppState> {
         .route("/code-source/check", post(check_code_source))
 }
 
-fn bad_request(message: impl ToString) -> ApiError {
+pub(super) fn bad_request(message: impl ToString) -> ApiError {
     ApiError { status: StatusCode::BAD_REQUEST, message: message.to_string() }
 }
 
-fn load(st: &AppState, id: i64) -> Result<WebsiteRecord, ApiError> {
+pub(super) fn load(st: &AppState, id: i64) -> Result<WebsiteRecord, ApiError> {
     st.db
         .get_website(id)?
         .ok_or_else(|| ApiError::not_found(tr!("Website tidak ditemukan.", "Website not found.")))
@@ -136,6 +137,8 @@ fn summary(st: &AppState, site: &WebsiteRecord, scans: &[TaskRecord]) -> Result<
         json!({ "configured": false, "kind": "none", "root": "" })
     };
     let mut value = json!(site);
+    value["screenshot_pending"] = json!(is_pending(st, site.id));
+    value["screenshot_error"] = json!(screenshot_reason(&site.screenshot_error));
     value["scan_count"] = json!(scans.len());
     value["last_scan"] = match scans.first() {
         Some(scan) => scan_json(st, scan)?,
@@ -200,6 +203,7 @@ async fn create(State(st): State<AppState>, Json(req): Json<CreateWebsiteReq>) -
         st.db.delete_website(site.id)?;
         return Err(e.into());
     }
+    start_capture(&st, site.id);
     let website = summary(&st, &site, &[])?;
     Ok((StatusCode::CREATED, Json(json!({ "website": website }))).into_response())
 }
@@ -226,12 +230,16 @@ async fn update(
     AxumPath(id): AxumPath<i64>,
     Json(req): Json<UpdateWebsiteReq>,
 ) -> Result<Response, ApiError> {
-    load(&st, id)?;
+    let old = load(&st, id)?;
     if let Some(taken) = address_taken(&st, &req.url, Some(id))? {
         return Ok(taken);
     }
     let site = st.db.update_website(id, &req.name, &req.url, &req.extra_scope)?;
-    Ok(Json(json!({ "website": site })).into_response())
+    if site.url != old.url {
+        start_capture(&st, id);
+    }
+    let website = summary(&st, &site, &st.db.list_website_scans(id)?)?;
+    Ok(Json(json!({ "website": website })).into_response())
 }
 
 async fn remove(State(st): State<AppState>, AxumPath(id): AxumPath<i64>) -> Result<Json<Value>, ApiError> {
@@ -402,8 +410,9 @@ fn local_entries(root: &str) -> anyhow::Result<Vec<String>> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::super::{build_router, AppState};
+    use crate::browser::BrowserClient;
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
     use axum::Router;
@@ -411,25 +420,31 @@ mod tests {
     use serde_json::{json, Value};
     use tower::ServiceExt;
 
-    struct App {
-        router: Router,
-        state: AppState,
+    pub(in crate::server) struct App {
+        pub router: Router,
+        pub state: AppState,
         dir: tempfile::TempDir,
     }
 
     fn app() -> App {
+        app_with_browser(1) // nothing listens there
+    }
+
+    /// The browser agent is never started from here: its folder does not exist.
+    pub(in crate::server) fn app_with_browser(port: u16) -> App {
         let dir = tempfile::tempdir().unwrap();
         let cfg = crate::config::AppConfig {
             data_dir: dir.path().join("data").to_string_lossy().into(),
             key_dir: dir.path().join("keys").to_string_lossy().into(),
             ..Default::default()
         };
-        let state = crate::bootstrap_runtime(&cfg).unwrap();
+        let mut state = crate::bootstrap_runtime(&cfg).unwrap();
+        state.browser = BrowserClient::new(port, dir.path().join("no-browser")).unwrap();
         App { router: build_router(state.clone(), None), state, dir }
     }
 
     impl App {
-        async fn call(&self, method: &str, path: &str, body: Value) -> (StatusCode, Value) {
+        pub(in crate::server) async fn call(&self, method: &str, path: &str, body: Value) -> (StatusCode, Value) {
             let req = Request::builder()
                 .method(method)
                 .uri(format!("/api{path}"))
@@ -441,12 +456,12 @@ mod tests {
             let bytes = res.into_body().collect().await.unwrap().to_bytes();
             (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
         }
-        async fn get(&self, path: &str) -> Value {
+        pub(in crate::server) async fn get(&self, path: &str) -> Value {
             let (status, body) = self.call("GET", path, Value::Null).await;
             assert_eq!(status, StatusCode::OK, "{path}: {body}");
             body
         }
-        async fn add(&self, body: Value) -> i64 {
+        pub(in crate::server) async fn add(&self, body: Value) -> i64 {
             let (status, body) = self.call("POST", "/websites", body).await;
             assert_eq!(status, StatusCode::CREATED, "{body}");
             body["website"]["id"].as_i64().unwrap()

@@ -1,5 +1,6 @@
 use crate::tr;
 use anyhow::{anyhow, Result};
+use base64::{engine::general_purpose::STANDARD, Engine as _};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -55,10 +56,11 @@ impl BrowserClient {
         }
         let script = self.sidecar_dir.join("server.mjs");
         if !script.exists() {
-            return Err(anyhow!(
-                "Browser agent sidecar not found at {}",
+            return Err(anyhow!(tr!(
+                "Browser HAVEN tidak ditemukan di {}.",
+                "HAVEN's browser was not found at {}.",
                 script.display()
-            ));
+            )));
         }
         // Most common setup failure: dependencies never installed. Catch it before
         // spawning node so the error names the cause and the fix instead of a vague
@@ -146,6 +148,16 @@ impl BrowserClient {
             return Err(anyhow!("Browser HTTP {}: {}", status, err_msg));
         }
         Ok(val)
+    }
+
+    /// PNG of a page as a new visitor sees it, without touching any scan's session.
+    pub async fn capture(&self, url: &str) -> Result<Vec<u8>> {
+        let reply = self.post_json("/capture", json!({ "url": url })).await?;
+        let picture = STANDARD.decode(reply["screenshot_b64"].as_str().unwrap_or_default())?;
+        if picture.is_empty() {
+            return Err(anyhow!("empty picture"));
+        }
+        Ok(picture)
     }
 
     pub async fn navigate(&self, task_id: i64, url: &str) -> Result<Value> {

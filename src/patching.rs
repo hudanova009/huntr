@@ -50,7 +50,7 @@ pub fn page_text(content: &str, start_line: usize, max_chars: usize) -> Result<S
     }
     let start = start_line.max(1);
     if start > total {
-        return Err(anyhow!("start_line {} melewati akhir file ({} baris)", start, total));
+        return Err(anyhow!(tr!("start_line {} melewati akhir file ({} baris)", "start_line {} is past the end of the file ({} lines)", start, total)));
     }
 
     let mut body = String::new();

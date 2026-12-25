@@ -474,7 +474,7 @@ impl LlmPool {
             .json(&body)
             .send()
             .await
-            .with_context(|| format!("OpenAI-compatible request to {} failed", url))?;
+            .with_context(|| tr!("Layanan AI di {} tidak bisa dihubungi", "Could not reach the AI service at {}", url))?;
 
         let status = resp.status();
         let raw_text = resp.text().await?;

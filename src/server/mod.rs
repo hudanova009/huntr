@@ -42,6 +42,7 @@ use tower::ServiceExt;
 use tower_http::cors::{AllowOrigin, Any, CorsLayer};
 use tower_http::services::{ServeDir, ServeFile};
 
+mod screenshots;
 mod websites;
 
 #[derive(Clone)]
@@ -58,6 +59,8 @@ pub struct AppState {
     pub jwt: JwtSigner,
     /// Confirmed patches are written to project files one at a time.
     pub patch_lock: std::sync::Arc<tokio::sync::Mutex<()>>,
+    /// Websites whose picture is being taken.
+    pub screenshot_jobs: std::sync::Arc<std::sync::Mutex<std::collections::HashSet<i64>>>,
 }
 
 /// Angular's dev server, the only other origin allowed to use the API.
@@ -157,6 +160,7 @@ pub fn build_router(state: AppState, static_dir: Option<PathBuf>) -> Router {
         .route("/patches/{id}/retest", post(retest_finding_patch))
         .route("/patches/{id}/rollback", post(rollback_finding_patch))
         .merge(websites::routes())
+        .merge(screenshots::routes())
         // Live SSE Stream
         .route("/events", get(sse_events))
         .fallback(unknown_api);

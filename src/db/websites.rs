@@ -17,13 +17,15 @@ pub struct WebsiteRecord {
     pub url: String,
     pub extra_scope: Vec<String>,
     pub has_screenshot: bool,
+    pub screenshot_at: Option<String>,
+    /// As reported by the browser; explained to the user when read.
     pub screenshot_error: String,
     pub created_at: String,
     pub updated_at: String,
 }
 
 const WEBSITE_COLS: &str =
-    "id, name, url, extra_scope, screenshot IS NOT NULL, screenshot_error, created_at, updated_at";
+    "id, name, url, extra_scope, screenshot IS NOT NULL, screenshot_at, screenshot_error, created_at, updated_at";
 
 fn map_website(r: &Row<'_>) -> rusqlite::Result<WebsiteRecord> {
     Ok(WebsiteRecord {
@@ -32,9 +34,10 @@ fn map_website(r: &Row<'_>) -> rusqlite::Result<WebsiteRecord> {
         url: r.get(2)?,
         extra_scope: serde_json::from_str(&r.get::<_, String>(3)?).unwrap_or_default(),
         has_screenshot: r.get(4)?,
-        screenshot_error: r.get(5)?,
-        created_at: r.get(6)?,
-        updated_at: r.get(7)?,
+        screenshot_at: r.get(5)?,
+        screenshot_error: r.get(6)?,
+        created_at: r.get(7)?,
+        updated_at: r.get(8)?,
     })
 }
 
@@ -149,7 +152,13 @@ impl Database {
                 return Err(anyhow!(tr!("Alamat {} sudah terdaftar.", "Address {} is already registered.", addr.url)));
             }
             conn.execute(
-                "UPDATE websites SET name=?1, url=?2, url_key=?3, extra_scope=?4, updated_at=?5 WHERE id=?6",
+                // A picture of the old address must not stand for the new one.
+                "UPDATE websites SET
+                     screenshot=CASE WHEN url=?2 THEN screenshot END,
+                     screenshot_at=CASE WHEN url=?2 THEN screenshot_at END,
+                     screenshot_error=CASE WHEN url=?2 THEN screenshot_error ELSE '' END,
+                     name=?1, url=?2, url_key=?3, extra_scope=?4, updated_at=?5
+                 WHERE id=?6",
                 params![
                     name,
                     addr.url,
@@ -173,6 +182,32 @@ impl Database {
                 map_website,
             )
             .optional()?)
+    }
+
+    pub fn get_website_screenshot(&self, id: i64) -> Result<Option<Vec<u8>>> {
+        let conn = self.conn.lock().unwrap();
+        Ok(conn
+            .query_row("SELECT screenshot FROM websites WHERE id=?1", params![id], |r| r.get(0))
+            .optional()?
+            .flatten())
+    }
+
+    /// False when the website is gone or no longer at `url`.
+    pub fn save_website_screenshot(&self, id: i64, url: &str, png: &[u8]) -> Result<bool> {
+        let conn = self.conn.lock().unwrap();
+        Ok(conn.execute(
+            "UPDATE websites SET screenshot=?3, screenshot_at=?4, screenshot_error='' WHERE id=?1 AND url=?2",
+            params![id, url, png, Utc::now().to_rfc3339()],
+        )? > 0)
+    }
+
+    /// Keeps the previous picture. False when the website is gone or no longer at `url`.
+    pub fn save_website_screenshot_error(&self, id: i64, url: &str, raw: &str) -> Result<bool> {
+        let conn = self.conn.lock().unwrap();
+        Ok(conn.execute(
+            "UPDATE websites SET screenshot_error=?3 WHERE id=?1 AND url=?2",
+            params![id, url, raw],
+        )? > 0)
     }
 
     pub fn find_website_by_url(&self, url: &str) -> Result<Option<WebsiteRecord>> {

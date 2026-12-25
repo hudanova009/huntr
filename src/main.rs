@@ -187,6 +187,7 @@ fn bootstrap_runtime(cfg: &AppConfig) -> Result<AppState> {
         browser,
         jwt,
         patch_lock: Default::default(),
+        screenshot_jobs: Default::default(),
     })
 }
 

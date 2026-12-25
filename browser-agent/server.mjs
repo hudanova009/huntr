@@ -152,6 +152,23 @@ async function createSession(key, headed = false, prevState = null) {
   return state;
 }
 
+/** Picture of a page in a fresh context: no cookies, and no scan session is touched. */
+async function capturePage(target) {
+  if (!/^https?:\/\//i.test(target)) throw new Error('only http and https pages can be captured');
+  const browser = await getBrowser(false);
+  const context = await browser.newContext({ viewport: VIEWPORT, ignoreHTTPSErrors: true, acceptDownloads: false });
+  try {
+    const page = await context.newPage();
+    await page.goto(target, { waitUntil: 'domcontentloaded', timeout: 18000 });
+    // Late images and scripts are nice to have, not a reason to fail.
+    await page.waitForLoadState('networkidle', { timeout: 3000 }).catch(() => {});
+    const png = await page.screenshot({ type: 'png', fullPage: false, timeout: 4000 });
+    return png.toString('base64');
+  } finally {
+    await context.close().catch(() => {});
+  }
+}
+
 async function getSession(taskId) {
   const key = String(taskId || 'default');
   const existing = sessions.get(key);
@@ -281,6 +298,10 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method !== 'POST') return sendJson(res, 405, { error: 'method not allowed' });
     const body = await readJson(req);
+    if (url.pathname === '/capture') {
+      return sendJson(res, 200, { screenshot_b64: await capturePage(String(body.url || '')) });
+    }
+
     const taskId = body.task_id ?? 'default';
     const isOperator = Boolean(body.operator);
 
