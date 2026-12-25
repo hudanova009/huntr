@@ -715,6 +715,7 @@ impl Database {
             "ALTER TABLE explorations ADD COLUMN verification_status TEXT NOT NULL DEFAULT 'pending'",
             "ALTER TABLE explorations ADD COLUMN verification_summary TEXT NOT NULL DEFAULT ''",
             "ALTER TABLE explorations ADD COLUMN verified_at TEXT",
+            "ALTER TABLE findings ADD COLUMN finding_type TEXT NOT NULL DEFAULT 'keamanan'",
         ] {
             let _ = conn.execute(stmt, []);
         }
@@ -3030,6 +3031,25 @@ mod tests {
             .unwrap();
         assert_eq!(bug.finding_type, "fungsional");
         assert_eq!(db.list_findings(Some(task.id)).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn test_migration_adds_finding_type_to_legacy_findings() {
+        // Simulate a database created BEFORE the finding_type column existed.
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE findings (id INTEGER PRIMARY KEY, report_md TEXT NOT NULL DEFAULT '', created_at TEXT, updated_at TEXT);",
+        )
+        .unwrap();
+        Database::run_migrations(&conn);
+        let cols: Vec<String> = conn
+            .prepare("PRAGMA table_info(findings)")
+            .unwrap()
+            .query_map([], |r| r.get::<_, String>(1))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect();
+        assert!(cols.iter().any(|c| c == "finding_type"), "migration must add finding_type, got {:?}", cols);
     }
 
     #[test]
