@@ -5,6 +5,8 @@
 
 pub mod bundle;
 pub mod dirs;
+pub mod port;
+pub mod spawn;
 
 // Re-export the helpers used so far; later tasks (bundle, shell, build) extend
 // this list as they consume base_dir / log_path / version_string.

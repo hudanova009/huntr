@@ -121,7 +121,10 @@ fn run_one(bin: &Path, args: &[String], timeout: Duration) -> Result<String> {
     let bin = bin.to_path_buf();
     let args = args.to_vec();
     thread::spawn(move || {
-        let out = Command::new(&bin).args(&args).output();
+        let mut cmd = Command::new(&bin);
+        cmd.args(&args);
+        crate::pack::spawn::hidden(&mut cmd);
+        let out = cmd.output();
         let _ = tx.send(out);
     });
     match rx.recv_timeout(timeout) {

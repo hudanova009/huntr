@@ -94,6 +94,7 @@ impl BrowserClient {
             .env("HUNTR_OWN_PORTS", own_ports().iter().map(u16::to_string).collect::<Vec<_>>().join(","))
             .stdout(Stdio::null())
             .stderr(Stdio::piped());
+        crate::pack::spawn::hidden(&mut cmd);
         let mut child = cmd
             .spawn()
             .map_err(|e| anyhow!(tr!("Browser HUNTR tidak bisa dijalankan ({}). Pastikan Node.js terpasang.", "HUNTR's browser could not start ({}). Make sure Node.js is installed.", e)))?;

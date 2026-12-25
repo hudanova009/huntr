@@ -49,6 +49,16 @@ russh-sftp = "2.0"
 # Single-exe only: embed the UI bundle and playbooks into the binary.
 rust-embed = { version = "8", optional = true, features = ["mime-guess"] }
 
+[target.'cfg(windows)'.dependencies]
+# Kill-on-close Job Object so the browser-agent (and the browsers it starts) die
+# when HUNTR exits, including a forced kill (spec §6). Used by both builds.
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+] }
+
 [dev-dependencies]
 tempfile = "3"
 tower = { version = "0.5", features = ["util"] }

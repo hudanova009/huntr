@@ -204,12 +204,10 @@ fn ensure_branch(root: &Path, branch: &str) {
         return;
     }
     let git = |args: &[&str]| {
-        std::process::Command::new("git")
-            .current_dir(root)
-            .args(args)
-            .output()
-            .map(|o| o.status.success())
-            .unwrap_or(false)
+        let mut cmd = std::process::Command::new("git");
+        cmd.current_dir(root).args(args);
+        crate::pack::spawn::hidden(&mut cmd);
+        cmd.output().map(|o| o.status.success()).unwrap_or(false)
     };
     if !git(&["rev-parse", "--verify", "--quiet", &format!("refs/heads/{}", branch)]) {
         git(&["checkout", "-b", branch]);

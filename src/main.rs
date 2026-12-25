@@ -36,7 +36,7 @@ use crate::report::{render_csv, render_markdown};
 use crate::security::intercept::Interceptor;
 use crate::server::AppState;
 use crate::traffic::TrafficManager;
-use anyhow::{Context, Result};
+use anyhow::Result;
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 use tracing_subscriber::EnvFilter;
@@ -217,10 +217,13 @@ fn bootstrap_runtime(cfg: &AppConfig) -> Result<AppState> {
 /// Take the port before opening the database: a second HUNTR must stop here, not
 /// migrate data the running one still uses.
 async fn start_server(cfg: &AppConfig) -> Result<(tokio::net::TcpListener, AppState)> {
-    let listener = tokio::net::TcpListener::bind(&cfg.listen_addr)
-        .await
-        .with_context(|| tr!("alamat {} sudah dipakai; mungkin HUNTR lain masih berjalan", "address {} is already in use; another HUNTR may be running", cfg.listen_addr))?;
-    Ok((listener, bootstrap_runtime(cfg)?))
+    // Packaged: step around a foreign program on the port, refuse a second HUNTR.
+    // Default build: bind the configured address or error, as before. Thread the
+    // address actually bound back into cfg so the UI, log and tray report it.
+    let (listener, real_addr) = pack::port::bind_or_fallback(&cfg.listen_addr).await?;
+    let mut cfg = cfg.clone();
+    cfg.listen_addr = real_addr;
+    Ok((listener, bootstrap_runtime(&cfg)?))
 }
 
 /// Same protection for one-off commands, which do not need the port themselves.
@@ -354,6 +357,9 @@ async fn main() -> Result<()> {
             if let Some(p) = proxy_addr {
                 cfg.proxy_addr = p;
             }
+            // Open the kill-on-close process group before any child spawns, so the
+            // browser-agent and the browsers it starts die when HUNTR exits (§6).
+            pack::spawn::kill_group();
             let (listener, state) = start_server(&cfg).await?;
             state.engine.resume_running_tasks();
             state.engine.resume_interrupted_verifications();
@@ -407,9 +413,25 @@ mod tests {
     #[tokio::test]
     async fn second_instance_never_migrates_a_database_in_use() {
         let dir = tempfile::tempdir().unwrap();
-        let running = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        // The port is held by a stand-in for the first HUNTR: it answers /health
+        // as HUNTR, so the packaged build refuses a second instance here instead
+        // of falling back around it (which it does for a foreign holder).
+        let holder = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = holder.local_addr().unwrap().to_string();
+        let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<()>();
+        let server = tokio::spawn(async move {
+            let app = axum::Router::new().route(
+                "/health",
+                axum::routing::get(|| async { axum::Json(serde_json::json!({ "name": "HUNTR" })) }),
+            );
+            let _ = axum::serve(holder, app)
+                .with_graceful_shutdown(async {
+                    let _ = stop_rx.await;
+                })
+                .await;
+        });
         let cfg = AppConfig {
-            listen_addr: running.local_addr().unwrap().to_string(),
+            listen_addr: addr,
             data_dir: dir.path().to_string_lossy().into(),
             key_dir: dir.path().join("keys").to_string_lossy().into(),
             ..Default::default()
@@ -431,7 +453,10 @@ mod tests {
         assert!(error.contains("hentikan"), "{error}");
         assert!(needs_migration(&cfg.db_path()).unwrap());
 
-        drop(running);
+        // Stop the stand-in and let the port free, then migration proceeds.
+        let _ = stop_tx.send(());
+        let _ = server.await;
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         open_for_command(&cfg).unwrap();
         assert!(!needs_migration(&cfg.db_path()).unwrap());
     }

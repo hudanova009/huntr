@@ -922,36 +922,41 @@ async fn run_shell_command(command: &str, timeout_secs: u64, folder: &std::path:
             .iter()
             .find(|p| std::path::Path::new(p).exists())
         {
-            Command::new(bash_path)
-                .kill_on_drop(true)
+            let mut cmd = Command::new(bash_path);
+            cmd.kill_on_drop(true)
                 .current_dir(folder)
                 .args(["-c", command])
                 .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn()?
+                .stderr(Stdio::piped());
+            crate::pack::spawn::hidden(&mut cmd);
+            cmd.spawn()?
         } else {
             let wrapped = format!(
                 "Remove-Item Alias:curl -Force -ErrorAction SilentlyContinue; {}",
                 command
             );
-            Command::new("powershell")
-                .kill_on_drop(true)
+            let mut cmd = Command::new("powershell");
+            cmd.kill_on_drop(true)
                 .current_dir(folder)
                 .args(["-NoProfile", "-Command", &wrapped])
                 .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn()?
+                .stderr(Stdio::piped());
+            crate::pack::spawn::hidden(&mut cmd);
+            cmd.spawn()?
         }
     };
 
     #[cfg(not(windows))]
-    let child = Command::new("bash")
-        .kill_on_drop(true)
-        .current_dir(folder)
-        .args(["-c", command])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
+    let child = {
+        let mut cmd = Command::new("bash");
+        cmd.kill_on_drop(true)
+            .current_dir(folder)
+            .args(["-c", command])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        crate::pack::spawn::hidden(&mut cmd);
+        cmd.spawn()?
+    };
 
     let output = timeout(Duration::from_secs(timeout_secs), child.wait_with_output())
         .await
