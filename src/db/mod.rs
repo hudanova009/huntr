@@ -1,4 +1,4 @@
-mod migrate;
+pub(crate) mod migrate;
 mod websites;
 
 pub use websites::WebsiteRecord;
@@ -2501,6 +2501,17 @@ impl Database {
                updated_at=?4
              WHERE id=?5",
             params![status, backup_path, retest_result, now, id],
+        )?;
+        Ok(())
+    }
+
+    /// Store a retest summary. Leaves the status alone: it may have changed while
+    /// the replay was running.
+    pub fn set_patch_retest_result(&self, id: i64, summary: &str) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "UPDATE finding_patches SET retest_result=?1, updated_at=?2 WHERE id=?3",
+            params![summary, Utc::now().to_rfc3339(), id],
         )?;
         Ok(())
     }

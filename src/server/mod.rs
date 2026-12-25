@@ -18,8 +18,9 @@ use crate::traffic::TrafficManager;
 use crate::wire::{run_race_http, send_raw_http, RaceHttpRequest, RawHttpRequest};
 use anyhow::Result;
 use axum::{
-    extract::{Path as AxumPath, Query, State},
-    http::{header, StatusCode},
+    extract::{Path as AxumPath, Query, Request, State},
+    http::{header, HeaderValue, StatusCode},
+    middleware::{self, Next},
     response::{
         sse::{Event, KeepAlive, Sse},
         IntoResponse, Response,
@@ -35,7 +36,7 @@ use std::path::PathBuf;
 use tokio::net::TcpListener;
 use tokio_stream::wrappers::BroadcastStream;
 use tokio_stream::StreamExt;
-use tower_http::cors::{Any, CorsLayer};
+use tower_http::cors::{AllowOrigin, Any, CorsLayer};
 use tower_http::services::{ServeDir, ServeFile};
 
 mod websites;
@@ -54,6 +55,34 @@ pub struct AppState {
     pub jwt: JwtSigner,
     /// Confirmed patches are written to project files one at a time.
     pub patch_lock: std::sync::Arc<tokio::sync::Mutex<()>>,
+}
+
+/// Angular's dev server, the only other origin allowed to use the API.
+const DEV_ORIGINS: [&str; 2] = ["http://localhost:4200", "http://127.0.0.1:4200"];
+
+/// Whether this is a change requested by a page from another site.
+fn is_foreign_change(req: &Request) -> bool {
+    let header = |name| req.headers().get(name).map(|v| v.to_str().unwrap_or("?"));
+    let Some(origin) = header(header::ORIGIN) else {
+        return false; // not sent by a page on another site
+    };
+    let own = origin
+        .split_once("://")
+        .is_some_and(|(_, authority)| header(header::HOST).is_some_and(|h| h.eq_ignore_ascii_case(authority)));
+    !req.method().is_safe() && !own && !DEV_ORIGINS.contains(&origin)
+}
+
+/// Browsers let any web page send requests to this machine. Without this check a
+/// scanned or malicious site could confirm patches on the operator's behalf.
+async fn reject_foreign_origins(req: Request, next: Next) -> Response {
+    if is_foreign_change(&req) {
+        return ApiError {
+            status: StatusCode::FORBIDDEN,
+            message: "Permintaan dari situs lain ditolak.".into(),
+        }
+        .into_response();
+    }
+    next.run(req).await
 }
 
 pub fn build_router(state: AppState, static_dir: Option<PathBuf>) -> Router {
@@ -128,13 +157,14 @@ pub fn build_router(state: AppState, static_dir: Option<PathBuf>) -> Router {
         .route("/events", get(sse_events));
 
     let cors = CorsLayer::new()
-        .allow_origin(Any)
+        .allow_origin(AllowOrigin::list(DEV_ORIGINS.map(HeaderValue::from_static)))
         .allow_methods(Any)
         .allow_headers(Any);
 
     let mut router = Router::new()
         .nest("/api", api)
         .with_state(state)
+        .layer(middleware::from_fn(reject_foreign_origins))
         .layer(cors);
 
     if let Some(dir) = static_dir {
@@ -149,11 +179,9 @@ pub fn build_router(state: AppState, static_dir: Option<PathBuf>) -> Router {
     router
 }
 
-pub async fn serve(state: AppState, static_dir: Option<PathBuf>) -> Result<()> {
-    let addr = state.cfg.listen_addr.clone();
+pub async fn serve(listener: TcpListener, state: AppState, static_dir: Option<PathBuf>) -> Result<()> {
+    tracing::info!("HAVEN server listening on http://{}", listener.local_addr()?);
     let app = build_router(state, static_dir);
-    let listener = TcpListener::bind(&addr).await?;
-    tracing::info!("HAVEN server listening on http://{}", addr);
     axum::serve(listener, app).await?;
     Ok(())
 }
@@ -1238,11 +1266,26 @@ async fn generate_finding_patch(
     Ok(Json(json!({ "patch": v })))
 }
 
+/// A closed tab cancels its request; a confirmed file change must still complete
+/// and be recorded.
+async fn finish_even_if_disconnected<T, E>(
+    work: impl std::future::Future<Output = std::result::Result<T, E>> + Send + 'static,
+) -> std::result::Result<T, ApiError>
+where
+    T: Send + 'static,
+    E: Into<ApiError> + Send + 'static,
+{
+    tokio::spawn(work)
+        .await
+        .map_err(|e| anyhow::anyhow!("proses terhenti: {}", e))?
+        .map_err(Into::into)
+}
+
 async fn apply_finding_patch(
     State(st): State<AppState>,
     AxumPath(id): AxumPath<i64>,
 ) -> Result<Json<Value>, ApiError> {
-    let p = apply_patch(&st.db, &st.patch_lock, id).await?;
+    let p = finish_even_if_disconnected(async move { apply_patch(&st.db, &st.patch_lock, id).await }).await?;
     Ok(Json(json!({ "ok": true, "status": p.status, "backup_path": p.backup_path })))
 }
 
@@ -1273,7 +1316,7 @@ async fn retest_finding_patch(
         None => "Temuan ini tidak punya rekaman permintaan untuk diulang; uji langkah PoC secara manual.".to_string(),
     };
     st.db
-        .update_patch_status(patch.id, &patch.status, None, Some(&summary))?;
+        .set_patch_retest_result(patch.id, &summary)?;
     Ok(Json(json!({ "ok": true, "retest_result": summary })))
 }
 
@@ -1281,7 +1324,7 @@ async fn rollback_finding_patch(
     State(st): State<AppState>,
     AxumPath(id): AxumPath<i64>,
 ) -> Result<Json<Value>, ApiError> {
-    let p = undo_patch(&st.db, &st.patch_lock, id).await?;
+    let p = finish_even_if_disconnected(async move { undo_patch(&st.db, &st.patch_lock, id).await }).await?;
     Ok(Json(json!({ "ok": true, "status": p.status })))
 }
 

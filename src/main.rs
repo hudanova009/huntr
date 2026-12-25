@@ -30,7 +30,7 @@ use crate::report::{render_csv, render_markdown};
 use crate::security::intercept::Interceptor;
 use crate::server::AppState;
 use crate::traffic::TrafficManager;
-use anyhow::Result;
+use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 use tracing_subscriber::EnvFilter;
@@ -184,6 +184,26 @@ fn bootstrap_runtime(cfg: &AppConfig) -> Result<AppState> {
     })
 }
 
+/// Take the port before opening the database: a second HAVEN must stop here, not
+/// migrate data the running one still uses.
+async fn start_server(cfg: &AppConfig) -> Result<(tokio::net::TcpListener, AppState)> {
+    let listener = tokio::net::TcpListener::bind(&cfg.listen_addr)
+        .await
+        .with_context(|| format!("alamat {} sudah dipakai; mungkin HAVEN lain masih berjalan", cfg.listen_addr))?;
+    Ok((listener, bootstrap_runtime(cfg)?))
+}
+
+/// Same protection for one-off commands, which do not need the port themselves.
+fn open_for_command(cfg: &AppConfig) -> Result<AppState> {
+    if db::migrate::needs_migration(&cfg.db_path())? && std::net::TcpListener::bind(&cfg.listen_addr).is_err() {
+        return Err(anyhow::anyhow!(
+            "database perlu diperbarui, tetapi HAVEN masih berjalan di {}; hentikan dulu lalu ulangi",
+            cfg.listen_addr
+        ));
+    }
+    bootstrap_runtime(cfg)
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     tracing_subscriber::fmt()
@@ -209,7 +229,7 @@ async fn main() -> Result<()> {
             domains,
             turbo,
         } => {
-            let state = bootstrap_runtime(&cfg)?;
+            let state = open_for_command(&cfg)?;
             let scope: Vec<(String, String)> = domains
                 .into_iter()
                 .map(|d| {
@@ -234,7 +254,7 @@ async fn main() -> Result<()> {
             api_key,
             default,
         } => {
-            let state = bootstrap_runtime(&cfg)?;
+            let state = open_for_command(&cfg)?;
             let prof = state.db.upsert_llm_profile(
                 &name, &format, &base_url, "", &model, &api_key, 100, default, 200, 4096,
             )?;
@@ -249,7 +269,7 @@ async fn main() -> Result<()> {
             format,
             output,
         } => {
-            let state = bootstrap_runtime(&cfg)?;
+            let state = open_for_command(&cfg)?;
             let task = state
                 .db
                 .get_task(task_id)?
@@ -285,7 +305,7 @@ async fn main() -> Result<()> {
             if let Some(p) = proxy_addr {
                 cfg.proxy_addr = p;
             }
-            let state = bootstrap_runtime(&cfg)?;
+            let (listener, state) = start_server(&cfg).await?;
             state.engine.resume_running_tasks();
             {
                 // Finish any mandatory verification interrupted by a previous shutdown.
@@ -329,7 +349,35 @@ async fn main() -> Result<()> {
                 cfg.untrusted_boundary,
                 cfg.noise_profile
             );
-            server::serve(state, resolved_ui).await
+            server::serve(listener, state, resolved_ui).await
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::migrate::{needs_migration, tests::legacy_db};
+
+    #[tokio::test]
+    async fn second_instance_never_migrates_a_database_in_use() {
+        let dir = tempfile::tempdir().unwrap();
+        let running = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let cfg = AppConfig {
+            listen_addr: running.local_addr().unwrap().to_string(),
+            data_dir: dir.path().to_string_lossy().into(),
+            key_dir: dir.path().join("keys").to_string_lossy().into(),
+            ..Default::default()
+        };
+        legacy_db(&cfg.db_path());
+        let error = start_server(&cfg).await.err().expect("harus menolak").to_string();
+        assert!(error.contains("sudah dipakai"), "{error}");
+        let error = open_for_command(&cfg).err().expect("harus menolak").to_string();
+        assert!(error.contains("hentikan"), "{error}");
+        assert!(needs_migration(&cfg.db_path()).unwrap());
+
+        drop(running);
+        open_for_command(&cfg).unwrap();
+        assert!(!needs_migration(&cfg.db_path()).unwrap());
     }
 }

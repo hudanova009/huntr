@@ -31,15 +31,28 @@ fn column_exists(conn: &Connection, table: &str, column: &str) -> Result<bool> {
     Ok(n > 0)
 }
 
+fn open_existing(path: &Path) -> Result<Connection> {
+    Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)
+        .with_context(|| format!("gagal membuka database {}", path.display()))
+}
+
+fn is_outdated(conn: &Connection) -> Result<bool> {
+    Ok(user_version(conn)? < SCHEMA_VERSION && table_exists(conn, "explorations")?)
+}
+
+/// Whether opening this database would migrate it.
+pub(crate) fn needs_migration(path: &Path) -> Result<bool> {
+    Ok(path.exists() && is_outdated(&open_existing(path)?)?)
+}
+
 /// Copy an existing pre-migration database next to the original. Returns the
 /// copy's path, or `None` when there is nothing to migrate.
 pub(crate) fn backup_before_migration(path: &Path) -> Result<Option<PathBuf>> {
     if !path.exists() {
         return Ok(None);
     }
-    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)
-        .with_context(|| format!("gagal membuka database {}", path.display()))?;
-    if user_version(&conn)? >= SCHEMA_VERSION || !table_exists(&conn, "explorations")? {
+    let conn = open_existing(path)?;
+    if !is_outdated(&conn)? {
         return Ok(None);
     }
     let sibling = |suffix: &str| {
@@ -47,9 +60,11 @@ pub(crate) fn backup_before_migration(path: &Path) -> Result<Option<PathBuf>> {
         name.push(suffix);
         PathBuf::from(name)
     };
-    let backup = sibling(&format!(".sebelum-v{}.bak", SCHEMA_VERSION));
+    let mut backup = sibling(&format!(".sebelum-v{}.bak", SCHEMA_VERSION));
     if backup.exists() {
-        return Ok(Some(backup));
+        // Left by an attempt that did not finish; newer work is not in it.
+        let time = chrono::Local::now().format("%Y%m%d-%H%M%S%.3f");
+        backup = sibling(&format!(".sebelum-v{}.{}.bak", SCHEMA_VERSION, time));
     }
     // Write under a temporary name so an interrupted copy never passes as a backup.
     let partial = sibling(".salinan-sementara");
@@ -72,10 +87,12 @@ pub(crate) fn migrate(conn: &mut Connection) -> Result<()> {
             version
         ));
     }
-    if version == SCHEMA_VERSION {
-        return Ok(());
-    }
     let tx = conn.transaction()?;
+    if version == SCHEMA_VERSION {
+        // An older build used on this database may have added scans without a website.
+        link_scans_to_websites(&tx)?;
+        return Ok(tx.commit()?);
+    }
     to_v1(&tx).context("migrasi database gagal; data lama tidak berubah")?;
     tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     tx.commit()?;
@@ -138,7 +155,28 @@ fn link_scans_to_websites(conn: &Connection) -> Result<()> {
 }
 
 fn move_config_to_websites(conn: &Connection) -> Result<()> {
-    // One code source per website: the one configured on its newest scan wins.
+    // One code source per website: the one configured on its newest scan wins. The
+    // local folder is preferred when both exist, so a folder older than the SSH
+    // setting must not come along.
+    if table_exists(conn, "local_code_target")? {
+        let newest_ssh = if table_exists(conn, "task_ssh_targets")? {
+            "(SELECT MAX(s.exploration_id) FROM task_ssh_targets s
+              JOIN explorations e3 ON e3.id = s.exploration_id WHERE e3.website_id = e.website_id)"
+        } else {
+            "NULL"
+        };
+        conn.execute_batch(&format!(
+            "INSERT INTO website_local_code(website_id, app_root_path, auto_git_branch, created_at)
+             SELECT e.website_id, t.app_root_path, t.auto_git_branch, t.created_at
+             FROM local_code_target t JOIN explorations e ON e.id = t.exploration_id
+             WHERE t.exploration_id = (
+                SELECT MAX(t2.exploration_id) FROM local_code_target t2
+                JOIN explorations e2 ON e2.id = t2.exploration_id WHERE e2.website_id = e.website_id)
+               AND t.exploration_id >= COALESCE({}, 0);
+             DROP TABLE local_code_target;",
+            newest_ssh
+        ))?;
+    }
     if table_exists(conn, "task_ssh_targets")? {
         conn.execute_batch(
             "INSERT INTO website_ssh_targets(website_id, host, port, username, auth_type, secret, app_root_path, auto_git_branch, updated_at)
@@ -150,29 +188,28 @@ fn move_config_to_websites(conn: &Connection) -> Result<()> {
              DROP TABLE task_ssh_targets;",
         )?;
     }
-    if table_exists(conn, "local_code_target")? {
-        conn.execute_batch(
-            "INSERT INTO website_local_code(website_id, app_root_path, auto_git_branch, created_at)
-             SELECT e.website_id, t.app_root_path, t.auto_git_branch, t.created_at
-             FROM local_code_target t JOIN explorations e ON e.id = t.exploration_id
-             WHERE t.exploration_id = (
-                SELECT MAX(t2.exploration_id) FROM local_code_target t2
-                JOIN explorations e2 ON e2.id = t2.exploration_id WHERE e2.website_id = e.website_id);
-             DROP TABLE local_code_target;",
-        )?;
-    }
-    // Same role and username is the same account; the newest entry wins.
+    // Same role and username in another scan is the same account: the newest entry
+    // wins and keeps the older note if it has none. Accounts without a username
+    // (token or cookie only) cannot be told apart, so all of them are kept.
     if table_exists(conn, "task_credentials")? {
         conn.execute_batch(
-            "INSERT INTO website_credentials(id, website_id, role_label, username, password, login_url, auth_header, cookies, notes, created_at, updated_at)
-             SELECT c.id, e.website_id, c.role_label, c.username, c.password, c.login_url, c.auth_header, c.cookies, c.notes, c.created_at, c.updated_at
+            "CREATE TEMP TABLE same_account AS
+             SELECT a.id AS older, b.id AS newer
+             FROM task_credentials a JOIN explorations ea ON ea.id = a.exploration_id
+             JOIN task_credentials b ON b.id > a.id AND b.exploration_id <> a.exploration_id
+             JOIN explorations eb ON eb.id = b.exploration_id AND eb.website_id = ea.website_id
+             WHERE trim(a.username) <> ''
+               AND lower(trim(a.username)) = lower(trim(b.username))
+               AND lower(trim(a.role_label)) = lower(trim(b.role_label));
+             INSERT INTO website_credentials(id, website_id, role_label, username, password, login_url, auth_header, cookies, notes, created_at, updated_at)
+             SELECT c.id, e.website_id, c.role_label, c.username, c.password, c.login_url, c.auth_header, c.cookies,
+                CASE WHEN trim(c.notes) <> '' THEN c.notes ELSE COALESCE((
+                    SELECT o.notes FROM same_account s JOIN task_credentials o ON o.id = s.older
+                    WHERE s.newer = c.id AND trim(o.notes) <> '' ORDER BY o.id DESC LIMIT 1), '') END,
+                c.created_at, c.updated_at
              FROM task_credentials c JOIN explorations e ON e.id = c.exploration_id
-             WHERE c.id = (
-                SELECT MAX(c2.id) FROM task_credentials c2
-                JOIN explorations e2 ON e2.id = c2.exploration_id
-                WHERE e2.website_id = e.website_id
-                  AND lower(trim(c2.role_label)) = lower(trim(c.role_label))
-                  AND lower(trim(c2.username)) = lower(trim(c.username)));
+             WHERE c.id NOT IN (SELECT older FROM same_account);
+             DROP TABLE same_account;
              DROP TABLE task_credentials;",
         )?;
     }
@@ -199,7 +236,7 @@ fn rebuild_finding_patches(conn: &Connection) -> Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::crypto::SecretBox;
     use crate::db::Database;
@@ -253,7 +290,7 @@ CREATE TABLE finding_patches (
         SecretBox::from_bytes([3u8; 32])
     }
 
-    fn legacy_db(path: &Path) {
+    pub(crate) fn legacy_db(path: &Path) {
         let conn = Connection::open(path).unwrap();
         conn.execute_batch(LEGACY_SQL).unwrap();
         for (id, title) in [(1, "Lama"), (2, "Scan 1"), (3, "Scan 2"), (4, "Tanpa alamat")] {
@@ -428,5 +465,80 @@ CREATE TABLE finding_patches (
             .execute_batch("PRAGMA user_version = 99")
             .unwrap();
         assert!(Database::open(&path, secrets()).is_err());
+    }
+
+    #[test]
+    fn older_folder_does_not_override_newer_ssh() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("haven.db");
+        legacy_db(&path);
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "DELETE FROM local_code_target WHERE exploration_id=3;
+                 UPDATE task_ssh_targets SET exploration_id=3;",
+            )
+            .unwrap();
+        }
+        drop(Database::open(&path, secrets()).unwrap());
+        let conn = Connection::open(&path).unwrap();
+        assert_eq!(strings(&conn, "SELECT app_root_path FROM website_ssh_targets"), vec!["/srv/app"]);
+        assert!(strings(&conn, "SELECT app_root_path FROM website_local_code").is_empty());
+    }
+
+    #[test]
+    fn only_the_same_account_from_another_scan_is_merged() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("haven.db");
+        legacy_db(&path);
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "UPDATE task_credentials SET notes='catatan lama' WHERE exploration_id=2 AND username='a';
+                 INSERT INTO task_credentials(exploration_id,role_label,cookies,created_at,updated_at) VALUES
+                    (2,'Token','k1','t','t'), (2,'Token','k2','t','t'), (3,'Token','k3','t','t');",
+            )
+            .unwrap();
+        }
+        drop(Database::open(&path, secrets()).unwrap());
+        let conn = Connection::open(&path).unwrap();
+        assert_eq!(
+            strings(&conn, "SELECT cookies FROM website_credentials WHERE role_label='Token' ORDER BY id"),
+            vec!["k1", "k2", "k3"]
+        );
+        assert_eq!(strings(&conn, "SELECT notes FROM website_credentials WHERE username='a'"), vec!["catatan lama"]);
+    }
+
+    #[test]
+    fn scan_from_an_older_build_gets_its_website_on_next_start() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("haven.db");
+        legacy_db(&path);
+        drop(Database::open(&path, secrets()).unwrap());
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch(
+                "INSERT INTO explorations(id,title,goal,created_at,updated_at) VALUES (9,'Versi lama','g','t','t');
+                 INSERT INTO task_scope(exploration_id,kind,value,created_at) VALUES (9,'url','http://127.0.0.1:3000','t');",
+            )
+            .unwrap();
+        let db = Database::open(&path, secrets()).unwrap();
+        let tasks = db.list_tasks().unwrap();
+        let site = |id: i64| tasks.iter().find(|t| t.id == id).unwrap().website_id;
+        assert_eq!(site(9), site(3));
+    }
+
+    #[test]
+    fn retry_after_failure_takes_a_fresh_copy() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("haven.db");
+        legacy_db(&path);
+        let old = d.path().join("haven.db.sebelum-v1.bak");
+        std::fs::write(&old, "salinan percobaan pertama").unwrap();
+        let fresh = backup_before_migration(&path).unwrap().unwrap();
+        assert_ne!(fresh, old);
+        assert_eq!(std::fs::read_to_string(&old).unwrap(), "salinan percobaan pertama");
+        let bak = Connection::open(&fresh).unwrap();
+        assert_eq!(one::<i64>(&bak, "SELECT count(*) FROM explorations"), 4);
     }
 }

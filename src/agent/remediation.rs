@@ -85,26 +85,23 @@ impl CodeSource {
 
     /// Replace one block in a project file on the scan's safety branch.
     async fn apply_block(&self, rel: &str, search: &str, replace: &str, scan_id: i64) -> Result<WriteOutcome> {
-        self.write_block(rel, search, replace, scan_id).await
-    }
-
-    async fn revert_block(&self, rel: &str, search: &str, replace: &str, scan_id: i64) -> Result<WriteOutcome> {
-        self.write_block(rel, replace, search, scan_id).await
-    }
-
-    async fn write_block(&self, rel: &str, from: &str, to: &str, scan_id: i64) -> Result<WriteOutcome> {
+        let wanted = match self {
+            CodeSource::Ssh(s) => s.auto_git_branch,
+            CodeSource::Local(l) => l.auto_git_branch,
+        };
         let branch = format!("haven-fix/scan-{}", scan_id);
+        self.write_block(rel, search, replace, wanted.then_some(branch.as_str())).await
+    }
+
+    /// Put the original block back, on whatever branch the operator is on.
+    async fn revert_block(&self, rel: &str, search: &str, replace: &str) -> Result<WriteOutcome> {
+        self.write_block(rel, replace, search, None).await
+    }
+
+    async fn write_block(&self, rel: &str, from: &str, to: &str, branch: Option<&str>) -> Result<WriteOutcome> {
         match self {
-            CodeSource::Ssh(s) => {
-                ssh::write_block(s, rel, from, to, s.auto_git_branch.then_some(branch.as_str())).await
-            }
-            CodeSource::Local(l) => localfs::write_block(
-                Path::new(&l.app_root_path),
-                rel,
-                from,
-                to,
-                l.auto_git_branch.then_some(branch.as_str()),
-            ),
+            CodeSource::Ssh(s) => ssh::write_block(s, rel, from, to, branch).await,
+            CodeSource::Local(l) => localfs::write_block(Path::new(&l.app_root_path), rel, from, to, branch),
         }
     }
 }
@@ -224,7 +221,8 @@ async fn run_patch_loop(
             .map_err(|e| anyhow!("Patch belum dibuat karena layanan AI gagal menjawab: {}", e))?;
 
         if resp.tool_calls.is_empty() {
-            if nudged {
+            // Near the end the AI is invited to explain why no safe fix exists.
+            if nudged || step > MAX_STEPS - DECIDE_STEPS {
                 let said: String = resp.text.trim().chars().take(300).collect();
                 return Err(anyhow!(
                     "Patch belum dibuat: AI berhenti tanpa mengusulkan perbaikan. Jawaban terakhirnya: \"{}\"",
@@ -344,6 +342,9 @@ async fn build_and_store_patch(
     let replace_block = field("replace_block")?;
 
     let original_code = source.read(&file_path).await?;
+    if original_code.contains('\u{FFFD}') {
+        return Err(anyhow!("{} bukan teks UTF-8, jadi tidak bisa ditambal otomatis", file_path));
+    }
     let patched_code = validate_proposal(&original_code, search_block, replace_block)
         .map_err(|e| anyhow!("{} ({})", e, file_path))?;
     let (unified_diff, _lines) = ssh::build_diff(&file_path, &original_code, &patched_code);
@@ -428,7 +429,7 @@ pub async fn undo_patch(db: &Database, lock: &Mutex<()>, id: i64) -> PatchResult
     require_status(&p, &["applied", "verified_fixed"], "dibatalkan")?;
     let source = resolve_code_source(db, p.exploration_id)?;
     match source
-        .revert_block(&p.file_path, &p.search_block, &p.replace_block, p.exploration_id)
+        .revert_block(&p.file_path, &p.search_block, &p.replace_block)
         .await?
     {
         WriteOutcome::Written { .. } => {
@@ -722,5 +723,56 @@ mod tests {
         ]);
         run(&f, &llm).await.unwrap();
         assert!(llm.seen().contains("propose_code_patch"));
+    }
+
+    #[tokio::test]
+    async fn undo_never_switches_the_branch() {
+        let f = fixture("a = 1\n");
+        let git = |args: &[&str]| {
+            let out = std::process::Command::new("git").current_dir(f.dir.path()).args(args).output().unwrap();
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        };
+        git(&["init", "-q", "-b", "utama"]);
+        git(&["config", "user.email", "t@t.local"]);
+        git(&["config", "user.name", "t"]);
+        git(&["add", "-A"]);
+        git(&["commit", "-q", "-m", "init"]);
+        let site = f.db.website_id_of_task(f.scan).unwrap();
+        f.db.upsert_website_local_code(site, &f.dir.path().to_string_lossy(), true).unwrap();
+        let lock = tokio::sync::Mutex::new(());
+        let p = f.propose("a = 1", "a = 2").await;
+        apply_patch(&f.db, &lock, p.id).await.unwrap();
+        let branch = format!("haven-fix/scan-{}", f.scan);
+        assert_eq!(git(&["rev-parse", "--abbrev-ref", "HEAD"]), branch);
+        git(&["commit", "-qam", "perbaikan"]);
+        git(&["checkout", "-q", "utama"]);
+        git(&["merge", "-q", &branch]);
+        git(&["branch", "-q", "-D", &branch]);
+
+        undo_patch(&f.db, &lock, p.id).await.unwrap();
+        assert_eq!(git(&["rev-parse", "--abbrev-ref", "HEAD"]), "utama");
+        assert_eq!(f.text().replace("\r\n", "\n"), "a = 1\n");
+    }
+
+    #[tokio::test]
+    async fn late_explanation_is_the_reported_reason() {
+        let f = fixture("a = 1\n");
+        let mut replies: Vec<_> = (0..MAX_STEPS - DECIDE_STEPS)
+            .map(|_| call("remote_search_code", json!({"query": "x"})))
+            .collect();
+        replies.push(say("Perbaikan ini harus mengubah dua file sekaligus."));
+        let e = run(&f, &ScriptedLlm::new(replies)).await.unwrap_err().to_string();
+        assert!(e.contains("mengubah dua file"), "{e}");
+    }
+
+    #[tokio::test]
+    async fn non_utf8_file_is_refused_at_proposal_time() {
+        let f = fixture("");
+        std::fs::write(f.dir.path().join("server.js"), [b"a = 1 // caf".as_slice(), &[0xE9], b"\n"].concat()).unwrap();
+        let source = resolve_code_source(&f.db, f.scan).unwrap();
+        let args = json!({"file_path": "server.js", "root_cause": "r", "search_block": "a = 1", "replace_block": "a = 2"});
+        let e = build_and_store_patch(&f.db, &source, f.finding, f.scan, &args).await.unwrap_err();
+        assert!(e.to_string().contains("UTF-8"), "{e}");
+        assert!(f.db.list_finding_patches(f.finding).unwrap().is_empty());
     }
 }

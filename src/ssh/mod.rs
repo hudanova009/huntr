@@ -161,6 +161,14 @@ async fn exec_remote(handle: &client::Handle<ClientHandler>, cmd: &str) -> Resul
     Ok((exit_code, String::from_utf8_lossy(&output).to_string()))
 }
 
+async fn run_step(handle: &client::Handle<ClientHandler>, cmd: &str, what: &str) -> Result<()> {
+    let (code, out) = exec_remote(handle, cmd).await?;
+    if code != 0 {
+        return Err(anyhow!("gagal {} di server: {}", what, out.trim()));
+    }
+    Ok(())
+}
+
 fn shell_escape(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
@@ -199,7 +207,7 @@ pub async fn search_code(cfg: &SshTargetRecord, query: &str) -> Result<String> {
     }
     let handle = connect(cfg).await?;
     let cmd = format!(
-        "cd {} && grep -rnI --exclude-dir=node_modules --exclude-dir=vendor --exclude-dir=.git --exclude-dir=storage --exclude-dir=dist --exclude='*.haven.bak' -F {} . | head -n 35",
+        "cd {} && grep -rnI --exclude-dir=node_modules --exclude-dir=vendor --exclude-dir=.git --exclude-dir=storage --exclude-dir=dist --exclude='*.haven.bak' --exclude='*.haven.tmp' -F {} . | head -n 35",
         shell_escape(&root),
         shell_escape(q)
     );
@@ -231,6 +239,8 @@ pub async fn read_file(cfg: &SshTargetRecord, rel_path: &str) -> Result<String> 
 }
 
 /// SFTP counterpart of [`crate::localfs::write_block`], with the same guarantees.
+/// The new content is uploaded next to the file and then swapped in, so a lost
+/// connection never leaves the project with a half-written file.
 pub async fn write_block(
     cfg: &SshTargetRecord,
     rel_path: &str,
@@ -278,14 +288,35 @@ pub async fn write_block(
         .await;
     }
 
-    if !sftp.try_exists(&backup_abs).await? {
-        let mut bak = sftp.create(&backup_abs).await?;
-        bak.write_all(&original).await?;
-        bak.shutdown().await?;
+    let tmp_abs = format!("{}.haven.tmp", abs);
+    let (file, bak, tmp) = (shell_escape(&abs), shell_escape(&backup_abs), shell_escape(&tmp_abs));
+    // `cp -p` keeps the file's permissions on the copy that replaces it.
+    run_step(
+        &handle,
+        &format!("if [ ! -e {bak} ]; then cp -p {file} {tmp} && mv -f {tmp} {bak}; fi && cp -p {file} {tmp}"),
+        "menyiapkan salinan",
+    )
+    .await?;
+    let uploaded = async {
+        let mut target = sftp.create(&tmp_abs).await?;
+        target.write_all(updated.as_bytes()).await?;
+        target.shutdown().await?;
+        // Follow a symlink to the real file instead of replacing the link.
+        run_step(
+            &handle,
+            &format!(
+                "[ \"$(wc -c < {tmp})\" -eq {} ] && mv -f {tmp} \"$(readlink -f {file})\"",
+                updated.len()
+            ),
+            "mengganti file",
+        )
+        .await
     }
-    let mut target = sftp.create(&abs).await?;
-    target.write_all(updated.as_bytes()).await?;
-    target.shutdown().await?;
+    .await;
+    if let Err(e) = uploaded {
+        let _ = exec_remote(&handle, &format!("rm -f {tmp}")).await;
+        return Err(e);
+    }
     Ok(WriteOutcome::Written { backup_rel })
 }
 
@@ -312,5 +343,139 @@ mod tests {
         assert!(unified.contains("+$u = User::where('id', $id)"));
         assert!(lines.iter().any(|l| l.kind == "delete"));
         assert!(lines.iter().any(|l| l.kind == "insert"));
+    }
+
+    // ---- real SSH round trip against an in-process server --------------------
+    // Commands run in the system `sh`, SFTP in the system `sftp-server`.
+    use russh::server::{self, Auth, Msg, Session};
+    use russh::{Channel, ChannelId, CryptoVec};
+    use std::collections::HashMap;
+    use std::process::Stdio;
+
+    #[derive(Default)]
+    struct ShellServer {
+        channels: HashMap<ChannelId, Channel<Msg>>,
+    }
+
+    #[async_trait]
+    impl server::Handler for ShellServer {
+        type Error = russh::Error;
+
+        async fn auth_password(&mut self, _user: &str, password: &str) -> std::result::Result<Auth, Self::Error> {
+            Ok(if password == "uji" { Auth::Accept } else { Auth::Reject { proceed_with_methods: None } })
+        }
+
+        async fn channel_open_session(
+            &mut self,
+            channel: Channel<Msg>,
+            _session: &mut Session,
+        ) -> std::result::Result<bool, Self::Error> {
+            self.channels.insert(channel.id(), channel);
+            Ok(true)
+        }
+
+        async fn exec_request(
+            &mut self,
+            id: ChannelId,
+            data: &[u8],
+            session: &mut Session,
+        ) -> std::result::Result<(), Self::Error> {
+            let cmd = String::from_utf8_lossy(data).into_owned();
+            let out = tokio::process::Command::new("sh").args(["-c", &cmd]).output().await?;
+            session.channel_success(id)?;
+            session.data(id, CryptoVec::from([out.stdout, out.stderr].concat()))?;
+            session.exit_status_request(id, out.status.code().unwrap_or(255) as u32)?;
+            session.eof(id)?;
+            session.close(id)
+        }
+
+        async fn subsystem_request(
+            &mut self,
+            id: ChannelId,
+            _name: &str,
+            session: &mut Session,
+        ) -> std::result::Result<(), Self::Error> {
+            let channel = self.channels.remove(&id).unwrap();
+            session.channel_success(id)?;
+            let mut child = tokio::process::Command::new("sh")
+                .args(["-c", "for s in /usr/lib/ssh/sftp-server /usr/lib/openssh/sftp-server; do [ -x $s ] && exec $s; done"])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .kill_on_drop(true)
+                .spawn()?;
+            let mut process = tokio::io::join(child.stdout.take().unwrap(), child.stdin.take().unwrap());
+            tokio::spawn(async move {
+                let mut stream = channel.into_stream();
+                let _ = tokio::io::copy_bidirectional(&mut stream, &mut process).await;
+                drop(child);
+            });
+            Ok(())
+        }
+    }
+
+    async fn serve(dir: &std::path::Path) -> SshTargetRecord {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port() as i32;
+        let key = russh_keys::PrivateKey::random(&mut rand::rngs::OsRng, russh_keys::Algorithm::Ed25519).unwrap();
+        let config = Arc::new(server::Config { keys: vec![key], ..Default::default() });
+        tokio::spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                let config = config.clone();
+                tokio::spawn(async move {
+                    if let Ok(running) = server::run_stream(config, stream, ShellServer::default()).await {
+                        let _ = running.await;
+                    }
+                });
+            }
+        });
+        let root = std::process::Command::new("sh")
+            .args(["-c", "cygpath -u \"$1\" 2>/dev/null || echo \"$1\"", "sh"])
+            .arg(dir)
+            .output()
+            .unwrap();
+        SshTargetRecord {
+            website_id: 1,
+            host: "127.0.0.1".into(),
+            port,
+            username: "uji".into(),
+            auth_type: "password".into(),
+            secret: "uji".into(),
+            has_secret: true,
+            app_root_path: String::from_utf8_lossy(&root.stdout).trim().into(),
+            auto_git_branch: false,
+            updated_at: String::new(),
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "butuh sh dan sftp-server di komputer ini"]
+    async fn remote_write_replaces_the_file_in_one_step() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("f.js");
+        std::fs::write(&file, "a\r\nb\r\nc\r\n").unwrap();
+        // Writing in place would also change the second name of the same file.
+        let old_content = dir.path().join("lama.js");
+        std::fs::hard_link(&file, &old_content).unwrap();
+        let cfg = serve(dir.path()).await;
+        let text = |name: &str| std::fs::read_to_string(dir.path().join(name)).unwrap();
+
+        assert!(list_root(&cfg).await.unwrap().contains(&"f.js".to_string()));
+        assert!(search_code(&cfg, "b").await.unwrap().contains("f.js:2:"));
+        let done = write_block(&cfg, "f.js", "a", "A", None).await.unwrap();
+        assert_eq!(done, WriteOutcome::Written { backup_rel: "f.js.haven.bak".into() });
+        write_block(&cfg, "f.js", "c", "C", None).await.unwrap();
+        assert_eq!(text("f.js"), "A\r\nb\r\nC\r\n");
+        assert_eq!(text("f.js.haven.bak"), "a\r\nb\r\nc\r\n");
+        assert_eq!(text("lama.js"), "a\r\nb\r\nc\r\n", "file ditulis di tempat, bukan diganti utuh");
+
+        assert!(matches!(write_block(&cfg, "f.js", "z", "Z", None).await.unwrap(), WriteOutcome::Conflict(_)));
+        write_block(&cfg, "f.js", "A", "a", None).await.unwrap();
+        assert_eq!(text("f.js"), "a\r\nb\r\nC\r\n");
+        let mut names: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        assert_eq!(names, ["f.js", "f.js.haven.bak", "lama.js"], "tidak boleh ada berkas sementara tersisa");
     }
 }

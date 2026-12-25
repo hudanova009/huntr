@@ -574,4 +574,75 @@ mod tests {
         let folder = json!({"app_root_path": a.folder()});
         assert_eq!(a.call("PUT", "/websites/99/local-code", folder).await.0, StatusCode::NOT_FOUND);
     }
+
+    /// A website whose folder holds `server.js` with one proposed patch.
+    async fn proposed_patch(a: &App) -> i64 {
+        std::fs::write(a.dir.path().join("server.js"), "a = 1\n").unwrap();
+        let id = a.add(json!({"name": "A", "url": "http://a.id", "local_code": {"app_root_path": a.folder()}})).await;
+        let scan = a.state.db.create_website_scan(id, "S", "", "g", "custom", true, false, false).unwrap().id;
+        let finding = a.state.db
+            .create_finding(scan, None, "x", "sqli", "High", "high", "executed-live", "s", "p", "", "")
+            .unwrap();
+        a.state.db
+            .create_finding_patch(finding.id, scan, "server.js", "r", "a = 1\n", "a = 2\n", "d", "a = 1", "a = 2")
+            .unwrap()
+            .id
+    }
+
+    #[tokio::test]
+    async fn other_sites_cannot_press_buttons_or_read_answers() {
+        let a = app();
+        let patch = proposed_patch(&a).await;
+        let send = |method: &'static str, path: String, origin: &'static str| {
+            let req = Request::builder()
+                .method(method)
+                .uri(format!("/api{path}"))
+                .header("host", "127.0.0.1:8787")
+                .header("origin", origin)
+                .body(Body::empty())
+                .unwrap();
+            a.router.clone().oneshot(req)
+        };
+        let apply = format!("/patches/{patch}/apply");
+        for origin in ["http://situs-jahat.id", "null", "http://127.0.0.1:3000", "https://127.0.0.1:8787.jahat.id"] {
+            let res = send("POST", apply.clone(), origin).await.unwrap();
+            assert_eq!(res.status(), StatusCode::FORBIDDEN, "{origin}");
+            let res = send("GET", "/websites".into(), origin).await.unwrap();
+            assert!(res.headers().get("access-control-allow-origin").is_none(), "{origin}");
+        }
+        assert_eq!(std::fs::read_to_string(a.dir.path().join("server.js")).unwrap(), "a = 1\n");
+
+        let dev = send("GET", "/websites".into(), "http://localhost:4200").await.unwrap();
+        assert_eq!(dev.headers()["access-control-allow-origin"], "http://localhost:4200");
+        assert_eq!(send("POST", apply, "http://127.0.0.1:8787").await.unwrap().status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn confirmed_patch_finishes_even_if_the_tab_closes() {
+        let a = app();
+        let patch = proposed_patch(&a).await;
+        let busy = a.state.patch_lock.clone().lock_owned().await;
+        let path = format!("/patches/{patch}/apply");
+        let request = a.call("POST", &path, Value::Null);
+        assert!(tokio::time::timeout(std::time::Duration::from_millis(100), request).await.is_err());
+        drop(busy);
+        for _ in 0..50 {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            if a.state.db.get_finding_patch(patch).unwrap().unwrap().status == "applied" {
+                break;
+            }
+        }
+        assert_eq!(a.state.db.get_finding_patch(patch).unwrap().unwrap().status, "applied");
+        assert_eq!(std::fs::read_to_string(a.dir.path().join("server.js")).unwrap(), "a = 2\n");
+    }
+
+    #[tokio::test]
+    async fn retest_result_keeps_a_newer_status() {
+        let a = app();
+        let patch = proposed_patch(&a).await;
+        a.state.db.update_patch_status(patch, "rolled_back", None, None).unwrap();
+        a.state.db.set_patch_retest_result(patch, "hasil").unwrap();
+        let p = a.state.db.get_finding_patch(patch).unwrap().unwrap();
+        assert_eq!((p.status.as_str(), p.retest_result.as_str()), ("rolled_back", "hasil"));
+    }
 }

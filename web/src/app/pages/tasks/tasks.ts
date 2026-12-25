@@ -781,7 +781,7 @@ export class Tasks implements OnInit, OnDestroy {
 
   protected deleteSsh(): void {
     const task = this.selectedTask();
-    if (!task || !confirm('Hapus konfigurasi SSH untuk scan ini?')) return;
+    if (!task || !confirm('Hapus konfigurasi SSH? Ini berlaku untuk semua scan website ini.')) return;
     this.api.deleteSshConfig(task.id).subscribe(() => {
       this.sshConfig.set(null);
       this.sshHost = '';
@@ -834,7 +834,7 @@ export class Tasks implements OnInit, OnDestroy {
 
   protected deleteLocal(): void {
     const task = this.selectedTask();
-    if (!task || !confirm('Hapus konfigurasi folder kode lokal untuk scan ini?')) return;
+    if (!task || !confirm('Hapus folder kode lokal? Ini berlaku untuk semua scan website ini.')) return;
     this.api.deleteLocalCode(task.id).subscribe(() => {
       this.localConfig.set(null);
       this.localRootPath = '';
