@@ -19,7 +19,16 @@ const FINDING = {
   poc: 'poc-contoh',
   measured_impact: 'dampak-contoh',
   remediation: 'perbaikan-contoh',
+  finding_type: 'keamanan',
   created_at: '2026-12-25',
+};
+
+const BUG = {
+  ...FINDING,
+  id: 2,
+  name: 'Tombol approve gagal menyimpan',
+  vuln_class: '',
+  finding_type: 'fungsional',
 };
 
 function makeApiStub(): Partial<HavenApi> {
@@ -36,12 +45,15 @@ const routeStub = {
   snapshot: { queryParamMap: { get: (_: string) => null } },
 };
 
-async function render() {
+async function renderWith(findings: unknown[]) {
   await TestBed.configureTestingModule({
     imports: [Findings],
     providers: [
       provideHttpClient(),
-      { provide: HavenApi, useValue: makeApiStub() },
+      {
+        provide: HavenApi,
+        useValue: { ...makeApiStub(), listFindings: () => of({ findings }) as any },
+      },
       { provide: ActivatedRoute, useValue: routeStub },
     ],
   }).compileComponents();
@@ -50,6 +62,10 @@ async function render() {
   fixture.detectChanges();
   await fixture.whenStable();
   return fixture.nativeElement as HTMLElement;
+}
+
+async function render() {
+  return renderWith([FINDING]);
 }
 
 describe('Findings card', () => {
@@ -77,5 +93,15 @@ describe('Findings card', () => {
     const btn = el.querySelector('.finding-actions-primary button');
     expect(btn?.textContent).toContain('Buat Patch');
     expect(btn?.textContent).not.toContain('SSH');
+  });
+
+  it('memisahkan temuan berdasarkan tipe (Kerentanan vs Bug Fungsional)', async () => {
+    const el = await renderWith([FINDING, BUG]);
+    const text = el.textContent ?? '';
+    expect(text).toContain('Bug Fungsional');
+    const filterBtn = Array.from(el.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Bug Fungsional'),
+    );
+    expect(filterBtn).toBeTruthy();
   });
 });

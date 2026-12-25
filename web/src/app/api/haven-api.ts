@@ -104,6 +104,7 @@ export interface FindingRecord {
   poc: string;
   measured_impact: string;
   remediation: string;
+  finding_type?: string;
   created_at: string;
 }
 

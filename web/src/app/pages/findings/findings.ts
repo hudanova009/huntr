@@ -28,6 +28,7 @@ export class Findings implements OnInit {
 
   protected readonly activeTab = signal<ResultsTab>('findings');
   protected readonly findings = signal<FindingRecord[]>([]);
+  protected readonly typeFilter = signal<'all' | 'keamanan' | 'fungsional'>('all');
   protected readonly patchesByFinding = signal<Record<number, FindingPatchRecord[]>>({});
   protected readonly diffViewMode = signal<'unified' | 'split'>('unified');
   protected readonly busyFindingId = signal<number | null>(null);
@@ -87,6 +88,21 @@ export class Findings implements OnInit {
 
   protected patchesFor(findingId: number): FindingPatchRecord[] {
     return this.patchesByFinding()[findingId] ?? [];
+  }
+
+  /** Tipe efektif sebuah temuan; temuan lama tanpa kolom dianggap 'keamanan'. */
+  protected typeOf(f: FindingRecord): string {
+    return f.finding_type === 'fungsional' ? 'fungsional' : 'keamanan';
+  }
+
+  protected countByType(t: 'keamanan' | 'fungsional'): number {
+    return this.findings().filter((f) => this.typeOf(f) === t).length;
+  }
+
+  protected filteredFindings(): FindingRecord[] {
+    const t = this.typeFilter();
+    if (t === 'all') return this.findings();
+    return this.findings().filter((f) => this.typeOf(f) === t);
   }
 
   protected splitDiffRows(lines: DiffLine[] | undefined): SplitDiffPair[] {

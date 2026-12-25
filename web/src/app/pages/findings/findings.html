@@ -24,7 +24,31 @@
     <div class="toast">{{ patchMsg() }}</div>
   }
 
-  @for (f of findings(); track f.id) {
+  <div class="row" style="margin-bottom: 0.75rem; flex-wrap: wrap; gap: 0.4rem">
+    <button
+      class="sm"
+      [class.secondary]="typeFilter() !== 'all'"
+      (click)="typeFilter.set('all')"
+    >
+      Semua ({{ findings().length }})
+    </button>
+    <button
+      class="sm"
+      [class.secondary]="typeFilter() !== 'keamanan'"
+      (click)="typeFilter.set('keamanan')"
+    >
+      🛡️ Kerentanan ({{ countByType('keamanan') }})
+    </button>
+    <button
+      class="sm"
+      [class.secondary]="typeFilter() !== 'fungsional'"
+      (click)="typeFilter.set('fungsional')"
+    >
+      🐞 Bug Fungsional ({{ countByType('fungsional') }})
+    </button>
+  </div>
+
+  @for (f of filteredFindings(); track f.id) {
     <div
       class="card"
       style="border-left: 4px solid"
@@ -42,7 +66,12 @@
         <div class="row">
           <span class="pill" [class]="sevClass(f.severity)">{{ f.severity }}</span>
           <strong style="font-size: 1rem; color: var(--text-strong)">#{{ f.id }} {{ f.name }}</strong>
-          <span class="pill accent">{{ f.vuln_class }}</span>
+          <span class="pill" [class.accent]="typeOf(f) === 'keamanan'" [class.medium]="typeOf(f) === 'fungsional'">
+            {{ typeOf(f) === 'fungsional' ? '🐞 Bug Fungsional' : '🛡️ Kerentanan' }}
+          </span>
+          @if (f.vuln_class) {
+            <span class="pill accent">{{ f.vuln_class }}</span>
+          }
           <span class="pill" [class.ok]="f.verification_status === 'verified'">
             {{ f.verification_status === 'verified' ? '✓ Verified' : f.verification_status }}
           </span>
@@ -59,7 +88,7 @@
         </div>
       </div>
 
-      <label>🔎 Penjelasan</label>
+      <label>{{ typeOf(f) === 'fungsional' ? '🔎 Perilaku (diharapkan vs aktual)' : '🔎 Penjelasan' }}</label>
       <p style="font-size: 0.87rem; color: var(--text); margin: 0 0 0.6rem; line-height: 1.5">
         {{ f.summary }}
       </p>
@@ -70,7 +99,7 @@
         </div>
       }
       @if (f.poc) {
-        <label>🧪 Bukti (PoC)</label>
+        <label>{{ typeOf(f) === 'fungsional' ? '🔁 Langkah reproduksi' : '🧪 Bukti (PoC)' }}</label>
         <pre>{{ f.poc }}</pre>
       }
       @if (f.remediation) {
@@ -218,7 +247,7 @@
       <div style="font-size: 2rem; margin-bottom: 0.5rem">🛡️</div>
       <strong style="color: var(--text-strong)">Belum ada kerentanan tercatat.</strong>
       <p style="font-size: 0.84rem; color: var(--muted); margin: 0.35rem 0 0">
-        HAVEN hanya melaporkan temuan yang berhasil direproduksi beserta PoC. Setelah ditemukan, Anda bisa langsung klik <strong>Analisis Kode &amp; Buat Patch (SSH)</strong> untuk melihat diff merah/hijau!
+        HAVEN hanya melaporkan temuan yang berhasil direproduksi beserta PoC. Setelah ditemukan, Anda bisa langsung klik <strong>Analisis Kode &amp; Buat Patch</strong> untuk melihat diff merah/hijau!
       </p>
     </div>
   }
