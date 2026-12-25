@@ -77,6 +77,16 @@ describe('WebsiteStore', () => {
     expect(getWebsite).toHaveBeenCalledTimes(5);
   });
 
+  it('waits for a picture being taken', () => {
+    answer = of({ website: site({ screenshot_pending: true }), scans: [] });
+    store.open(1);
+    answer = of({ website: site({ has_screenshot: true }), scans: [] });
+    vi.advanceTimersByTime(4000);
+    expect(store.website()?.has_screenshot).toBe(true);
+    vi.advanceTimersByTime(60000);
+    expect(getWebsite).toHaveBeenCalledTimes(2);
+  });
+
   it('stops when the page is left', () => {
     answer = data(scan({ status: 'running' }));
     store.open(1);

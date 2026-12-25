@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, untracked } from '@angular/core';
-import { Observable } from 'rxjs';
+import { Observable, tap } from 'rxjs';
 import { BrowserState, HavenApi } from '../../api/haven-api';
 import { errorText } from '../../core/http-error.interceptor';
 import { LanguageService } from '../../core/language.service';
@@ -75,7 +75,8 @@ export class Browser {
 
   protected go(): void {
     const url = this.address().trim();
-    if (url && !this.busy()) this.run((id) => this.api.browserNavigate(id, url));
+    if (!url || this.busy()) return;
+    this.run((id) => this.api.browserNavigate(id, url).pipe(tap(() => this.typedAddress.set(null))));
   }
 
   protected takeover(): void {
@@ -130,12 +131,13 @@ export class Browser {
   private run(send: (scanId: number) => Observable<BrowserState>): void {
     const scan = this.store.scan()!.id;
     const turn = this.turn;
+    const before = this.state()?.url;
     this.busy.set(true);
     this.error.set('');
     send(scan).subscribe({
       next: (state) => {
         this.page.put(scan, state);
-        if (turn === this.turn) this.typedAddress.set(null);
+        if (turn === this.turn && state.url !== before) this.typedAddress.set(null);
       },
       error: (e) => {
         if (turn !== this.turn) return;

@@ -1,0 +1,144 @@
+<header class="head">
+  <h1>{{ t().pages.atur }}</h1>
+  <p class="muted">{{ t().settings.hint }}</p>
+</header>
+
+<ng-template #feedback let-part>
+  @if (problem(part); as message) {
+    <p class="notice bad" role="alert">
+      <app-icon name="alert" />
+      <span>
+        {{ message }}
+        @if (part === 'site' && existing()) {
+          <a [routerLink]="['/website', existing()]">{{ t().add.openExisting }}</a>
+        }
+      </span>
+    </p>
+  }
+</ng-template>
+
+<section class="card site">
+  <h2><app-icon name="globe" /> {{ t().add.site }}</h2>
+  <form novalidate (submit)="$event.preventDefault(); saveSite()">
+    <div class="site-row">
+      <div class="grow">
+        <label>
+          {{ t().add.name }}
+          <input name="name" [value]="name()" (input)="name.set(text($event))" />
+        </label>
+        <label>
+          {{ t().add.url }}
+          <input name="url" type="url" [value]="url()" placeholder="http://127.0.0.1:3000" spellcheck="false" (input)="url.set(text($event))" />
+        </label>
+        <label>
+          {{ t().add.extra }}
+          <textarea name="extra" rows="3" [value]="extra()" placeholder="https://api.contoh.id" spellcheck="false" (input)="extra.set(text($event))"></textarea>
+        </label>
+        <p class="hint-text">{{ t().add.extraHint }}</p>
+      </div>
+      @if (store.website(); as site) {
+        <div class="picture">
+          @if (site.has_screenshot) {
+            <img [src]="api.screenshotUrl(site)" [alt]="t().home.pictureOf(site.name)" />
+          } @else {
+            <div class="none">{{ site.screenshot_pending ? t().home.capturing : t().home.noPicture }}</div>
+          }
+          @if (site.screenshot_error && !site.screenshot_pending) {
+            <p class="muted">{{ site.screenshot_error }}</p>
+          }
+          @if (site.url) {
+            <button type="button" class="ghost sm" [disabled]="site.screenshot_pending" (click)="retakePicture()">
+              @if (site.screenshot_pending) {
+                <span class="spinner"></span>
+              } @else {
+                <app-icon name="image" [size]="15" />
+              }
+              {{ t().home.retakePicture }}
+            </button>
+          }
+        </div>
+      }
+    </div>
+    <ng-container [ngTemplateOutlet]="feedback" [ngTemplateOutletContext]="{ $implicit: 'site' }" />
+    <div class="row">
+      <button type="submit" [disabled]="!!saving()">{{ t().common.save }}</button>
+      @if (saved() === 'site') {
+        <span class="done" role="status"><app-icon name="check" [size]="15" /> {{ t().settings.saved }}</span>
+      }
+    </div>
+  </form>
+</section>
+
+<section class="card code">
+  <h2><app-icon name="code" /> {{ t().add.source }}</h2>
+  <p class="muted">{{ t().add.sourceHint }}</p>
+  @if (codeLoaded()) {
+    <app-code-source-form [(value)]="source" [websiteId]="store.website()?.id" [hasSavedSecret]="!!server()?.has_secret" />
+  }
+  <ng-container [ngTemplateOutlet]="feedback" [ngTemplateOutletContext]="{ $implicit: 'code' }" />
+  <div class="row bottom">
+    <button type="button" [disabled]="!!saving() || !codeLoaded()" (click)="saveCode()">{{ t().common.save }}</button>
+    @if (saved() === 'code') {
+      <span class="done" role="status"><app-icon name="check" [size]="15" /> {{ t().settings.saved }}</span>
+    }
+  </div>
+</section>
+
+<section class="card accounts">
+  <h2><app-icon name="user" /> {{ t().add.accounts }}</h2>
+  <p class="muted">{{ t().add.accountsHint }}</p>
+  @for (a of accounts(); track a.id) {
+    <div class="account">
+      <div class="grow">
+        <b>{{ a.role_label || a.username }}</b>
+        <small>
+          {{ a.username }}
+          @if (a.has_password) {
+            · {{ t().settings.hasPassword }}
+          }
+          @if (a.has_auth_header) {
+            · {{ t().settings.hasHeader }}
+          }
+          @if (a.has_cookies) {
+            · {{ t().settings.hasCookies }}
+          }
+          @if (a.login_url) {
+            · {{ a.login_url }}
+          }
+          @if (a.notes) {
+            · {{ a.notes }}
+          }
+        </small>
+      </div>
+      <button type="button" class="ghost icon" [attr.aria-label]="t().account.remove" [title]="t().account.remove" (click)="removeAccount(a)"><app-icon name="trash" [size]="16" /></button>
+    </div>
+  }
+  <app-account-fields [(accounts)]="added" />
+  <ng-container [ngTemplateOutlet]="feedback" [ngTemplateOutletContext]="{ $implicit: 'accounts' }" />
+  @if (added().length || saved() === 'accounts') {
+    <div class="row bottom">
+      @if (added().length) {
+        <button type="button" [disabled]="!!saving()" (click)="saveAccounts()">{{ t().common.save }}</button>
+      }
+      @if (saved() === 'accounts') {
+        <span class="done" role="status"><app-icon name="check" [size]="15" /> {{ t().settings.saved }}</span>
+      }
+    </div>
+  }
+
+  <div class="compare">
+    <h3>{{ t().access.title }}</h3>
+    <p class="muted">{{ t().access.hint(comparable()) }}</p>
+    @if (store.scan(); as scan) {
+      <app-access-check [scanId]="scan.id" />
+    } @else {
+      <p>{{ t().access.scanFirst }}</p>
+    }
+  </div>
+</section>
+
+<section class="card danger">
+  <h2>{{ t().settings.remove }}</h2>
+  <p class="muted">{{ t().settings.removeHint }}</p>
+  <button type="button" class="danger" (click)="removeWebsite()"><app-icon name="trash" [size]="16" /> {{ t().settings.remove }}</button>
+</section>

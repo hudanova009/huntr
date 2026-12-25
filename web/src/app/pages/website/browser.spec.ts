@@ -135,6 +135,18 @@ describe('Browser', () => {
     expect(el.querySelector<HTMLInputElement>('[name="address"]')!.value).toBe('http://127.0.0.1:3000/baru');
   });
 
+  it('keeps a typed address when a click on the same page finishes', () => {
+    const slow = new Subject<BrowserState>();
+    api['browserInteract'].mockReturnValue(slow);
+    const { fixture, el } = open();
+    press(fixture, 'Muat ulang halaman');
+    type(fixture, 'address', 'http://127.0.0.1:3000/baru');
+    slow.next(state());
+    slow.complete();
+    fixture.detectChanges();
+    expect(el.querySelector<HTMLInputElement>('[name="address"]')!.value).toBe('http://127.0.0.1:3000/baru');
+  });
+
   it('takes over from the AI and gives back', () => {
     const { fixture, text } = open();
     press(fixture, 'Ambil alih');

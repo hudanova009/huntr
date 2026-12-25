@@ -261,6 +261,7 @@ export interface IdentityDiffResult {
   identical_cross_role_200: boolean;
   matrix: {
     role: string;
+    guest?: boolean;
     status: number;
     body_len?: number;
     body_hash?: string;
@@ -383,7 +384,7 @@ export class HavenApi {
   }
 
   updateWebsite(id: number, payload: WebsiteInput): Observable<{ website: WebsiteSummary }> {
-    return this.http.put<{ website: WebsiteSummary }>(`${this.baseUrl}/websites/${id}`, payload);
+    return this.http.put<{ website: WebsiteSummary }>(`${this.baseUrl}/websites/${id}`, payload, quietly());
   }
 
   deleteWebsite(id: number): Observable<{ ok: boolean }> {
@@ -407,20 +408,21 @@ export class HavenApi {
   }
 
   getWebsiteSsh(id: number): Observable<{ ssh: SshTargetConfig | null }> {
-    return this.http.get<{ ssh: SshTargetConfig | null }>(`${this.baseUrl}/websites/${id}/ssh`);
+    return this.http.get<{ ssh: SshTargetConfig | null }>(`${this.baseUrl}/websites/${id}/ssh`, quietly());
   }
 
   saveWebsiteSsh(id: number, payload: SshInput): Observable<{ ssh: SshTargetConfig }> {
-    return this.http.put<{ ssh: SshTargetConfig }>(`${this.baseUrl}/websites/${id}/ssh`, payload);
+    return this.http.put<{ ssh: SshTargetConfig }>(`${this.baseUrl}/websites/${id}/ssh`, payload, quietly());
   }
 
   deleteWebsiteSsh(id: number): Observable<{ ok: boolean }> {
-    return this.http.delete<{ ok: boolean }>(`${this.baseUrl}/websites/${id}/ssh`);
+    return this.http.delete<{ ok: boolean }>(`${this.baseUrl}/websites/${id}/ssh`, quietly());
   }
 
   getWebsiteLocalCode(id: number): Observable<{ local_code: LocalCodeConfig | null }> {
     return this.http.get<{ local_code: LocalCodeConfig | null }>(
       `${this.baseUrl}/websites/${id}/local-code`,
+      quietly(),
     );
   }
 
@@ -431,16 +433,18 @@ export class HavenApi {
     return this.http.put<{ local_code: LocalCodeConfig }>(
       `${this.baseUrl}/websites/${id}/local-code`,
       payload,
+      quietly(),
     );
   }
 
   deleteWebsiteLocalCode(id: number): Observable<{ ok: boolean }> {
-    return this.http.delete<{ ok: boolean }>(`${this.baseUrl}/websites/${id}/local-code`);
+    return this.http.delete<{ ok: boolean }>(`${this.baseUrl}/websites/${id}/local-code`, quietly());
   }
 
   listWebsiteCredentials(id: number): Observable<{ credentials: TaskCredential[] }> {
     return this.http.get<{ credentials: TaskCredential[] }>(
       `${this.baseUrl}/websites/${id}/credentials`,
+      quietly(),
     );
   }
 
@@ -451,6 +455,7 @@ export class HavenApi {
     return this.http.post<{ credential: TaskCredential }>(
       `${this.baseUrl}/websites/${id}/credentials`,
       payload,
+      quietly(),
     );
   }
 
@@ -599,6 +604,7 @@ export class HavenApi {
     return this.http.post<IdentityDiffResult>(
       `${this.baseUrl}/tasks/${taskId}/identity-diff`,
       payload,
+      quietly(),
     );
   }
 

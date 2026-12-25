@@ -5,7 +5,7 @@ import { ActivityLine, describeActivity } from '../../core/activity';
 import { relativeTime } from '../../core/labels';
 import { LanguageService } from '../../core/language.service';
 import { perScan } from '../../core/per-scan';
-import { isActive, scanStages } from '../../core/scan-status';
+import { canResume, isActive, scanStages } from '../../core/scan-status';
 import { WebsiteStore } from '../../core/website-store';
 import { fieldText } from '../../ui/code-source-form';
 import { Icon, IconName } from '../../ui/icon';
@@ -29,7 +29,7 @@ export class Progress {
 
   protected readonly active = computed(() => isActive(this.store.scan()!));
   protected readonly stages = computed(() => scanStages(this.t(), this.store.scan()!));
-  protected readonly canContinue = computed(() => !this.active() && this.store.scan()!.status !== 'achieved');
+  protected readonly canContinue = computed(() => canResume(this.store.scan()!));
   protected readonly sending = signal(false);
 
   protected readonly graph = perScan((id) => this.api.getTaskGraph(id));

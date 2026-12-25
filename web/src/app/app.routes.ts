@@ -28,8 +28,8 @@ export const routes: Routes = [
     loadComponent: () => import('./pages/website/website-shell').then((m) => m.WebsiteShell),
     children: [
       { path: '', pathMatch: 'full', loadComponent: () => import('./pages/website/landing').then((m) => m.Landing) },
-      { path: 'riwayat', loadComponent: () => import('./pages/website/soon').then((m) => m.Soon) },
-      { path: 'atur', loadComponent: () => import('./pages/website/soon').then((m) => m.Soon) },
+      { path: 'riwayat', loadComponent: () => import('./pages/website/history').then((m) => m.History) },
+      { path: 'atur', loadComponent: () => import('./pages/website/website-settings').then((m) => m.WebsiteSettings) },
       {
         path: 'scan/:sid',
         loadComponent: () => import('./pages/website/scan-view').then((m) => m.ScanView),

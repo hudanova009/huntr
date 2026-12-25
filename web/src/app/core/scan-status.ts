@@ -9,6 +9,9 @@ const isVerifying = (scan: TaskRecord) =>
 /** Whether HAVEN is still working on this scan. */
 export const isActive = (scan: TaskRecord) => scan.status === 'running' || isVerifying(scan);
 
+/** Whether a scan that stopped can go on. */
+export const canResume = (scan: TaskRecord) => !isActive(scan) && scan.status !== 'achieved';
+
 export function statusLabel(t: Dict, scan: TaskRecord): string {
   if (isVerifying(scan)) return t.scanStatus.verifying;
   return (t.scanStatus as Record<string, string>)[scan.status] ?? scan.status;

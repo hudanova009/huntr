@@ -57,6 +57,12 @@ export class WebsiteStore {
     if (this.state() === 'ada' && !this.scan()) this.refresh();
   }
 
+  /** The scan was deleted; go on with the newest one left. */
+  removed(id: number): void {
+    if (this.chosen() === id) this.chosen.set(null);
+    this.refresh();
+  }
+
   refresh(): void {
     this.stop();
     this.loading.set(true);
@@ -87,7 +93,7 @@ export class WebsiteStore {
 
   /** Ask again only while something can change by itself. */
   private later(): void {
-    if (!this.busy() && !this.offline()) return;
+    if (!this.busy() && !this.offline() && !this.website()?.screenshot_pending) return;
     this.timer = setTimeout(() => (document.hidden ? this.later() : this.refresh()), REFRESH_MS);
   }
 
