@@ -22,7 +22,7 @@ use crate::wire::{run_race_http, send_raw_http, RaceHttpRequest, RawHttpRequest}
 use anyhow::Result;
 use axum::{
     extract::{Path as AxumPath, Query, Request, State},
-    http::{header, HeaderValue, StatusCode},
+    http::{header, HeaderMap, HeaderValue, StatusCode},
     middleware::{self, Next},
     response::{
         sse::{Event, KeepAlive, Sse},
@@ -62,6 +62,11 @@ pub struct AppState {
     pub patch_lock: std::sync::Arc<tokio::sync::Mutex<()>>,
     /// Websites whose picture is being taken.
     pub screenshot_jobs: std::sync::Arc<std::sync::Mutex<std::collections::HashSet<i64>>>,
+    /// One-time secret proving a request is from another HUNTR.exe (takeover);
+    /// authorizes `POST /api/exit` from a non-browser caller.
+    pub takeover_nonce: std::sync::Arc<str>,
+    /// Fired to shut the server down cleanly (page Exit button, or a takeover).
+    pub shutdown: std::sync::Arc<tokio::sync::Notify>,
 }
 
 /// Angular's dev server, the only other origin allowed to use the API.
@@ -95,6 +100,7 @@ async fn reject_foreign_origins(req: Request, next: Next) -> Response {
 pub fn build_router(state: AppState, static_dir: Option<PathBuf>) -> Router {
     let api = Router::new()
         .route("/health", get(health))
+        .route("/exit", post(exit_api))
         .route("/language", get(get_language).put(set_language))
         // Tasks & Dual Graph
         .route("/tasks", get(list_tasks).post(create_task))
@@ -233,8 +239,11 @@ fn ui_service(dir: PathBuf, index: PathBuf) -> Router {
 
 pub async fn serve(listener: TcpListener, state: AppState, static_dir: Option<PathBuf>) -> Result<()> {
     tracing::info!("HUNTR server listening on http://{}", listener.local_addr()?);
+    let shutdown = state.shutdown.clone();
     let app = build_router(state, static_dir);
-    axum::serve(listener, app).await?;
+    axum::serve(listener, app)
+        .with_graceful_shutdown(async move { shutdown.notified().await })
+        .await?;
     Ok(())
 }
 
@@ -261,6 +270,30 @@ async fn health(State(st): State<AppState>) -> Json<Value> {
             "pending_approvals": pending
         }
     }))
+}
+
+/// Ask the running HUNTR to shut down cleanly. Reaching this handler already
+/// means the request passed `reject_foreign_origins`: a browser POST with a
+/// foreign Origin was refused upstream, and only a same-origin page (own Origin)
+/// or a non-browser caller (no Origin) gets here. A same-origin page is HUNTR's
+/// own Exit button; a non-browser caller must present the one-time takeover nonce
+/// (another HUNTR.exe), so a scan or a plain local client cannot stop HUNTR.
+async fn exit_api(State(st): State<AppState>, headers: HeaderMap) -> Response {
+    let from_own_page = headers.contains_key(header::ORIGIN);
+    let nonce_ok = headers
+        .get("x-huntr-takeover")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v == &*st.takeover_nonce);
+    if !from_own_page && !nonce_ok {
+        return ApiError {
+            status: StatusCode::FORBIDDEN,
+            message: tr!("Permintaan berhenti tidak sah.", "Unauthorized shutdown request."),
+        }
+        .into_response();
+    }
+    tracing::info!("Clean shutdown requested via /api/exit");
+    st.shutdown.notify_one();
+    StatusCode::ACCEPTED.into_response()
 }
 
 async fn get_language(State(st): State<AppState>) -> Json<Value> {
@@ -1594,5 +1627,59 @@ impl From<anyhow::Error> for ApiError {
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         (self.status, Json(json!({ "error": self.message }))).into_response()
+    }
+}
+
+#[cfg(test)]
+mod exit_tests {
+    use super::*;
+    use axum::body::Body;
+
+    fn test_state() -> (AppState, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = AppConfig {
+            data_dir: dir.path().join("data").to_string_lossy().into(),
+            key_dir: dir.path().join("keys").to_string_lossy().into(),
+            ..Default::default()
+        };
+        (crate::bootstrap_runtime(&cfg).unwrap(), dir)
+    }
+
+    async fn post_exit(router: Router, origin: Option<&str>, nonce: Option<&str>) -> StatusCode {
+        let mut rb = Request::builder().method("POST").uri("/api/exit");
+        if let Some(o) = origin {
+            rb = rb.header("origin", o);
+        }
+        if let Some(n) = nonce {
+            rb = rb.header("x-huntr-takeover", n);
+        }
+        let req = rb.body(Body::empty()).unwrap();
+        router.oneshot(req).await.unwrap().status()
+    }
+
+    #[tokio::test]
+    async fn exit_request_from_foreign_origin_is_refused() {
+        let (state, _dir) = test_state();
+        let router = build_router(state, None);
+        assert_eq!(
+            post_exit(router, Some("http://evil.example"), None).await,
+            StatusCode::FORBIDDEN
+        );
+    }
+
+    #[tokio::test]
+    async fn exit_request_without_token_is_refused() {
+        let (state, _dir) = test_state();
+        let router = build_router(state, None);
+        // Non-browser caller (no Origin), no nonce: refused, server stays up.
+        assert_eq!(post_exit(router, None, None).await, StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn exit_request_with_valid_nonce_is_accepted() {
+        let (state, _dir) = test_state();
+        let nonce = state.takeover_nonce.to_string();
+        let router = build_router(state, None);
+        assert_eq!(post_exit(router, None, Some(&nonce)).await, StatusCode::ACCEPTED);
     }
 }

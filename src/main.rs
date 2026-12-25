@@ -198,6 +198,21 @@ fn bootstrap_runtime(cfg: &AppConfig) -> Result<AppState> {
         browser.clone(),
     );
 
+    // A fresh takeover secret each run. Packaged: also written to base\ so another
+    // HUNTR.exe can read it and ask this one to exit; the default build keeps it in
+    // memory only (no takeover, and no file littering the working directory).
+    let takeover_nonce: std::sync::Arc<str> = {
+        use rand::RngCore;
+        let mut bytes = [0u8; 24];
+        rand::rngs::OsRng.fill_bytes(&mut bytes);
+        hex::encode(bytes).into()
+    };
+    #[cfg(feature = "packaged")]
+    if let Ok(base) = pack::dirs::base_dir() {
+        let _ = std::fs::create_dir_all(&base);
+        let _ = std::fs::write(base.join("takeover.nonce"), takeover_nonce.as_bytes());
+    }
+
     Ok(AppState {
         cfg: cfg.clone(),
         db,
@@ -211,6 +226,8 @@ fn bootstrap_runtime(cfg: &AppConfig) -> Result<AppState> {
         jwt,
         patch_lock: Default::default(),
         screenshot_jobs: Default::default(),
+        takeover_nonce,
+        shutdown: Default::default(),
     })
 }
 
