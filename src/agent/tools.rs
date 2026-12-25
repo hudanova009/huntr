@@ -89,6 +89,26 @@ pub fn worker_tools() -> Vec<ToolDefinition> {
     ]
 }
 
+/// Tahap peta-uji otonom (Fase 4): set browser untuk login per-role, plus KEDUA
+/// tool pelaporan agar satu agen bisa memunculkan Kerentanan (report_finding) dan
+/// Bug Fungsional (report_functional_bug) di bawah identitas yang sama.
+pub fn functional_tools() -> Vec<ToolDefinition> {
+    vec![
+        def_list_task_credentials(),
+        def_auth_login(),
+        def_browser_navigate(),
+        def_browser_snapshot(),
+        def_browser_click(),
+        def_browser_fill(),
+        def_identity_diff(),
+        def_raw_http(),
+        def_traffic_get(),
+        def_list_findings(),
+        def_report_finding(),
+        def_report_functional_bug(),
+    ]
+}
+
 pub async fn execute_tool(ctx: &ToolContext, name: &str, args: &Value) -> Result<String> {
     match name {
         "graph_overview" => {
@@ -755,6 +775,50 @@ pub async fn execute_tool(ctx: &ToolContext, name: &str, args: &Value) -> Result
             })?;
             Ok(json!({"verification_id": id, "finding_id": finding_id, "outcome": outcome}).to_string())
         }
+        "report_functional_bug" => {
+            let name = args
+                .get("name")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.trim().is_empty())
+                .ok_or_else(|| anyhow!("missing 'name'"))?;
+            let summary = args.get("summary").and_then(|v| v.as_str()).unwrap_or("");
+            let poc = args.get("poc").and_then(|v| v.as_str()).unwrap_or("");
+            let measured_impact = args
+                .get("measured_impact")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let remediation = args.get("remediation").and_then(|v| v.as_str()).unwrap_or("");
+            let severity = args.get("severity").and_then(|v| v.as_str()).unwrap_or("Medium");
+
+            let node = ctx.db.add_node(
+                ctx.exploration_id,
+                "finding",
+                json!({
+                    "name": name,
+                    "finding_type": "fungsional",
+                    "severity": severity,
+                    "summary": summary,
+                    "evidence": {"poc": poc}
+                }),
+                100,
+                "confirmed",
+                Some(&ctx.worker_name),
+            )?;
+            if let Some(owner) = ctx.owner_node_id {
+                let _ = ctx.db.add_edge(ctx.exploration_id, owner, node.id, "yields");
+            }
+            let finding = ctx.db.create_functional_bug(
+                ctx.exploration_id,
+                Some(node.id),
+                name,
+                summary,
+                poc,
+                measured_impact,
+                remediation,
+                severity,
+            )?;
+            Ok(json!({"finding_id": finding.id, "node_id": node.id}).to_string())
+        }
         other => Err(anyhow!("unknown tool '{}'", other)),
     }
 }
@@ -1252,6 +1316,25 @@ fn def_verify_finding() -> ToolDefinition {
     }
 }
 
+fn def_report_functional_bug() -> ToolDefinition {
+    ToolDefinition {
+        name: "report_functional_bug".into(),
+        description: "Laporkan Bug Fungsional (bukan kerentanan): alur aplikasi yang tak berperilaku sebagaimana diharapkan, dikonfirmasi langsung di browser. summary memuat perilaku diharapkan vs aktual; poc memuat langkah reproduksi.".into(),
+        input_schema: json!({
+            "type": "object",
+            "properties": {
+                "name": {"type": "string"},
+                "summary": {"type": ["string", "null"]},
+                "poc": {"type": ["string", "null"]},
+                "measured_impact": {"type": ["string", "null"]},
+                "remediation": {"type": ["string", "null"]},
+                "severity": {"type": ["string", "null"], "enum": ["Low", "Medium", "High", "Critical", null]}
+            },
+            "required": ["name"]
+        }),
+    }
+}
+
 fn def_browser_fill() -> ToolDefinition {
     ToolDefinition {
         name: "browser_fill".into(),
@@ -1564,5 +1647,41 @@ mod tests {
         let fid = seed_one_finding(&ctx);
         let res = execute_tool(&ctx, "verify_finding", &json!({"finding_id": fid, "outcome": "maybe"})).await;
         assert!(res.is_err());
+    }
+
+    #[tokio::test]
+    async fn test_report_functional_bug_creates_fungsional_finding() {
+        let ctx = mem_tool_ctx();
+        let out = execute_tool(
+            &ctx,
+            "report_functional_bug",
+            &json!({
+                "name": "Tombol approve gagal menyimpan",
+                "summary": "Diharapkan status tersimpan; nyatanya HTTP 500",
+                "poc": "1. login admin 2. klik approve",
+                "severity": "Medium",
+                "remediation": "Perbaiki handler approve"
+            }),
+        )
+        .await
+        .unwrap();
+        assert!(out.contains("finding_id"));
+        let f = &ctx.db.list_findings(Some(ctx.exploration_id)).unwrap()[0];
+        assert_eq!(f.finding_type, "fungsional");
+    }
+
+    #[tokio::test]
+    async fn test_report_functional_bug_requires_name() {
+        let ctx = mem_tool_ctx();
+        assert!(execute_tool(&ctx, "report_functional_bug", &json!({"summary": "x"}))
+            .await
+            .is_err());
+    }
+
+    #[test]
+    fn test_functional_tools_has_both_report_tools() {
+        let names: Vec<_> = functional_tools().iter().map(|t| t.name.clone()).collect();
+        assert!(names.iter().any(|n| n == "report_functional_bug"));
+        assert!(names.iter().any(|n| n == "report_finding"));
     }
 }
