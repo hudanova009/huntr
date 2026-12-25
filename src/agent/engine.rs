@@ -8,6 +8,7 @@ use crate::agent::tools::{
     ToolContext,
 };
 use crate::browser::BrowserClient;
+use crate::compare::is_dismissed;
 use crate::config::AppConfig;
 use crate::db::Database;
 use crate::egress::EgressGovernor;
@@ -180,8 +181,12 @@ impl Engine {
         Ok(())
     }
 
-    /// The queue follows its scan; the queues of older scans stop.
+    /// The queue follows its scan; the queues of older scans stop. Fixes of an old
+    /// scan cannot be confirmed, so none are prepared when it is resumed.
     fn start_fixes_with_scan(&self, website_id: i64, exploration_id: i64) -> Result<()> {
+        if self.db.has_newer_scan(exploration_id)? {
+            return self.pause_fixes(exploration_id);
+        }
         for old in self.db.list_website_scans(website_id)?.iter().filter(|t| t.id != exploration_id && !t.fixes_paused) {
             self.pause_fixes(old.id)?;
         }
@@ -510,6 +515,13 @@ impl Engine {
                 round_no,
                 env.wrap("graph_overview", &ov_text)
             );
+            let old = self.findings_to_test_again(exploration_id);
+            if !old.is_empty() {
+                user_msg.push_str(&format!(
+                    "\n[Findings Of The Previous Scan]: test these again before anything else, one intent each, and report those that still work.\n{}\n",
+                    env.wrap("previous_findings", &old)
+                ));
+            }
             if !stagnation.is_empty() {
                 user_msg.push_str(&format!(
                     "\n[Stagnation Warning]: Repeated directions without findings: {}\nPivot to an orthogonal surface.\n",
@@ -589,6 +601,20 @@ impl Engine {
             }
         }
         workers.shutdown().await;
+    }
+
+    /// What the previous scan found, until the planner made its first tasks.
+    fn findings_to_test_again(&self, exploration_id: i64) -> String {
+        if self.db.list_nodes(exploration_id, Some("intent")).is_ok_and(|intents| !intents.is_empty()) {
+            return String::new();
+        }
+        let Ok(Some(base)) = self.db.comparison_base(exploration_id) else {
+            return String::new();
+        };
+        let mut old = self.db.list_findings(Some(base.id)).unwrap_or_default();
+        old.retain(|f| !is_dismissed(f));
+        let cut = |s: &str, n: usize| s.chars().take(n).collect::<String>();
+        old.iter().take(20).map(|f| format!("- [{}] {} :: {}\n", f.severity, cut(&f.name, 120), cut(&f.poc, 200))).collect()
     }
 
     fn has_open_intents(&self, exploration_id: i64) -> bool {
@@ -1459,5 +1485,45 @@ mod tests {
         eng.resume_interrupted_verifications().await;
         // Must re-arm and drive it to a terminal state, never leave it stuck at "running".
         assert_eq!(db.get_task(task.id).unwrap().unwrap().verification_status, "skipped");
+    }
+
+    #[tokio::test]
+    async fn planner_hears_the_old_findings_first() {
+        let (eng, db) = test_engine();
+        let old = scan_of(&db, "http://a.id");
+        let find = |poc: &str| db.create_finding(old, None, "SQLi", "sqli", "High", "high", "executed-live", "s", poc, "", "").unwrap().id;
+        find("GET /search?q=1");
+        db.update_finding_status(find("GET /harmless?q=1"), "false_positive", None).unwrap();
+        db.update_task_status(old, "achieved").unwrap();
+        db.set_task_verification(old, "done", None).unwrap();
+        let new = scan_of(&db, "http://a.id");
+        assert_eq!(db.website_id_of_task(new).unwrap(), db.website_id_of_task(old).unwrap());
+        let rounds = Arc::new(Mutex::new(Vec::new()));
+        let heard = rounds.clone();
+        use_ai(&db, move |body| {
+            if !is_first(body, PLANNER_PROMPT) {
+                return text("done");
+            }
+            let mut rounds = heard.lock().unwrap();
+            rounds.push(body["messages"][1]["content"].as_str().unwrap().to_string());
+            if rounds.len() == 1 { tool("add_intent", json!({"summary": "look"})) } else { text("nothing") }
+        })
+        .await;
+        eng.start_task(new).unwrap();
+        until("the scan ends", || end_of(&db, new).0 == "achieved").await;
+        let rounds = rounds.lock().unwrap();
+        assert!(rounds[0].contains("GET /search?q=1") && !rounds[0].contains("/harmless"), "{}", rounds[0]);
+        assert!(!rounds[1].contains("GET /search?q=1"), "only until the planner made its first tasks");
+    }
+
+    #[tokio::test]
+    async fn resuming_an_old_scan_leaves_the_newer_fixes_alone() {
+        let (eng, db) = test_engine();
+        let old = scan_of(&db, "http://a.id");
+        let new = scan_of(&db, "http://a.id");
+        db.update_task_status(new, "paused").unwrap();
+        eng.start_task(old).unwrap();
+        let paused = |id| db.get_task(id).unwrap().unwrap().fixes_paused;
+        assert_eq!((paused(old), paused(new)), (true, false));
     }
 }

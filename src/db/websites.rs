@@ -1,6 +1,6 @@
 //! Websites are the owners of scans, code sources and test accounts.
 
-use super::{Database, LocalCodeTarget, SshTargetRecord, TaskCredentialRecord, TaskRecord};
+use super::{map_task, Database, LocalCodeTarget, SshTargetRecord, TaskCredentialRecord, TaskRecord, TASK_COLS};
 use crate::website::{address_from_scope, parse_site_url};
 use crate::tr;
 use anyhow::{anyhow, Result};
@@ -272,6 +272,35 @@ impl Database {
                 |r| r.get(0),
             )
             .optional()?)
+    }
+
+    /// The finished scan this one is compared with: the last one before it of the
+    /// same website and kind.
+    pub fn comparison_base(&self, scan_id: i64) -> Result<Option<TaskRecord>> {
+        let conn = self.conn.lock().unwrap();
+        Ok(conn
+            .query_row(
+                &format!(
+                    "SELECT {TASK_COLS} FROM explorations WHERE id<?1 AND status='achieved' AND verification_status IN ('done','skipped')
+                     AND website_id=(SELECT website_id FROM explorations WHERE id=?1)
+                     AND scan_type=(SELECT scan_type FROM explorations WHERE id=?1)
+                     ORDER BY id DESC LIMIT 1"
+                ),
+                params![scan_id],
+                map_task,
+            )
+            .optional()?)
+    }
+
+    /// Whether the website was scanned again after this scan.
+    pub fn has_newer_scan(&self, scan_id: i64) -> Result<bool> {
+        let conn = self.conn.lock().unwrap();
+        Ok(conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM explorations WHERE id>?1 AND status<>'open'
+                AND website_id=(SELECT website_id FROM explorations WHERE id=?1))",
+            params![scan_id],
+            |r| r.get(0),
+        )?)
     }
 
     /// Start a new scan of a website; its scope is the address plus the extra scope.

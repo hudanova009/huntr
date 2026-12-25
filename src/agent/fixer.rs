@@ -2,7 +2,7 @@
 //! proposals; project files change when the owner confirms.
 
 use super::engine::Engine;
-use super::remediation::{generate_patch_for_finding, resolve_code_source};
+use super::remediation::{generate_patch_for_finding, resolve_code_source, reuse_earlier_fix};
 use crate::db::FixJob;
 use crate::llm::is_temporary;
 use crate::tr;
@@ -97,7 +97,15 @@ impl Engine {
     }
 
     async fn prepare_fix(&self, job: &FixJob) -> Result<()> {
-        resolve_code_source(&self.db, job.exploration_id)?.check().await?;
+        let source = resolve_code_source(&self.db, job.exploration_id)?;
+        source.check().await?;
+        if !job.fresh {
+            if let Some(finding) = self.db.get_finding(job.finding_id)? {
+                if reuse_earlier_fix(&self.db, &source, &finding).await? {
+                    return Ok(());
+                }
+            }
+        }
         generate_patch_for_finding(&self.db, &self.llm, job.finding_id, !job.fresh).await?;
         Ok(())
     }
@@ -402,5 +410,63 @@ mod tests {
         eng.start_fixer(scan);
         until("the other fix is ready", || state(&db, scan) == ["ready", "ready"]).await;
         assert_eq!(db.list_finding_patches(second).unwrap().len(), 2);
+    }
+
+    /// An earlier scan with one fix for its finding, and a new scan that found it again.
+    fn found_again(db: &Database) -> (tempfile::TempDir, i64, i64, i64) {
+        let (dir, site, old) = site_with_code(db);
+        let found = |scan| {
+            db.create_finding(scan, None, "SQL injection", "sqli", "High", "high", "executed-live", "s", "GET /a?q=1", "", "").unwrap().id
+        };
+        let patch = db.create_finding_patch(found(old), old, "server.js", "why", CODE, CODE, "d", "a = 1", "a = 2").unwrap().id;
+        db.update_task_status(old, "achieved").unwrap();
+        let new = new_scan(db, site);
+        let id = found(new);
+        assert!(db.enqueue_fix(id).unwrap());
+        (dir, patch, new, id)
+    }
+
+    #[tokio::test]
+    async fn applied_fix_is_not_proposed_again() {
+        let (eng, db) = test_engine();
+        let (dir, patch, scan, finding) = found_again(&db);
+        db.update_patch_status(patch, "applied", None, None).unwrap();
+        std::fs::write(dir.path().join("server.js"), "a = 2\nb = 2\n").unwrap();
+        use_ai(&db, |_| {
+            tool("propose_code_patch", json!({"file_path": "server.js", "root_cause": "r", "search_block": "b = 2", "replace_block": "b = 3"}))
+        })
+        .await;
+        eng.start_fixer(scan);
+        until("the job is done", || state(&db, scan) == ["ready"]).await;
+        assert_eq!(db.list_fix_jobs(scan).unwrap()[0].note, "restart");
+        assert_eq!(proposals(&db, finding), 0);
+
+        // The owner restarted the application and still wants another fix.
+        assert!(db.ask_for_fix(finding).unwrap());
+        eng.start_fixer(scan);
+        until("another fix is there", || proposals(&db, finding) == 1).await;
+        until("the job is done", || state(&db, scan) == ["ready"]).await;
+        assert_eq!(db.list_fix_jobs(scan).unwrap()[0].note, "");
+    }
+
+    #[tokio::test]
+    async fn undecided_fix_is_reused() {
+        let (eng, db) = test_engine();
+        let (dir, patch, scan, first) = found_again(&db);
+        let old = db.get_finding_patch(patch).unwrap().unwrap();
+        // The old fix also covered a second finding, which is found again too.
+        let other = |scan| db.create_finding(scan, None, "XSS", "xss", "High", "high", "executed-live", "s", "GET /b?q=1", "", "").unwrap().id;
+        assert!(db.link_patch(patch, other(old.exploration_id)).unwrap());
+        let second = other(scan);
+        assert!(db.enqueue_fix(second).unwrap());
+        std::fs::write(dir.path().join("server.js"), "new line\na = 1\n").unwrap();
+        use_ai(&db, |_| panic!("the AI has nothing to do")).await;
+        eng.start_fixer(scan);
+        until("both are ready", || state(&db, scan) == ["ready", "ready"]).await;
+        let copy = &db.list_finding_patches(first).unwrap()[0];
+        assert_ne!(copy.id, patch);
+        assert_eq!((copy.root_cause.as_str(), copy.replace_block.as_str(), copy.shared_with.as_slice()), ("why", "a = 2", [second].as_slice()));
+        assert!(copy.patched_code.starts_with("new line"), "made for the code as it is now");
+        assert_eq!(db.list_finding_patches(second).unwrap()[0].id, copy.id);
     }
 }

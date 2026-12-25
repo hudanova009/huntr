@@ -1,12 +1,13 @@
 use crate::agent::engine::{Conflict, Engine};
 use crate::agent::remediation::{
-    apply_patch, generate_patch_for_finding, reject_patch, resolve_code_source, undo_patch,
+    apply_patch, generate_patch_for_finding, old_scan_text, reject_patch, resolve_code_source, undo_patch,
     PatchActionError,
 };
 use crate::agent::tools::run_identity_diff_for_task;
 use crate::browser::BrowserClient;
 use crate::config::AppConfig;
 use crate::crypto::JwtSigner;
+use crate::compare::{compare, is_dismissed};
 use crate::db::{Database, FindingRecord, NewAsset, TaskRecord};
 use crate::egress::{EgressGovernor, NoiseProfile};
 use crate::i18n::Lang;
@@ -157,6 +158,7 @@ pub fn build_router(state: AppState, static_dir: Option<PathBuf>) -> Router {
         .route("/findings/{id}/patches", get(list_finding_patches))
         .route("/findings/{id}/fix", post(ask_for_fix))
         .route("/tasks/{id}/fixes/pause", post(pause_fixes))
+        .route("/tasks/{id}/comparison", get(scan_comparison))
         .route("/tasks/{id}/fixes/resume", post(resume_fixes))
         .route("/findings/{id}/generate-patch", post(generate_finding_patch))
         .route("/patches/{id}/apply", post(apply_finding_patch))
@@ -641,11 +643,43 @@ async fn ask_for_fix(
     AxumPath(id): AxumPath<i64>,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
     let finding = load_finding(&st, id)?;
+    refuse_old_scan(&st, finding.exploration_id)?;
     resolve_code_source(&st.db, finding.exploration_id).map_err(|e| ApiError { status: StatusCode::CONFLICT, message: e.to_string() })?;
     st.db.ask_for_fix(id)?;
     let queued = st.db.get_fix_job(id)?;
     st.engine.start_fixer(finding.exploration_id);
     Ok((StatusCode::ACCEPTED, Json(json!({ "fix": queued }))))
+}
+
+fn refuse_old_scan(st: &AppState, scan_id: i64) -> Result<(), ApiError> {
+    if st.db.has_newer_scan(scan_id)? {
+        return Err(ApiError { status: StatusCode::CONFLICT, message: old_scan_text() });
+    }
+    Ok(())
+}
+
+/// What is new, still there, or no longer seen since the previous scan of the same kind.
+async fn scan_comparison(State(st): State<AppState>, AxumPath(id): AxumPath<i64>) -> Result<Json<Value>, ApiError> {
+    let scan = load_task(&st, id)?;
+    let finished = scan.status == "achieved" && matches!(scan.verification_status.as_str(), "done" | "skipped");
+    let Some(base) = st.db.comparison_base(id)? else {
+        return Ok(Json(json!({ "base": null, "finished": finished, "labels": {}, "gone": [] })));
+    };
+    let mut before = st.db.list_findings(Some(base.id))?;
+    let found = compare(&before, &st.db.list_findings(Some(id))?);
+    let labels: serde_json::Map<String, Value> = found
+        .new
+        .iter()
+        .map(|id| (id.to_string(), json!("new")))
+        .chain(found.still.iter().map(|(id, _)| (id.to_string(), json!("still"))))
+        .collect();
+    before.retain(|f| finished && found.gone.contains(&f.id) && !is_dismissed(f));
+    Ok(Json(json!({
+        "base": { "id": base.id, "created_at": base.created_at },
+        "finished": finished,
+        "labels": labels,
+        "gone": before
+    })))
 }
 
 async fn pause_fixes(State(st): State<AppState>, AxumPath(id): AxumPath<i64>) -> Result<Json<Value>, ApiError> {
@@ -656,13 +690,15 @@ async fn pause_fixes(State(st): State<AppState>, AxumPath(id): AxumPath<i64>) ->
 
 async fn resume_fixes(State(st): State<AppState>, AxumPath(id): AxumPath<i64>) -> Result<Json<Value>, ApiError> {
     load_task(&st, id)?;
+    refuse_old_scan(&st, id)?;
     st.engine.resume_fixes(id)?;
     Ok(Json(json!({ "task": load_task(&st, id)? })))
 }
 
 /// A website that gets its first code source prepares the fixes its newest scan missed.
 fn start_missing_fixes(st: &AppState, website_id: i64) -> Result<(), ApiError> {
-    if let Some(scan) = st.db.list_website_scans(website_id)?.first() {
+    let scans = st.db.list_website_scans(website_id)?;
+    if let Some(scan) = scans.iter().find(|t| t.status != "open").or(scans.first()) {
         st.db.enqueue_missing_fixes(scan.id)?;
         st.engine.start_fixer(scan.id);
     }

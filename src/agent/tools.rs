@@ -1,5 +1,6 @@
 use crate::agent::retest::RetestClaim;
 use crate::browser::BrowserClient;
+use crate::compare::carry_judgement;
 use crate::db::{Database, NewAsset, NewFindingVerification};
 use crate::egress::EgressGovernor;
 use crate::llm::ToolDefinition;
@@ -370,6 +371,7 @@ pub async fn execute_tool(ctx: &ToolContext, name: &str, args: &Value) -> Result
                 remediation,
             )?;
 
+            carry_judgement(&ctx.db, &finding)?;
             ctx.db.enqueue_fix(finding.id)?;
 
             // Bind any supplied traffic_refs with verbatim quote verification
@@ -858,6 +860,7 @@ pub async fn execute_tool(ctx: &ToolContext, name: &str, args: &Value) -> Result
                 remediation,
                 severity,
             )?;
+            carry_judgement(&ctx.db, &finding)?;
             ctx.db.enqueue_fix(finding.id)?;
             Ok(json!({"finding_id": finding.id, "node_id": node.id}).to_string())
         }
@@ -1121,7 +1124,7 @@ fn def_report_finding() -> ToolDefinition {
                 "confidence": {"type": ["string", "null"], "enum": ["high","medium","low",null]},
                 "proof_basis": {"type": ["string", "null"], "enum": ["executed-live","executed-lab","static-analysis-unexecuted",null]},
                 "summary": {"type": "string"},
-                "poc": {"type": "string"},
+                "poc": {"type": "string", "description": "First line: the request itself, e.g. `GET /search?q=<payload>`. Then the steps and what comes back"},
                 "measured_impact": {"type": ["string", "null"]},
                 "remediation": {"type": ["string", "null"]},
                 "traffic_refs": {
@@ -1405,7 +1408,7 @@ fn def_report_functional_bug() -> ToolDefinition {
             "properties": {
                 "name": {"type": "string"},
                 "summary": {"type": ["string", "null"]},
-                "poc": {"type": ["string", "null"]},
+                "poc": {"type": ["string", "null"], "description": "First line: the request that fails, e.g. `POST /reports`. Then the steps"},
                 "measured_impact": {"type": ["string", "null"]},
                 "remediation": {"type": ["string", "null"]},
                 "severity": {"type": ["string", "null"], "enum": ["Low", "Medium", "High", "Critical", null]}
@@ -1795,5 +1798,36 @@ mod tests {
         let away: Value = serde_json::from_str(&execute_tool(&ctx, "web_fetch", &json!({"url": format!("{base}/away")})).await.unwrap()).unwrap();
         assert_eq!(away["status"], 307, "{away}");
         assert!(away["headers"].as_str().unwrap().contains(&outside), "the AI sees where it leads: {away}");
+    }
+
+    #[tokio::test]
+    async fn judgements_carry_over() {
+        let ctx = mem_tool_ctx();
+        let db = &ctx.db;
+        let site = db.website_id_of_task(ctx.exploration_id).unwrap();
+        let report = |ctx: ToolContext, poc: &'static str| async move {
+            let args = json!({"name": "SQL injection", "severity": "High", "summary": "s", "poc": poc});
+            let reply: Value = serde_json::from_str(&execute_tool(&ctx, "report_finding", &args).await.unwrap()).unwrap();
+            ctx.db.get_finding(reply["finding_id"].as_i64().unwrap()).unwrap().unwrap()
+        };
+        let next_scan = |ctx: &ToolContext| {
+            let mut ctx = ctx.clone();
+            ctx.exploration_id = db.create_website_scan(site, "S", "", "g", "custom", true, false, false).unwrap().id;
+            ctx
+        };
+        for (path, judgement) in [("GET /a?q=1", "false_positive"), ("GET /b?q=1", "ignored"), ("GET /c?q=1", "fixed")] {
+            let f = report(ctx.clone(), path).await;
+            assert_eq!(f.status, "open");
+            db.update_finding_status(f.id, judgement, None).unwrap();
+        }
+        let second = next_scan(&ctx);
+        assert_eq!(report(second.clone(), "GET /a?q=2").await.status, "false_positive");
+        assert_eq!(report(second.clone(), "GET /b?q=2").await.status, "ignored");
+        assert_eq!(report(second.clone(), "GET /c?q=2").await.status, "open", "found again, so not fixed");
+        assert_eq!(report(second.clone(), "GET /a?sort=2").await.status, "open", "another input is another hole");
+        // The newest judgement counts.
+        let reopened = db.list_findings(Some(second.exploration_id)).unwrap().into_iter().find(|f| f.poc == "GET /a?q=2").unwrap();
+        db.update_finding_status(reopened.id, "open", None).unwrap();
+        assert_eq!(report(next_scan(&ctx), "GET /a?q=3").await.status, "open");
     }
 }

@@ -1,8 +1,9 @@
 use crate::agent::prompts::localized;
+use crate::compare::earlier_matches;
 use crate::db::{Database, FindingPatchRecord, FindingRecord, LocalCodeTarget, SshTargetRecord};
 use crate::llm::{ChatMessage, ChatRole, LlmPool, LlmResponse, ToolDefinition};
 use crate::localfs;
-use crate::patching::{page_text, validate_proposal, WriteOutcome};
+use crate::patching::{page_text, revert_block, validate_proposal, WriteOutcome};
 use crate::ssh;
 use crate::tr;
 use anyhow::{anyhow, Result};
@@ -398,6 +399,42 @@ async fn run_patch_loop(
     })
 }
 
+/// Use what earlier scans already did about this finding. False when the AI has
+/// to look for a fix.
+pub(super) async fn reuse_earlier_fix(db: &Database, source: &CodeSource, finding: &FindingRecord) -> Result<bool> {
+    for old in earlier_matches(db, finding)? {
+        for p in db.list_finding_patches(old.id)?.into_iter().filter(|p| !p.stale) {
+            let Ok(code) = source.read(&p.file_path).await else { continue };
+            match p.status.as_str() {
+                "applied" | "verified_fixed" if revert_block(&code, &p.search_block, &p.replace_block).is_ok() => {
+                    db.set_fix_note(finding.id, "restart")?;
+                    return Ok(true);
+                }
+                "proposed" if validate_proposal(&code, &p.search_block, &p.replace_block).is_ok() => {
+                    copy_proposal(db, source, finding, &p).await?;
+                    return Ok(true);
+                }
+                _ => {}
+            }
+        }
+    }
+    Ok(false)
+}
+
+/// Only fixes of the newest scan can be confirmed, so an undecided one moves there.
+async fn copy_proposal(db: &Database, source: &CodeSource, finding: &FindingRecord, old: &FindingPatchRecord) -> Result<()> {
+    let same = |p: &FindingPatchRecord| p.file_path == old.file_path && p.search_block == old.search_block && p.replace_block == old.replace_block;
+    if let Some(copy) = db.list_open_patches(finding.exploration_id, 1000)?.into_iter().find(same) {
+        db.link_patch(copy.id, finding.id)?;
+        return Ok(());
+    }
+    let args = json!({
+        "file_path": old.file_path, "root_cause": old.root_cause, "search_block": old.search_block, "replace_block": old.replace_block
+    });
+    build_and_store_patch(db, source, finding.id, finding.exploration_id, &args).await?;
+    Ok(())
+}
+
 fn load_linked(db: &Database, patch_id: i64) -> Result<FindingPatchRecord> {
     db.get_finding_patch(patch_id)?
         .ok_or_else(|| anyhow!(tr!("Perbaikan #{} tidak ditemukan.", "Fix #{} not found.", patch_id)))
@@ -520,11 +557,21 @@ async fn check_other_proposals(db: &Database, source: &CodeSource, changed: &Fin
     }
 }
 
+pub fn old_scan_text() -> String {
+    tr!(
+        "Perbaikan ini milik scan lama, jadi hanya bisa dibatalkan. Buka scan terbaru untuk perbaikan yang berlaku.",
+        "This fix belongs to an old scan, so it can only be undone. Open the newest scan for the current fixes."
+    )
+}
+
 /// Write a confirmed patch into the project, keeping every other change in the file.
 pub async fn apply_patch(db: &Database, lock: &Mutex<()>, id: i64) -> PatchResult {
     let _one_at_a_time = lock.lock().await;
     let p = load_patch(db, id)?;
     require_status(&p, &["proposed", "rolled_back"], tr!("diterapkan", "applied"))?;
+    if db.has_newer_scan(p.exploration_id)? {
+        return Err(PatchActionError::Conflict(old_scan_text()));
+    }
     if p.stale {
         return Err(PatchActionError::Conflict(tr!(
             "Usulan ini tidak cocok lagi karena perbaikan lain sudah mengubah kode yang sama. File tidak disentuh; tunggu usulan barunya atau siapkan ulang.",

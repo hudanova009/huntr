@@ -953,4 +953,60 @@ pub(super) mod tests {
         let (status, reply) = a.call("POST", &format!("/patches/{old}/apply"), Value::Null).await;
         assert_eq!(status, StatusCode::CONFLICT, "{reply}");
     }
+
+    #[tokio::test]
+    async fn old_scan_fixes_can_only_be_undone() {
+        let a = app();
+        let patch = proposed_patch(&a).await;
+        let db = &a.state.db;
+        let p = db.get_finding_patch(patch).unwrap().unwrap();
+        let site = db.website_id_of_task(p.exploration_id).unwrap();
+        let apply = format!("/patches/{patch}/apply");
+        assert_eq!(a.call("POST", &apply, Value::Null).await.0, StatusCode::OK);
+        // A scan that was only created does not count yet.
+        let new = db.create_website_scan(site, "S", "", "g", "custom", true, false, false).unwrap().id;
+        assert_eq!(a.call("POST", &format!("/patches/{patch}/rollback"), Value::Null).await.0, StatusCode::OK);
+        assert_eq!(a.call("POST", &apply, Value::Null).await.0, StatusCode::OK);
+        db.update_task_status(new, "paused").unwrap();
+        assert_eq!(a.call("POST", &format!("/patches/{patch}/rollback"), Value::Null).await.0, StatusCode::OK);
+        for path in [apply, format!("/findings/{}/fix", p.finding_id), format!("/tasks/{}/fixes/resume", p.exploration_id)] {
+            let (status, reply) = a.call("POST", &path, Value::Null).await;
+            assert_eq!(status, StatusCode::CONFLICT, "{path}");
+            assert!(reply["error"].as_str().unwrap().contains("scan lama"), "{reply}");
+        }
+        assert_eq!(std::fs::read_to_string(a.dir.path().join("server.js")).unwrap(), "a = 1\n");
+    }
+
+    #[tokio::test]
+    async fn comparison_shows_what_changed() {
+        let a = app();
+        let site = a.add(json!({"name": "A", "url": "http://a.id"})).await;
+        let db = &a.state.db;
+        let scan = || db.create_website_scan(site, "S", "", "g", "quick", true, false, false).unwrap().id;
+        let finding = |scan, poc| db.create_finding(scan, None, "SQLi", "sqli", "High", "high", "executed-live", "s", poc, "", "").unwrap().id;
+        let finish = |scan| {
+            db.update_task_status(scan, "achieved").unwrap();
+            db.set_task_verification(scan, "done", None).unwrap();
+        };
+        let old = scan();
+        finding(old, "GET /a?q=1");
+        let gone = finding(old, "GET /b?q=1");
+        let judged = finding(old, "GET /c?q=1");
+        db.update_finding_status(judged, "false_positive", None).unwrap();
+        finish(old);
+        let new = scan();
+        let (still, fresh) = (finding(new, "GET /a?q=2"), finding(new, "GET /d?q=1"));
+        db.update_task_status(new, "running").unwrap();
+
+        assert_eq!(a.get(&format!("/tasks/{old}/comparison")).await, json!({"base": null, "finished": true, "labels": {}, "gone": []}));
+        let path = format!("/tasks/{new}/comparison");
+        let during = a.get(&path).await;
+        assert_eq!((&during["base"]["id"], &during["finished"], &during["gone"]), (&json!(old), &json!(false), &json!([])));
+        assert_eq!(during["labels"], json!({still.to_string(): "still", fresh.to_string(): "new"}));
+        finish(new);
+        let after = a.get(&path).await;
+        let ids: Vec<_> = after["gone"].as_array().unwrap().iter().map(|f| f["id"].clone()).collect();
+        assert_eq!((ids, &after["finished"]), (vec![json!(gone)], &json!(true)), "what was judged harmless is not listed");
+        assert_eq!(a.call("GET", "/tasks/99/comparison", Value::Null).await.0, StatusCode::NOT_FOUND);
+    }
 }
