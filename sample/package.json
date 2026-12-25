@@ -1,0 +1,19 @@
+{
+  "name": "haven-vulnerable-sample",
+  "version": "1.0.0",
+  "private": true,
+  "description": "INTENTIONALLY VULNERABLE web app (Sistem Pengaduan Masyarakat) — authorized testing target for the HAVEN scanner. DO NOT deploy on any public/shared network.",
+  "type": "commonjs",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "license": "AGPL-3.0-or-later",
+  "dependencies": {
+    "cookie-parser": "^1.4.7",
+    "express": "^4.21.2",
+    "jsonwebtoken": "^9.0.2",
+    "multer": "^1.4.5-lts.1",
+    "sql.js": "^1.12.0"
+  }
+}
