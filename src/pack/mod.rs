@@ -33,10 +33,12 @@ pub fn is_packaged() -> bool {
 mod payload_tests {
     use std::collections::BTreeSet;
 
-    /// Spec §8 step 3 / §11: the embedded payload carries exactly the files the
-    /// manifest declares — no missing anchor, no unlisted extra (`.gitkeep` is the
-    /// tracked folder placeholder and does not count). `buat-exe.bat` keeps the two
-    /// in step by regenerating the manifest from what it stages.
+    /// Spec §8 step 3 / §11: the tracked payload under `deploy/payload` carries
+    /// exactly the integrity anchors the manifest declares — no missing anchor, no
+    /// unlisted extra (`.gitkeep` is the folder placeholder and does not count).
+    /// `buat-exe.bat`'s build-added node.exe/node_modules are gitignored, so a
+    /// clean checkout keeps the two in step; runtime integrity (which does cover
+    /// node.exe) is `ensure_extracted`'s job, not this list's.
     #[test]
     fn embedded_payload_matches_the_manifest() {
         let manifest: BTreeSet<String> = super::bundle::manifest_paths().into_iter().collect();

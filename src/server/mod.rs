@@ -258,7 +258,10 @@ async fn health(State(st): State<AppState>) -> Json<Value> {
     Json(json!({
         "status": "ok",
         "name": "HUNTR",
-        "version": env!("CARGO_PKG_VERSION"),
+        // Full build string (includes the commit) so another HUNTR.exe can tell a
+        // newer build from the running one for takeover — two shipped builds share
+        // the same Cargo version and differ only by commit (spec §8).
+        "version": crate::pack::version_string(),
         "llm_configured": st.llm.has_configured_profile(),
         "noise_profile": st.egress.profile().name,
         "untrusted_boundary": st.cfg.untrusted_boundary,
@@ -1681,5 +1684,18 @@ mod exit_tests {
         let nonce = state.takeover_nonce.to_string();
         let router = build_router(state, None);
         assert_eq!(post_exit(router, None, Some(&nonce)).await, StatusCode::ACCEPTED);
+    }
+
+    #[tokio::test]
+    async fn health_reports_the_full_build_string() {
+        // Takeover tells builds apart by /health's version, so it must carry the
+        // commit (version_string), not the bare Cargo version (spec §8).
+        let (state, _dir) = test_state();
+        let router = build_router(state, None);
+        let req = Request::builder().method("GET").uri("/api/health").body(Body::empty()).unwrap();
+        let res = router.oneshot(req).await.unwrap();
+        let bytes = axum::body::to_bytes(res.into_body(), 1 << 20).await.unwrap();
+        let body: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(body["version"], json!(crate::pack::version_string()));
     }
 }

@@ -67,12 +67,16 @@ if exist "%SMOKE%" rmdir /s /q "%SMOKE%"
 mkdir "%SMOKE%"
 rem Run the console `serve` subcommand (still available in packaged mode for
 rem testing, spec section 6) in a throwaway data dir, with a PATH that has no
-rem Node, so a pass proves the bundled Node + agent were extracted and used.
+rem Node. A /health pass proves the exe starts and extracts its bundled payload
+rem without Node on PATH; it does not exercise the browser agent itself. We launch
+rem via PowerShell -PassThru to capture the PID, so we kill only THIS process and
+rem leave any project huntr.exe running (spec section 8).
 set "SAVED_PATH=%PATH%"
 set "PATH=%SystemRoot%\System32;%SystemRoot%"
 set "HUNTR_DATA_DIR=%SMOKE%\data"
 set "HUNTR_KEY_DIR=%SMOKE%\keys"
-start "" /b "%BUILT%" serve --addr 127.0.0.1:8799 >"%WORK%\smoke.log" 2>&1
+set "SMOKE_PID="
+for /f %%P in ('powershell -NoProfile -Command "(Start-Process -FilePath '%BUILT%' -ArgumentList 'serve','--addr','127.0.0.1:8799' -WindowStyle Hidden -PassThru -RedirectStandardOutput '%WORK%\smoke.log' -RedirectStandardError '%WORK%\smoke-err.log').Id"') do set "SMOKE_PID=%%P"
 set "PATH=%SAVED_PATH%"
 set "OK="
 for /l %%I in (1,1,20) do (
@@ -81,11 +85,11 @@ for /l %%I in (1,1,20) do (
         powershell -NoProfile -Command "try{ if((Invoke-RestMethod http://127.0.0.1:8799/health -TimeoutSec 2).name -eq 'HUNTR'){exit 0}else{exit 1} }catch{ exit 1 }" && set "OK=1"
     )
 )
-taskkill /f /im huntr.exe >nul 2>&1
+if defined SMOKE_PID taskkill /f /pid %SMOKE_PID% >nul 2>&1
 set "HUNTR_DATA_DIR="
 set "HUNTR_KEY_DIR="
 if not defined OK (echo ERROR: smoke test failed - see "%WORK%\smoke.log" & type "%WORK%\smoke.log" & exit /b 1)
-echo     Smoke test passed: /health answered as HUNTR without Node on PATH.
+echo     Smoke test passed: the exe started and extracted its bundled payload with no Node on PATH.
 
 echo [6/6] Publishing dist\HUNTR.exe ...
 if not exist dist mkdir dist

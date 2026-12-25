@@ -232,19 +232,12 @@ impl AppConfig {
         if let Some(v) = env_any(&["HUNTR_LLM_API_KEY", "ARTEX_LLM_API_KEY"]) {
             cfg.llm.api_key = Some(v);
         } else if cfg.llm.api_key.is_none() {
-            if let Ok(k) = env::var("ANTHROPIC_API_KEY") {
-                if !k.trim().is_empty() {
-                    cfg.llm.api_key = Some(k);
-                    if cfg.llm.provider.is_none() {
-                        cfg.llm.provider = Some("anthropic".to_string());
-                    }
-                }
-            } else if let Ok(k) = env::var("OPENAI_API_KEY") {
-                if !k.trim().is_empty() {
-                    cfg.llm.api_key = Some(k);
-                    if cfg.llm.provider.is_none() {
-                        cfg.llm.provider = Some("openai".to_string());
-                    }
+            if let Some((key, provider)) =
+                implicit_provider_key(env::var("ANTHROPIC_API_KEY").ok(), env::var("OPENAI_API_KEY").ok())
+            {
+                cfg.llm.api_key = Some(key);
+                if cfg.llm.provider.is_none() {
+                    cfg.llm.provider = Some(provider);
                 }
             }
         }
@@ -360,6 +353,27 @@ fn env_any(keys: &[&str]) -> Option<String> {
                 return Some(trimmed.to_string());
             }
         }
+    }
+    None
+}
+
+/// An implicit AI provider key read from the PC environment (`ANTHROPIC_API_KEY`,
+/// then `OPENAI_API_KEY`), returning `(key, provider)`. This convenience is for
+/// the default console build only: the packaged single-exe must never import a
+/// provider key unasked (project rule, spec §4 [usulan]), so it returns `None`
+/// there. The explicit `HUNTR_LLM_API_KEY` override is unaffected — it is opt-in.
+pub(crate) fn implicit_provider_key(
+    anthropic: Option<String>,
+    openai: Option<String>,
+) -> Option<(String, String)> {
+    if cfg!(feature = "packaged") {
+        return None;
+    }
+    if let Some(k) = anthropic.filter(|k| !k.trim().is_empty()) {
+        return Some((k, "anthropic".to_string()));
+    }
+    if let Some(k) = openai.filter(|k| !k.trim().is_empty()) {
+        return Some((k, "openai".to_string()));
     }
     None
 }
@@ -494,5 +508,29 @@ mod tests {
         let b = EnvBudgetConfig::default();
         assert!(b.verification_turns > 0, "verification_turns must be positive");
         assert!(b.verification_tokens > 0, "verification_tokens must be positive");
+    }
+
+    #[cfg(not(feature = "packaged"))]
+    #[test]
+    fn default_build_reads_implicit_provider_key_from_env() {
+        assert_eq!(
+            implicit_provider_key(Some("sk-ant".into()), Some("sk-oai".into())),
+            Some(("sk-ant".to_string(), "anthropic".to_string())),
+            "Anthropic is preferred"
+        );
+        assert_eq!(
+            implicit_provider_key(None, Some("sk-oai".into())),
+            Some(("sk-oai".to_string(), "openai".to_string())),
+            "OpenAI is the fallback"
+        );
+        assert_eq!(implicit_provider_key(Some("  ".into()), None), None, "blank is ignored");
+    }
+
+    #[cfg(feature = "packaged")]
+    #[test]
+    fn packaged_never_imports_a_provider_key_from_env() {
+        // The single-exe must not pull the user's ANTHROPIC/OPENAI key into a
+        // profile unasked (project rule, spec §4).
+        assert_eq!(implicit_provider_key(Some("sk-ant".into()), Some("sk-oai".into())), None);
     }
 }

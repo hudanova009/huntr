@@ -126,8 +126,10 @@ mod packaged_impl {
     #[folder = "deploy/payload"]
     struct Payload;
 
-    /// The files the exe ships, one relative path per line — the integrity list
-    /// `verify` checks. `buat-exe.bat` assembles exactly these (Task 7).
+    /// The committed integrity anchors, one relative path per line. Only the
+    /// `pack::payload_tests` manifest test reads this (anchors == tracked payload);
+    /// runtime extraction verifies the full embedded payload via
+    /// `extracted_verify_list`, not this file.
     const MANIFEST: &str = include_str!("../../deploy/bundle-manifest.txt");
 
     fn manifest() -> Vec<String> {
@@ -151,6 +153,15 @@ mod packaged_impl {
         manifest()
     }
 
+    /// The integrity list `ensure_extracted` verifies after extraction: every file
+    /// the exe actually embeds, not just the manifest anchors. So if any one is
+    /// lost later — node.exe quarantined by antivirus, a node_modules file
+    /// deleted — the next launch sees the gap and re-extracts (spec §5, §7),
+    /// instead of reusing a program dir that passes an anchors-only check.
+    pub(crate) fn extracted_verify_list(files: &[(String, Vec<u8>)]) -> Vec<String> {
+        files.iter().map(|(rel, _)| rel.clone()).collect()
+    }
+
     /// Every relative path the embed carries under `deploy/payload`.
     pub(crate) fn embedded_paths() -> Vec<String> {
         Payload::iter().map(|c| c.to_string()).collect()
@@ -167,7 +178,11 @@ mod packaged_impl {
     pub fn ensure_extracted() -> Result<ExtractedBundle> {
         let _guard = EXTRACT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let program_root = crate::pack::dirs::base_dir()?.join("program");
-        let dir = materialize(&program_root, &payload_files(), &manifest())?;
+        let files = payload_files();
+        // Verify against every embedded file, not just the manifest anchors, so a
+        // later loss of node.exe (or any payload file) forces a re-extract.
+        let verify_list = extracted_verify_list(&files);
+        let dir = materialize(&program_root, &files, &verify_list)?;
         Ok(ExtractedBundle {
             node_exe: dir.join("node.exe"),
             agent_dir: dir.join("agent"),
@@ -250,5 +265,25 @@ mod tests {
         assert!(!root.join("oldhash").exists(), "stale sibling must be removed");
         let remaining: Vec<_> = std::fs::read_dir(&root).unwrap().flatten().map(|e| e.file_name()).collect();
         assert_eq!(remaining.len(), 1, "only the current hash dir remains: {remaining:?}");
+    }
+
+    #[cfg(feature = "packaged")]
+    #[test]
+    fn verify_list_covers_every_embedded_file_not_just_anchors() {
+        // ensure_extracted must verify node.exe and node_modules too, so a later
+        // loss of any of them re-extracts instead of silently reusing the dir.
+        let files = vec![
+            f("node.exe", b"N"),
+            f("agent/server.mjs", b"S"),
+            f("agent/package.json", b"P"),
+            f("agent/node_modules/playwright-core/package.json", b"X"),
+        ];
+        let list = super::packaged_impl::extracted_verify_list(&files);
+        assert!(list.contains(&"node.exe".to_string()), "node.exe must be on the verify list");
+        assert!(
+            list.contains(&"agent/node_modules/playwright-core/package.json".to_string()),
+            "node_modules files must be on the verify list"
+        );
+        assert_eq!(list.len(), files.len(), "every embedded file is verified, not just the anchors");
     }
 }

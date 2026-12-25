@@ -109,7 +109,9 @@ async fn probe(addr: &str) -> Holder {
     };
     match body {
         Some(v) if v.get("name").and_then(Value::as_str) == Some("HUNTR") => {
-            if v.get("version").and_then(Value::as_str) == Some(env!("CARGO_PKG_VERSION")) {
+            // Compare the full build string (version + commit), so a rebuilt exe
+            // with the same Cargo version is still recognised as a different build.
+            if v.get("version").and_then(Value::as_str) == Some(pack::version_string().as_str()) {
                 Holder::SameVersion
             } else {
                 Holder::OtherVersion
@@ -132,13 +134,28 @@ fn confirm_takeover() -> bool {
         == rfd::MessageDialogResult::Ok
 }
 
+/// Force any configured address onto the loopback host, keeping its port, so the
+/// packaged exe is reachable only from this PC whatever the config says (spec §6).
+fn force_loopback(addr: &str) -> String {
+    match addr.rsplit(':').next().and_then(|p| p.parse::<u16>().ok()) {
+        Some(port) => format!("127.0.0.1:{port}"),
+        None => "127.0.0.1:8787".to_string(),
+    }
+}
+
 /// Resolve the port (spec §4, §6), bring the runtime up, and start the server.
 async fn startup() -> Result<Outcome> {
+    // Fail before touching disk when the data home can't be resolved
+    // (%LOCALAPPDATA% unset / locked-down profile): never create a key or database
+    // beside the exe (spec §5). The dialog in run() names the cause and the log.
+    pack::dirs::base_dir()?;
     let cfg = AppConfig::load(None)?;
     // Open the kill-on-close group before any child spawns (§6).
     pack::spawn::kill_group();
 
-    let addr = cfg.listen_addr.clone();
+    // Loopback only, regardless of huntr.json / HUNTR_ADDR (§6): the API is
+    // unauthenticated, so it must never be bound to a routable address.
+    let addr = force_loopback(&cfg.listen_addr);
     // Decide the listener. `None` means "foreign holder — fall back to a free port".
     let listener = match tokio::net::TcpListener::bind(&addr).await {
         Ok(l) => Some(l),
@@ -268,5 +285,13 @@ mod tests {
         let text = startup_error_text(&err);
         assert!(text.contains("%LOCALAPPDATA% tidak ditemukan"), "must name the cause: {text}");
         assert!(text.contains("huntr.log"), "must point at the log file: {text}");
+    }
+
+    #[test]
+    fn force_loopback_rewrites_any_host_to_127_0_0_1() {
+        assert_eq!(force_loopback("0.0.0.0:8787"), "127.0.0.1:8787", "a routable bind is forced to loopback");
+        assert_eq!(force_loopback("127.0.0.1:9000"), "127.0.0.1:9000", "the port is kept");
+        assert_eq!(force_loopback("192.168.1.5:8787"), "127.0.0.1:8787");
+        assert_eq!(force_loopback("garbage"), "127.0.0.1:8787", "unparseable falls back to the default");
     }
 }
