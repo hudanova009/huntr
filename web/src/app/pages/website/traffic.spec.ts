@@ -1,6 +1,6 @@
 import { TestBed } from '@angular/core/testing';
 import { Subject, of } from 'rxjs';
-import { HavenApi, TrafficExchange } from '../../api/haven-api';
+import { HuntrApi, TrafficExchange } from '../../api/huntr-api';
 import { WebsiteStore } from '../../core/website-store';
 import { press, scan, site, textOf, type } from '../../testing';
 import { Traffic } from './traffic';
@@ -30,7 +30,7 @@ describe('Traffic', () => {
       getTrafficDetail: vi.fn((id: string) => of({ exchange: exchange(id), request_body: '', response_body: 'isi jawaban' })),
       replayTraffic: vi.fn(() => of({ replayed: exchange('ulang', { status_code: 403 }) })),
     };
-    TestBed.configureTestingModule({ providers: [WebsiteStore, { provide: HavenApi, useValue: api }] });
+    TestBed.configureTestingModule({ providers: [WebsiteStore, { provide: HuntrApi, useValue: api }] });
     const store = TestBed.inject(WebsiteStore);
     store.open(1);
     store.selectScan(3);

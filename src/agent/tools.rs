@@ -374,6 +374,16 @@ pub async fn execute_tool(ctx: &ToolContext, name: &str, args: &Value) -> Result
             carry_judgement(&ctx.db, &finding)?;
             ctx.db.enqueue_fix(finding.id)?;
 
+            // Verifikasi empiris: promosikan dugaan statis foxguard yang
+            // tereproduksi oleh Temuan hidup ini (belum_terbukti → terbukti).
+            let ftext = format!("{name} {vuln_class} {summary} {poc} {measured_impact} {remediation}");
+            let _ = crate::foxguard::correlate::confirm_leads(
+                &ctx.db,
+                ctx.exploration_id,
+                node.id,
+                &ftext,
+            );
+
             // Bind any supplied traffic_refs with verbatim quote verification
             let mut verified_refs = 0usize;
             if let Some(refs) = args.get("traffic_refs").and_then(|v| v.as_array()) {
@@ -896,7 +906,7 @@ pub(super) fn answer_key(exploration_id: i64, url: &str, headers: Option<&Value>
 /// Where the shell commands of a scan run, so that files such as a cookie jar
 /// are not shared with another scan.
 pub(super) fn shell_folder(exploration_id: i64) -> std::path::PathBuf {
-    std::env::temp_dir().join(format!("haven-{}", std::process::id())).join(format!("scan-{exploration_id}"))
+    std::env::temp_dir().join(format!("huntr-{}", std::process::id())).join(format!("scan-{exploration_id}"))
 }
 
 async fn run_shell_command(command: &str, timeout_secs: u64, folder: &std::path::Path) -> Result<String> {
@@ -1119,7 +1129,7 @@ fn def_record_fact() -> ToolDefinition {
             "type": "object",
             "properties": {
                 "summary": {"type": "string"},
-                "source": {"type": "string", "enum": ["target_response","tool_output","third_party_intel","operator_input","inference"]},
+                "source": {"type": "string", "enum": ["target_response","tool_output","third_party_intel","operator_input","inference","static_analysis"]},
                 "detail": {"type": ["string", "null"]}
             },
             "required": ["summary", "source"]
@@ -1691,7 +1701,7 @@ mod tests {
 
     fn ctx_for(address: &str) -> ToolContext {
         let db = Database::open_in_memory(crate::crypto::SecretBox::from_bytes([3u8; 32])).unwrap();
-        let tmp = std::env::temp_dir().join(format!("haven-vtest-{}-{}", std::process::id(), rand_suffix()));
+        let tmp = std::env::temp_dir().join(format!("huntr-vtest-{}-{}", std::process::id(), rand_suffix()));
         let traffic = TrafficManager::new(db.clone(), tmp.join("blob"), tmp.join("ev")).unwrap();
         let egress = EgressGovernor::new(crate::egress::NoiseProfile::by_name("quiet", None));
         let oob = OobStore::new(None);
@@ -1713,7 +1723,7 @@ mod tests {
         }
     }
 
-    /// A second scan in the same HAVEN.
+    /// A second scan in the same HUNTR.
     fn next_to(ctx: &ToolContext, address: &str) -> ToolContext {
         let scan = ctx.db.create_task("next", "", "g", &[("url".into(), address.into())], true, false, false).unwrap();
         ToolContext { exploration_id: scan.id, ..ctx.clone() }
@@ -1744,9 +1754,9 @@ mod tests {
         let one = mem_tool_ctx();
         let two = next_to(&one, "http://other.id");
         let run = |ctx: ToolContext, command: &'static str| async move { execute_tool(&ctx, "bash_exec", &json!({"command": command})).await.unwrap() };
-        run(one.clone(), "echo session-one > haven-login.txt").await;
-        let other = run(two, "cat haven-login.txt").await;
-        let own = run(one, "cat haven-login.txt").await;
+        run(one.clone(), "echo session-one > huntr-login.txt").await;
+        let other = run(two, "cat huntr-login.txt").await;
+        let own = run(one, "cat huntr-login.txt").await;
         assert!(own.contains("session-one"), "{own}");
         assert!(!other.contains("session-one"), "{other}");
     }

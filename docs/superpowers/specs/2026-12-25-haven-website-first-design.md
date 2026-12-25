@@ -1,4 +1,4 @@
-# HAVEN: Konsep Baru Berbasis Website
+# HUNTR: Konsep Baru Berbasis Website
 
 Tanggal: 2026-12-25 · Branch: `aptiscan` · Status: arah disetujui pemilik; dokumen ini menunggu persetujuan.
 
@@ -26,7 +26,7 @@ Yang mengganggu saat ini:
 ### Bukan sasaran
 
 - Aplikasi desktop, banyak pengguna, atau login.
-- HAVEN me-restart atau men-deploy aplikasi milik pengguna.
+- HUNTR me-restart atau men-deploy aplikasi milik pengguna.
 - Menyalin seluruh kode server lewat SSH.
 - Memakai kode sumber untuk mencari celah. Pencarian celah tetap dari luar; kode hanya dibaca untuk memperbaiki.
 
@@ -89,12 +89,12 @@ Akun uji, SSH, dan folder lokal pindah ke tabel `website_credentials`, `website_
 
 Setiap scan mencatat jenisnya (`scan_type`). Scan lama berjenis `custom`.
 
-Menghapus scan tidak menghapus website. Bila scan itu punya patch yang sudah diterapkan, HAVEN memperingatkan bahwa tombol Batalkan ikut hilang; file `.haven.bak` tetap ada. Menghapus website menghapus semua scan dan konfigurasinya di HAVEN, dengan konfirmasi. File proyek tidak pernah disentuh.
+Menghapus scan tidak menghapus website. Bila scan itu punya patch yang sudah diterapkan, HUNTR memperingatkan bahwa tombol Batalkan ikut hilang; file `.huntr.bak` tetap ada. Menghapus website menghapus semua scan dan konfigurasinya di HUNTR, dengan konfirmasi. File proyek tidak pernah disentuh.
 
 ### Migrasi
 
 - Salinan database dibuat di sebelah file asli sebelum migrasi pertama.
-- Migrasi berjalan sekali dalam satu transaksi. Bila gagal, HAVEN berhenti dengan pesan jelas dan data lama utuh.
+- Migrasi berjalan sekali dalam satu transaksi. Bila gagal, HUNTR berhenti dengan pesan jelas dan data lama utuh.
 - Scan dikelompokkan memakai `url_key` dari alamat URL pertamanya; bila tidak ada URL, dari domain/IP pertamanya; bila tidak ada keduanya, scan itu menjadi website sendiri dengan alamat kosong, yang harus diisi sebelum scan ulang.
 - Konfigurasi SSH/folder yang bertentangan: milik scan terbaru yang dipakai. Akun uji digabung; kembar (peran dan username sama) diambil yang terbaru.
 - Data sekarang menjadi dua website: `127.0.0.1:4350` (scan 1) dan `127.0.0.1:3000` (scan 2 dan 3).
@@ -103,7 +103,7 @@ Menghapus scan tidak menghapus website. Bila scan itu punya patch yang sudah dit
 
 ### Membaca
 
-AI membaca file per halaman. Setiap halaman terdiri dari baris utuh, paling banyak 10.000 karakter, dengan keterangan "baris X–Y dari Z" dan cara meminta lanjutannya. Hasil pencarian sudah memuat nomor baris, sehingga AI bisa langsung melompat. File cadangan `.haven.bak` tidak ikut dicari.
+AI membaca file per halaman. Setiap halaman terdiri dari baris utuh, paling banyak 10.000 karakter, dengan keterangan "baris X–Y dari Z" dan cara meminta lanjutannya. Hasil pencarian sudah memuat nomor baris, sehingga AI bisa langsung melompat. File cadangan `.huntr.bak` tidak ikut dicari.
 
 ### Mengusulkan
 
@@ -121,12 +121,12 @@ Perbedaan akhir baris Windows/Linux disesuaikan otomatis dan gaya file asli dipe
 - **Bila potongan sudah tidak cocok:** file tidak disentuh dan programmer diberi tahu bahwa usulan perlu dibuat ulang.
 - **Batalkan:** potongan baru dikembalikan ke potongan lama. Perbaikan lain tetap ada.
 - Penerapan dijalankan satu per satu.
-- `.haven.bak` berisi file sebelum HAVEN pertama kali mengubahnya dan tidak pernah ditimpa.
-- Bila cabang git otomatis aktif, satu scan memakai satu cabang: `haven-fix/scan-<id>`. **[usulan]**
+- `.huntr.bak` berisi file sebelum HUNTR pertama kali mengubahnya dan tidak pernah ditimpa.
+- Bila cabang git otomatis aktif, satu scan memakai satu cabang: `huntr-fix/scan-<id>`. **[usulan]**
 
 ### Uji ulang
 
-HAVEN mengulang langkah PoC lewat browser dan AI, memakai mesin verifikasi yang sudah ada, lalu melaporkan satu dari tiga hasil: **[usulan]**
+HUNTR mengulang langkah PoC lewat browser dan AI, memakai mesin verifikasi yang sudah ada, lalu melaporkan satu dari tiga hasil: **[usulan]**
 
 - **Sudah tertutup:** PoC tidak berhasil lagi *dan* halamannya tetap berfungsi. Hanya hasil ini yang menghasilkan `verified_fixed`.
 - **Masih terbuka:** PoC masih berhasil, disertai pengingat menjalankan ulang aplikasi.
@@ -146,7 +146,7 @@ Pesan menyebut sebab sebenarnya: LLM error, AI berhenti tanpa usulan, batas lang
 
 Setiap scan yang websitenya punya sumber kode menjalankan pekerja perbaikan di samping pekerja scan.
 
-1. Saat scan mulai, HAVEN memeriksa bahwa folder/SSH bisa dibaca. Kegagalan tampil sebagai peringatan; scan tetap berjalan.
+1. Saat scan mulai, HUNTR memeriksa bahwa folder/SSH bisa dibaca. Kegagalan tampil sebagai peringatan; scan tetap berjalan.
 2. Setiap temuan baru, keamanan maupun fungsional, masuk antrean.
 3. Pekerja mencari kode penyebab dan menyimpan usulan patch.
 4. Kartu temuan menampilkan salah satu: *Mencari kode…*, *Siap ditinjau*, *Gagal* dengan sebab dan tombol **Coba lagi**, atau *Sumber kode belum diatur* dengan tautan ke pengaturannya.
@@ -154,7 +154,7 @@ Setiap scan yang websitenya punya sumber kode menjalankan pekerja perbaikan di s
 Aturan:
 
 - Satu pekerja per scan, supaya LLM lokal tidak kewalahan. **[usulan]**
-- Antrean tersimpan di database dan dilanjutkan setelah HAVEN dinyalakan ulang.
+- Antrean tersimpan di database dan dilanjutkan setelah HUNTR dinyalakan ulang.
 - Pencarian celah selesai tidak menghentikan antrean. Progres menampilkan keduanya terpisah.
 - Menjeda scan menjeda antreannya. Antrean yang masih berjalan setelah scan selesai juga bisa dijeda. Memulai scan ulang menghentikan antrean scan lama.
 - Bila dua temuan disebabkan kode yang sama, AI bisa menautkan temuan ke patch yang sudah ada. Konfirmasi satu patch berlaku untuk semua temuan tertautnya.
@@ -191,21 +191,21 @@ Pencocokan memakai jenis temuan, kelompok celah (SQLi, XSS, kontrol akses, dan s
 Untuk temuan yang masih ada: **[usulan]**
 
 - tanda "bukan celah" atau "diabaikan" dari scan sebelumnya ikut terbawa;
-- bila perbaikannya sudah ada di kode, HAVEN tidak membuat patch baru, melainkan mengingatkan bahwa aplikasi mungkin belum dijalankan ulang;
+- bila perbaikannya sudah ada di kode, HUNTR tidak membuat patch baru, melainkan mengingatkan bahwa aplikasi mungkin belum dijalankan ulang;
 - bila usulan lama belum diputuskan dan masih cocok dengan kode, usulan itu dipakai lagi.
 
 Patch dari scan lama tetap bisa dibatalkan, tetapi tidak bisa lagi dikonfirmasi.
 
 Temuan scan sebelumnya diberikan kepada perencana sebagai hal pertama yang diuji ulang. Label "Tidak muncul lagi" baru tampil setelah scan selesai, dan selalu disertai catatan bahwa ini bukan bukti sudah diperbaiki. **[usulan]**
 
-Setelah patch diterapkan, HAVEN menampilkan pengingat: "Jalankan ulang aplikasi Anda bila perlu, lalu Scan ulang."
+Setelah patch diterapkan, HUNTR menampilkan pengingat: "Jalankan ulang aplikasi Anda bila perlu, lalu Scan ulang."
 
 ## 8. Tampilan
 
 ### Halaman awal
 
 ```
-HAVEN                      [Scan aktif: 2 ▾]  [☀]  [⚙ Pengaturan]
+HUNTR                      [Scan aktif: 2 ▾]  [☀]  [⚙ Pengaturan]
 
 Website Anda                 [Besar|Kecil|Detail]   [+ Tambah Website]
 ┌──────────────────┐ ┌──────────────────┐
@@ -279,7 +279,7 @@ Warna, tema terang/gelap, dan font yang ada dipertahankan. Ikon garis menggantik
 - Semua akses file dibatasi di dalam folder yang dipilih.
 - Kunci LLM hanya diisi sendiri oleh pemilik di Pengaturan.
 - Pengujian dibatasi pada host **dan port** website serta lingkup tambahannya. Path tidak dibatasi, karena login atau API sering berada di path lain. **[usulan]**
-- HAVEN tetap hanya mendengarkan di `127.0.0.1`.
+- HUNTR tetap hanya mendengarkan di `127.0.0.1`.
 
 ## 10. Urutan pengerjaan
 
@@ -303,9 +303,9 @@ Nama komponen, pembagian file, bentuk ilustrasi, selang pembaruan progres, dan r
 
 ## 13. Bahasa (ditambahkan 25 Desember 2026 atas permintaan pemilik)
 
-Pengaturan bahasa: Indonesia (awal) dan Inggris. Berlaku untuk seluruh HAVEN, bukan hanya tampilan: pesan server, teks yang ditulis AI (nama temuan, penjelasan, dampak, rekomendasi, alasan perbaikan), laporan, panduan uji bawaan, dan perintah terminal.
+Pengaturan bahasa: Indonesia (awal) dan Inggris. Berlaku untuk seluruh HUNTR, bukan hanya tampilan: pesan server, teks yang ditulis AI (nama temuan, penjelasan, dampak, rekomendasi, alasan perbaikan), laporan, panduan uji bawaan, dan perintah terminal.
 
-- Pilihan disimpan di server dan berlaku untuk semua orang yang membuka HAVEN itu.
+- Pilihan disimpan di server dan berlaku untuk semua orang yang membuka HUNTR itu.
 - AI memakai bahasa yang berlaku setiap kali dipanggil. Scan yang sedang berjalan memakai bahasa baru mulai langkah berikutnya.
 - Temuan, aktivitas, dan alasan perbaikan yang sudah ada tetap dalam bahasa saat dibuat; tidak diterjemahkan otomatis.
 - Panduan uji yang sudah diubah pengguna tidak diganti.

@@ -211,7 +211,7 @@ pub fn input_names(poc: &str) -> BTreeSet<String> {
     names_in_query(&first.address).into_iter().chain(first.body_names()).collect()
 }
 
-/// A request that HAVEN or its browser really made, and that was answered.
+/// A request that HUNTR or its browser really made, and that was answered.
 #[derive(Debug, Clone)]
 pub struct Sent {
     pub status: u16,

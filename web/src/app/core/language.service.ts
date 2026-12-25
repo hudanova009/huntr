@@ -1,6 +1,6 @@
 import { Injectable, computed, inject, signal } from '@angular/core';
 import { Observable, catchError, map, throwError } from 'rxjs';
-import { HavenApi } from '../api/haven-api';
+import { HuntrApi } from '../api/huntr-api';
 import { en } from '../i18n/en';
 import { Dict, id } from '../i18n/id';
 
@@ -10,10 +10,10 @@ export const DICTS: Record<Lang, Dict> = { id, en };
 
 const KEY = 'haven_bahasa';
 
-/** The language of the whole HAVEN. The server decides; the browser keeps a copy to start with. */
+/** The language of the whole HUNTR. The server decides; the browser keeps a copy to start with. */
 @Injectable({ providedIn: 'root' })
 export class LanguageService {
-  private readonly api = inject(HavenApi);
+  private readonly api = inject(HuntrApi);
   private readonly current = signal<Lang>('id');
   private choices = 0;
 

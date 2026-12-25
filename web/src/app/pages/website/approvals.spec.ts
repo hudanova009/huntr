@@ -1,6 +1,6 @@
 import { TestBed } from '@angular/core/testing';
 import { Subject, of } from 'rxjs';
-import { HavenApi, PendingApproval } from '../../api/haven-api';
+import { HuntrApi, PendingApproval } from '../../api/huntr-api';
 import { WebsiteStore } from '../../core/website-store';
 import { press, scan, site, textOf } from '../../testing';
 import { Approvals } from './approvals';
@@ -25,7 +25,7 @@ describe('Approvals', () => {
       listPendingApprovals: vi.fn(() => of({ pending: list })),
       decideApproval: vi.fn((_id: number, _yes: boolean) => of({ ok: true })),
     };
-    TestBed.configureTestingModule({ providers: [WebsiteStore, { provide: HavenApi, useValue: api }] });
+    TestBed.configureTestingModule({ providers: [WebsiteStore, { provide: HuntrApi, useValue: api }] });
     TestBed.inject(WebsiteStore).open(1);
     const fixture = TestBed.createComponent(Approvals);
     fixture.detectChanges();

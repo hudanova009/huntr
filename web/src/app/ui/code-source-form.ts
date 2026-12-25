@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, inject, input, model, signal } from '@angular/core';
-import { HavenApi, LocalCodeInput, SshInput } from '../api/haven-api';
+import { HuntrApi, LocalCodeInput, SshInput } from '../api/huntr-api';
 import { errorText } from '../core/http-error.interceptor';
 import { LanguageService } from '../core/language.service';
 import { Icon, IconName } from './icon';
@@ -174,7 +174,7 @@ export const fieldChecked = (event: Event) => (event.target as HTMLInputElement)
   `,
 })
 export class CodeSourceForm {
-  private readonly api = inject(HavenApi);
+  private readonly api = inject(HuntrApi);
   protected readonly t = inject(LanguageService).t;
 
   readonly value = model.required<CodeSourceValue>();

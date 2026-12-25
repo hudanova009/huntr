@@ -226,7 +226,7 @@ impl TrafficManager {
             return Ok(Response::builder()
                 .status(StatusCode::NOT_IMPLEMENTED)
                 .body(Full::new(Bytes::from(
-                    "HTTPS CONNECT tunneling requires explicit CA MITM; use HAVEN web_fetch/raw_http tools for full TLS capture",
+                    "HTTPS CONNECT tunneling requires explicit CA MITM; use HUNTR web_fetch/raw_http tools for full TLS capture",
                 )))
                 .unwrap());
         }
@@ -245,7 +245,7 @@ impl TrafficManager {
 
         let task_id = req
             .headers()
-            .get("x-haven-task-id")
+            .get("x-huntr-task-id")
             .and_then(|v| v.to_str().ok())
             .and_then(|s| s.parse::<i64>().ok());
 

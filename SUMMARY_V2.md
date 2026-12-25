@@ -1,10 +1,10 @@
-# Ringkasan Pengembangan HAVEN v2 (Rust + Angular 22)
+# Ringkasan Pengembangan HUNTR v2 (Rust + Angular 22)
 
-Dokumen ini merangkum seluruh pekerjaan yang telah diselesaikan pada repositori **HAVEN** (branch `haven`) — mulai dari rewrite arsitektur `baarai/artex` ke **Rust (Tokio + Axum 0.8 + Embedded SQLite WAL)** dan **Angular 22.3 (2025 style guide, Zoneless, Signals, tanpa suffix `.component`/`.service`)**, hingga implementasi penuh **HAVEN v2 (6 Fitur Utama + UI Modern Light/Dark + Interactive Live Browser + Stabilitas Multi-LLM)**.
+Dokumen ini merangkum seluruh pekerjaan yang telah diselesaikan pada repositori **HUNTR** (branch `huntr`) — mulai dari rewrite arsitektur `baarai/artex` ke **Rust (Tokio + Axum 0.8 + Embedded SQLite WAL)** dan **Angular 22.3 (2025 style guide, Zoneless, Signals, tanpa suffix `.component`/`.service`)**, hingga implementasi penuh **HUNTR v2 (6 Fitur Utama + UI Modern Light/Dark + Interactive Live Browser + Stabilitas Multi-LLM)**.
 
 ---
 
-## 1. Arsitektur Inti (HAVEN v1 → v2)
+## 1. Arsitektur Inti (HUNTR v1 → v2)
 
 ```text
 [Angular 22.3 UI (:8787)]  ◄── REST + SSE Live Stream ──►  [Axum 0.8 + Tokio Rust Engine]
@@ -29,7 +29,7 @@ Dokumen ini merangkum seluruh pekerjaan yang telah diselesaikan pada repositori 
 
 ---
 
-## 2. Daftar 6 Fitur Utama HAVEN v2 yang Selesai Dibangun
+## 2. Daftar 6 Fitur Utama HUNTR v2 yang Selesai Dibangun
 
 ### Fitur 1 — Vault Kredensial Testing Multi-Role (`task_credentials`)
 - **Backend**: Tabel SQLite `task_credentials` dengan enkripsi **AES-256-GCM** per kolom (`password`, `auth_header`, `cookies`) menggunakan AAD terikat (`src/db/mod.rs`).
@@ -77,7 +77,7 @@ Dokumen ini merangkum seluruh pekerjaan yang telah diselesaikan pada repositori 
   - Mendukung mode **Unified** dan **Split (Side-by-Side)** lengkap nomor baris lama/baru dengan warna latar **merah (`-`)** untuk kode lama dan **hijau (`+`)** untuk perbaikan.
 - **Aksi 1-Klik**:
   - **🔧 Analisis Kode & Buat Patch (SSH)** (`POST /api/findings/{id}/generate-patch`)
-  - **✅ Accept & Apply** (`POST /api/patches/{id}/apply`) — otomatis membuat backup `*.haven.bak` dan opsional Git branch `haven/fix-*` sebelum menerapkan patch.
+  - **✅ Accept & Apply** (`POST /api/patches/{id}/apply`) — otomatis membuat backup `*.huntr.bak` dan opsional Git branch `huntr/fix-*` sebelum menerapkan patch.
   - **🧪 Auto-Retest** (`POST /api/patches/{id}/retest`) — memutar ulang traffic PoC terikat; jika kini ditolak (`HTTP 4xx`), status temuan otomatis diperbarui menjadi `fixed` (`verified_fixed`).
   - **↩ Rollback** (`POST /api/patches/{id}/rollback`) — mengembalikan file asli dari backup.
   - **📋 Copy Diff** — menyalin unified diff ke clipboard.
@@ -106,7 +106,7 @@ Dokumen ini merangkum seluruh pekerjaan yang telah diselesaikan pada repositori 
 4. **Gemini `thought_signature` & Groq Strict Schema** (`src/llm/mod.rs`, `src/agent/tools.rs`): mempertahankan `extra_content` untuk Gemini dan tipe nullable (`["integer","null"]`) untuk validasi tool Groq.
 5. **Penghematan Token (Anti-413 & Anti-429 ITPM)** (`src/agent/tools.rs`, `src/agent/engine.rs`, `src/llm/mod.rs`): Smart HTML stripper (menghapus `<style>`/`<svg>` + mengekstrak endpoint `/api/*` dari JS SPA), kompresi pesan otomatis (`6.500` chars), serta pool-wide wait-retry & failover multi-provider.
 6. **Playwright Sidecar Path Fix** (`src/browser/mod.rs`): memperbaiki spawn `node server.mjs` dari dalam direktori `browser-agent/` agar tidak terjadi double-path error 500.
-7. **Script Daemon Windows**: ditambahkan `start-haven.bat` dan `start-haven.ps1` untuk memudahkan menjalankan HAVEN secara mandiri.
+7. **Script Daemon Windows**: ditambahkan `start-huntr.bat` dan `start-huntr.ps1` untuk memudahkan menjalankan HUNTR secara mandiri.
 
 ---
 
@@ -122,11 +122,11 @@ Dokumen ini merangkum seluruh pekerjaan yang telah diselesaikan pada repositori 
 
 ---
 
-## 6. Cara Menjalankan HAVEN
+## 6. Cara Menjalankan HUNTR
 
 ```powershell
 # 1. Install dependensi Playwright sidecar (sekali saja)
-cd haven\browser-agent
+cd huntr\browser-agent
 npm install
 
 # 2. Build Frontend Angular 22 (jika ada perubahan UI)
@@ -134,9 +134,9 @@ cd ..\web
 npm install
 npm run build
 
-# 3. Build & jalankan daemon HAVEN
+# 3. Build & jalankan daemon HUNTR
 cd ..
-.\start-haven.ps1 -Background
+.\start-huntr.ps1 -Background
 ```
 
 Buka panel web di **http://127.0.0.1:8787** (dan Recording Proxy di `http://127.0.0.1:8788`).

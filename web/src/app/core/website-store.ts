@@ -1,7 +1,7 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { DestroyRef, Injectable, computed, inject, signal } from '@angular/core';
 import { Subscription } from 'rxjs';
-import { HavenApi, TaskRecord, WebsiteSummary } from '../api/haven-api';
+import { HuntrApi, TaskRecord, WebsiteSummary } from '../api/huntr-api';
 import { ActiveScans } from './active-scans';
 import { LanguageService } from './language.service';
 import { isActive, isChanging } from './scan-status';
@@ -11,7 +11,7 @@ const REFRESH_MS = 4000;
 /** The website being looked at and its scans. One per `WebsiteShell`, shared by its pages. */
 @Injectable()
 export class WebsiteStore {
-  private readonly api = inject(HavenApi);
+  private readonly api = inject(HuntrApi);
   private readonly activeScans = inject(ActiveScans);
   private readonly t = inject(LanguageService).t;
 

@@ -2,7 +2,7 @@ import { ChangeDetectionStrategy, Component, computed, effect, inject, untracked
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { map } from 'rxjs';
-import { TaskRecord } from '../../api/haven-api';
+import { TaskRecord } from '../../api/huntr-api';
 import { relativeTime } from '../../core/labels';
 import { LanguageService } from '../../core/language.service';
 import { ScanPage, scanLink } from '../../core/scan-status';

@@ -84,8 +84,8 @@ pub(crate) fn migrate(conn: &mut Connection) -> Result<()> {
     let version = user_version(conn)?;
     if version > SCHEMA_VERSION {
         return Err(anyhow!(tr!(
-            "database dibuat oleh HAVEN yang lebih baru (versi {}); perbarui HAVEN",
-            "the database was made by a newer HAVEN (version {}); update HAVEN",
+            "database dibuat oleh HUNTR yang lebih baru (versi {}); perbarui HUNTR",
+            "the database was made by a newer HUNTR (version {}); update HUNTR",
             version
         )));
     }
@@ -375,7 +375,7 @@ CREATE TABLE finding_patches (
         .unwrap();
         conn.execute(
             "INSERT INTO finding_patches(finding_id,exploration_id,file_path,original_code,patched_code,unified_diff,status,backup_path,created_at,updated_at)
-             VALUES (1,3,'a.js','lama','baru','d','applied','a.js.haven.bak','t','t')",
+             VALUES (1,3,'a.js','lama','baru','d','applied','a.js.huntr.bak','t','t')",
             [],
         )
         .unwrap();
@@ -397,7 +397,7 @@ CREATE TABLE finding_patches (
     #[test]
     fn groups_legacy_scans_and_keeps_newest_config() {
         let d = tempfile::tempdir().unwrap();
-        let path = d.path().join("haven.db");
+        let path = d.path().join("huntr.db");
         legacy_db(&path);
         drop(Database::open(&path, secrets()).unwrap());
 
@@ -432,7 +432,7 @@ CREATE TABLE finding_patches (
         // An old patch replaced the whole file, so its block is the whole file.
         assert_eq!(
             one::<String>(&conn, "SELECT search_block||'|'||replace_block||'|'||status||'|'||backup_path FROM finding_patches"),
-            "lama|baru|applied|a.js.haven.bak"
+            "lama|baru|applied|a.js.huntr.bak"
         );
         conn.execute("UPDATE finding_patches SET status='rejected'", []).unwrap();
         // The rebuilt table is the one the links point to.
@@ -442,7 +442,7 @@ CREATE TABLE finding_patches (
     #[test]
     fn migrates_once_and_backs_up_once() {
         let d = tempfile::tempdir().unwrap();
-        let path = d.path().join("haven.db");
+        let path = d.path().join("huntr.db");
         legacy_db(&path);
         drop(Database::open(&path, secrets()).unwrap());
         drop(Database::open(&path, secrets()).unwrap());
@@ -450,14 +450,14 @@ CREATE TABLE finding_patches (
         let conn = Connection::open(&path).unwrap();
         assert_eq!(one::<i64>(&conn, "SELECT count(*) FROM websites"), 3);
         assert_eq!(one::<i64>(&conn, "PRAGMA user_version"), SCHEMA_VERSION);
-        let bak = Connection::open(d.path().join(format!("haven.db.sebelum-v{SCHEMA_VERSION}.bak"))).unwrap();
+        let bak = Connection::open(d.path().join(format!("huntr.db.sebelum-v{SCHEMA_VERSION}.bak"))).unwrap();
         assert_eq!(one::<i64>(&bak, "SELECT count(*) FROM task_credentials"), 3);
     }
 
     #[test]
     fn failed_migration_leaves_legacy_data_intact() {
         let d = tempfile::tempdir().unwrap();
-        let path = d.path().join("haven.db");
+        let path = d.path().join("huntr.db");
         legacy_db(&path);
         {
             let conn = Connection::open(&path).unwrap();
@@ -481,17 +481,17 @@ CREATE TABLE finding_patches (
     #[test]
     fn fresh_database_opens_at_current_version_without_backup() {
         let d = tempfile::tempdir().unwrap();
-        let path = d.path().join("haven.db");
+        let path = d.path().join("huntr.db");
         drop(Database::open(&path, secrets()).unwrap());
         let conn = Connection::open(&path).unwrap();
         assert_eq!(one::<i64>(&conn, "PRAGMA user_version"), SCHEMA_VERSION);
-        assert!(!d.path().join(format!("haven.db.sebelum-v{SCHEMA_VERSION}.bak")).exists());
+        assert!(!d.path().join(format!("huntr.db.sebelum-v{SCHEMA_VERSION}.bak")).exists());
     }
 
     #[test]
     fn newer_database_is_refused() {
         let d = tempfile::tempdir().unwrap();
-        let path = d.path().join("haven.db");
+        let path = d.path().join("huntr.db");
         drop(Database::open(&path, secrets()).unwrap());
         Connection::open(&path)
             .unwrap()
@@ -503,7 +503,7 @@ CREATE TABLE finding_patches (
     #[test]
     fn older_folder_does_not_override_newer_ssh() {
         let d = tempfile::tempdir().unwrap();
-        let path = d.path().join("haven.db");
+        let path = d.path().join("huntr.db");
         legacy_db(&path);
         {
             let conn = Connection::open(&path).unwrap();
@@ -522,7 +522,7 @@ CREATE TABLE finding_patches (
     #[test]
     fn only_the_same_account_from_another_scan_is_merged() {
         let d = tempfile::tempdir().unwrap();
-        let path = d.path().join("haven.db");
+        let path = d.path().join("huntr.db");
         legacy_db(&path);
         {
             let conn = Connection::open(&path).unwrap();
@@ -545,7 +545,7 @@ CREATE TABLE finding_patches (
     #[test]
     fn scan_from_an_older_build_gets_its_website_on_next_start() {
         let d = tempfile::tempdir().unwrap();
-        let path = d.path().join("haven.db");
+        let path = d.path().join("huntr.db");
         legacy_db(&path);
         drop(Database::open(&path, secrets()).unwrap());
         Connection::open(&path)
@@ -564,9 +564,9 @@ CREATE TABLE finding_patches (
     #[test]
     fn retry_after_failure_takes_a_fresh_copy() {
         let d = tempfile::tempdir().unwrap();
-        let path = d.path().join("haven.db");
+        let path = d.path().join("huntr.db");
         legacy_db(&path);
-        let old = d.path().join(format!("haven.db.sebelum-v{SCHEMA_VERSION}.bak"));
+        let old = d.path().join(format!("huntr.db.sebelum-v{SCHEMA_VERSION}.bak"));
         std::fs::write(&old, "salinan percobaan pertama").unwrap();
         let fresh = backup_before_migration(&path).unwrap().unwrap();
         assert_ne!(fresh, old);
@@ -578,7 +578,7 @@ CREATE TABLE finding_patches (
     #[test]
     fn version_1_gets_the_new_columns_and_keeps_its_data() {
         let d = tempfile::tempdir().unwrap();
-        let path = d.path().join("haven.db");
+        let path = d.path().join("huntr.db");
         let scan = {
             let db = Database::open(&path, secrets()).unwrap();
             db.create_task("Lama", "", "g", &[("url".into(), "http://a.id".into())], true, false, false).unwrap().id
@@ -600,7 +600,7 @@ CREATE TABLE finding_patches (
         let db = Database::open(&path, secrets()).unwrap();
         let task = db.get_task(scan).unwrap().unwrap();
         assert_eq!((task.title.as_str(), task.status.as_str(), task.end_reason.as_str()), ("Lama", "achieved", ""));
-        assert!(d.path().join("haven.db.sebelum-v2.bak").exists());
+        assert!(d.path().join("huntr.db.sebelum-v2.bak").exists());
         assert!(!needs_migration(&path).unwrap());
     }
 }

@@ -1,4 +1,4 @@
-import { ActivityRecord } from '../api/haven-api';
+import { ActivityRecord } from '../api/huntr-api';
 import { en } from '../i18n/en';
 import { id } from '../i18n/id';
 import { describeActivity } from './activity';
@@ -48,7 +48,7 @@ describe('describeActivity', () => {
 
   it('explains a busy AI service and shows other problems', () => {
     const busy = describeActivity(id, act(undefined, '', { kind: 'error', is_error: true, summary: 'OpenAI HTTP 429 Too Many Requests: {"error"' }), SITE)!;
-    expect([busy.text, busy.tone]).toEqual(['Layanan AI sedang membatasi permintaan. HAVEN mencoba lagi otomatis.', 'warn']);
+    expect([busy.text, busy.tone]).toEqual(['Layanan AI sedang membatasi permintaan. HUNTR mencoba lagi otomatis.', 'warn']);
     const broken = describeActivity(id, act(undefined, '', { kind: 'error', is_error: true, summary: 'Kunci salah' }), SITE)!;
     expect([broken.text, broken.tone]).toEqual(['Kunci salah', 'bad']);
   });
@@ -59,7 +59,7 @@ describe('describeActivity', () => {
     expect(text(act('web_fetch', { url: 'http://127.0.0.1:3000/a%zz' }))).toBe('Mencoba GET /a%zz');
   });
 
-  it('shows messages HAVEN wrote itself', () => {
+  it('shows messages HUNTR wrote itself', () => {
     expect(text(act(undefined, '', { kind: 'applied', summary: 'Perbaikan diterapkan' }))).toBe('Perbaikan diterapkan');
   });
 });

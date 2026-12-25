@@ -1,4 +1,4 @@
-# HAVEN Tahap 1: Fondasi Website dan Patch Aman — Implementation Plan
+# HUNTR Tahap 1: Fondasi Website dan Patch Aman — Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
@@ -8,7 +8,7 @@
 
 **Tech Stack:** Rust 2021, Axum 0.8, rusqlite 0.32 (bundled), russh-sftp 2, `url` 2, `similar` 2; Angular 22 (perubahan kecil).
 
-**Spec:** `docs/superpowers/specs/2026-12-25-haven-website-first-design.md` (bagian 4, 5, 9; urutan di bagian 10)
+**Spec:** `docs/superpowers/specs/2026-12-25-huntr-website-first-design.md` (bagian 4, 5, 9; urutan di bagian 10)
 
 ## Global Constraints
 
@@ -17,17 +17,17 @@
 - Semua akses file melewati `sanitize_local_path` / `sanitize_remote_path`.
 - Rahasia tetap terenkripsi; field rahasia tetap `#[serde(skip_serializing)]`. AAD lama (`task_credentials.password`, `task_credentials.auth_header`, `task_credentials.cookies`, `task_ssh_targets.secret`) dipertahankan agar ciphertext bisa disalin tanpa dibuka.
 - Satu halaman baca: baris utuh, paling banyak 10.000 karakter.
-- `.haven.bak` tidak pernah ditimpa. Cabang git: `haven-fix/scan-<id>`.
+- `.huntr.bak` tidak pernah ditimpa. Cabang git: `huntr-fix/scan-<id>`.
 - Semua pesan untuk pengguna berbahasa Indonesia.
-- Daemon yang berjalan mengunci `target/release/haven.exe`; hentikan sebelum build rilis.
-- Database asli `data/haven.db` baru dimigrasikan setelah Task 8 lulus pada salinannya.
+- Daemon yang berjalan mengunci `target/release/huntr.exe`; hentikan sebelum build rilis.
+- Database asli `data/huntr.db` baru dimigrasikan setelah Task 8 lulus pada salinannya.
 
 ## Review Focus
 
 1. File berakhiran baris Windows (CRLF) sementara AI menulis LF: patch tetap cocok dan CRLF dipertahankan. → Task 1
 2. Alamat yang sama ditulis berbeda (`HTTP://Host:80/` dan `http://host`): dianggap satu website. → Task 2
 3. Beberapa scan lama di satu website punya folder/SSH berbeda: yang terbaru dipakai, akun uji tidak hilang. → Task 3
-4. Migrasi gagal di tengah: data lama utuh dan HAVEN menolak jalan. → Task 3
+4. Migrasi gagal di tengah: data lama utuh dan HUNTR menolak jalan. → Task 3
 5. File diedit manual setelah patch diusulkan: file tidak disentuh, muncul pesan "buat ulang". → Task 6
 
 ## File Structure
@@ -39,7 +39,7 @@
 | `src/db/migrate.rs` (baru) | Migrasi berversi dan salinan database |
 | `src/db/websites.rs` (baru) | CRUD website, konfigurasi per website |
 | `src/db/mod.rs` | Skema, `create_task` terhubung ke website, kolom patch baru |
-| `src/localfs/mod.rs`, `src/ssh/mod.rs` | Tulis dan batalkan potongan; pencarian tanpa `.haven.bak` |
+| `src/localfs/mod.rs`, `src/ssh/mod.rs` | Tulis dan batalkan potongan; pencarian tanpa `.huntr.bak` |
 | `src/agent/remediation.rs` | Loop AI: baca berhalaman, simpan potongan, sebab gagal yang jujur |
 | `src/server/mod.rs` | Rute website; terapkan, tolak, batalkan, uji ulang |
 
@@ -234,7 +234,7 @@ Pada tes ketiga, buat `website_local_code` lebih dulu di fixture supaya trigger 
 
 **Files:**
 - Create: `src/db/websites.rs`
-- Modify: `src/db/mod.rs`, `src/agent/{engine,tools,remediation}.rs`, `src/server/mod.rs`, `web/src/app/api/haven-api.ts`
+- Modify: `src/db/mod.rs`, `src/agent/{engine,tools,remediation}.rs`, `src/server/mod.rs`, `web/src/app/api/huntr-api.ts`
 
 **Interfaces:**
 - Consumes: tabel Task 3, `website::{parse_site_url, address_from_scope}`.
@@ -320,12 +320,12 @@ fn deleting_website_removes_its_scans_and_config() { /* count == 0 untuk ketigan
 #[test]
 fn two_fixes_in_one_file_both_survive_and_undo_separately() {
     // "a\nb\nc\n": terapkan a→A lalu c→C → "A\nb\nC\n"; balikkan a → "a\nb\nC\n"
-    // f.js.haven.bak tetap "a\nb\nc\n" sepanjang tes
+    // f.js.huntr.bak tetap "a\nb\nc\n" sepanjang tes
 }
 
 #[test]
 fn edited_file_is_left_untouched_on_conflict() {
-    // isi diubah sehingga potongan hilang → Conflict; byte file sama; .haven.bak tidak dibuat
+    // isi diubah sehingga potongan hilang → Conflict; byte file sama; .huntr.bak tidak dibuat
 }
 
 #[test]
@@ -335,16 +335,16 @@ fn non_utf8_file_is_refused_not_corrupted() {
 
 #[test]
 fn one_branch_per_scan() {
-    // repo git: dua write_block dengan Some("haven-fix/scan-9") → HEAD di cabang itu
+    // repo git: dua write_block dengan Some("huntr-fix/scan-9") → HEAD di cabang itu
     // operator pindah ke cabang lain, tulis lagi → HEAD tetap di cabang pilihan operator
 }
 
 #[test]
-fn search_skips_haven_backups() { /* app.js.haven.bak tidak muncul di search_code */ }
+fn search_skips_haven_backups() { /* app.js.huntr.bak tidak muncul di search_code */ }
 ```
 
 - [ ] **Step 2: Pastikan gagal** — `cargo test localfs::` → gagal kompilasi.
-- [ ] **Step 3: Implementasikan.** Urutan: baca byte → `String::from_utf8` ketat → hitung isi baru → `Conflict` bila `BlockError` → cabang git (hanya dibuat bila belum ada; tidak pernah berpindah ke cabang yang sudah ada) → buat `.haven.bak` bila belum ada → tulis. Sisi SSH mengikuti urutan yang sama lewat SFTP dan menambah `--exclude='*.haven.bak'` pada `grep`.
+- [ ] **Step 3: Implementasikan.** Urutan: baca byte → `String::from_utf8` ketat → hitung isi baru → `Conflict` bila `BlockError` → cabang git (hanya dibuat bila belum ada; tidak pernah berpindah ke cabang yang sudah ada) → buat `.huntr.bak` bila belum ada → tulis. Sisi SSH mengikuti urutan yang sama lewat SFTP dan menambah `--exclude='*.huntr.bak'` pada `grep`.
 - [ ] **Step 4: Pastikan lulus** — `cargo test localfs::` lulus. Sisi SSH tidak punya server uji; logikanya sama-sama memakai `patching`, dan bagian yang belum teruji dicatat di laporan akhir.
 - [ ] **Step 5: Commit** bersama Task 6 (pemanggil berada di sana).
 
@@ -353,7 +353,7 @@ fn search_skips_haven_backups() { /* app.js.haven.bak tidak muncul di search_cod
 ### Task 6: Terapkan, tolak, batalkan, uji ulang
 
 **Files:**
-- Modify: `src/server/mod.rs`, `src/db/mod.rs`, `web/src/app/api/haven-api.ts`, `web/src/app/pages/findings/findings.{ts,html,spec.ts}`
+- Modify: `src/server/mod.rs`, `src/db/mod.rs`, `web/src/app/api/huntr-api.ts`, `web/src/app/pages/findings/findings.{ts,html,spec.ts}`
 
 **Interfaces:**
 - Consumes: `CodeSource::{apply_block, revert_block}`, `WriteOutcome`.
@@ -447,7 +447,7 @@ async fn failure_names_the_real_cause() {
 ### Task 8: API website dan verifikasi nyata
 
 **Files:**
-- Modify: `src/server/mod.rs`, `src/main.rs` (CLI `new-task`), `web/src/app/api/haven-api.ts`, `Cargo.toml` (dev-dependency `tower` dengan fitur `util` untuk tes)
+- Modify: `src/server/mod.rs`, `src/main.rs` (CLI `new-task`), `web/src/app/api/huntr-api.ts`, `Cargo.toml` (dev-dependency `tower` dengan fitur `util` untuk tes)
 
 **Interfaces:**
 - Consumes: metode Task 4.
@@ -458,7 +458,7 @@ async fn failure_names_the_real_cause() {
   - `POST /api/websites/{id}/scans` `{ title, goal, description?, scan_type, target_gate?, turbo_mode?, llm_rotate?, auto_start? }`
   - `GET|PUT|DELETE /api/websites/{id}/{ssh|local-code}`, `GET|POST /api/websites/{id}/credentials`
   - `POST /api/code-source/check` `{ local_code } | { ssh }` → `{ ok, message, entries }`, tanpa menyimpan
-  - Metode `HavenApi` padanannya untuk tahap 2
+  - Metode `HuntrApi` padanannya untuk tahap 2
 
 `open_findings` menghitung temuan `open` dan `confirmed` pada scan selesai terakhir, atau scan terbaru bila belum ada yang selesai.
 
@@ -476,12 +476,12 @@ async fn failure_names_the_real_cause() {
 - [ ] **Step 3: Implementasikan.** `DELETE` website menghentikan semua scannya lebih dulu lewat `stop_task_for_delete`. CLI `new-task` mengirim nilai ber-`http(s)://` sebagai `url`.
 - [ ] **Step 4: Pastikan lulus** — `cargo test`, `npx ng test --watch=false`, `npm run build` → semua lulus.
 - [ ] **Step 5: Commit** — `feat(api): website endpoints`
-- [ ] **Step 6: Coba pada salinan.** Salin database dengan `VACUUM INTO` (bukan salin berkas, karena ada WAL) beserta `secret.key` ke direktori scratchpad, dan `sample/` tanpa `node_modules` ke direktori lain di sana. Jalankan build debug dengan `HAVEN_DATA_DIR`, `HAVEN_KEY_DIR`, `HAVEN_ADDR=127.0.0.1:8797`, `HAVEN_PROXY_ADDR=127.0.0.1:8798`. Harapan:
+- [ ] **Step 6: Coba pada salinan.** Salin database dengan `VACUUM INTO` (bukan salin berkas, karena ada WAL) beserta `secret.key` ke direktori scratchpad, dan `sample/` tanpa `node_modules` ke direktori lain di sana. Jalankan build debug dengan `HUNTR_DATA_DIR`, `HUNTR_KEY_DIR`, `HUNTR_ADDR=127.0.0.1:8797`, `HUNTR_PROXY_ADDR=127.0.0.1:8798`. Harapan:
   - `GET /api/websites` → 2 website; milik `:3000` punya 2 scan dan folder tersimpan.
   - Arahkan folder ke salinan `sample`, lalu buat patch untuk temuan SQLi `/search` dan `/api/admin/users`: keduanya menghasilkan usulan pada `server.js`.
   - Terapkan keduanya: kedua perbaikan ada di berkas salinan. Batalkan yang pertama: yang kedua tetap ada.
   - Hapus salinan database dan kunci setelah selesai.
-- [ ] **Step 7: Migrasikan yang asli.** Hentikan daemon, `cargo build --release`, jalankan lagi. Harapan: `data/haven.db.sebelum-v1.bak` ada, 2 website, 5 temuan, 3 scan. Buka halaman Pindai dan Hasil di browser: keduanya tetap bekerja tanpa error konsol.
+- [ ] **Step 7: Migrasikan yang asli.** Hentikan daemon, `cargo build --release`, jalankan lagi. Harapan: `data/huntr.db.sebelum-v1.bak` ada, 2 website, 5 temuan, 3 scan. Buka halaman Pindai dan Hasil di browser: keduanya tetap bekerja tanpa error konsol.
 
 ---
 

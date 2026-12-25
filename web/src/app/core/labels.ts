@@ -1,4 +1,4 @@
-import { Severity } from '../api/haven-api';
+import { Severity } from '../api/huntr-api';
 import { Dict } from '../i18n/id';
 import { DICTS, Lang } from './language.service';
 

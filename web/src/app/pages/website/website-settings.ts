@@ -3,10 +3,10 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
 import { Observable, forkJoin, switchMap } from 'rxjs';
-import { CredentialInput, HavenApi, LocalCodeConfig, SshTargetConfig, TaskCredential } from '../../api/haven-api';
-import { ActiveScans } from '../../core/active-scans';
+import { CredentialInput, HuntrApi, LocalCodeConfig, SshTargetConfig, TaskCredential } from '../../api/huntr-api';
 import { errorText } from '../../core/http-error.interceptor';
 import { LanguageService } from '../../core/language.service';
+import { WebsiteRemoval } from '../../core/website-removal';
 import { WebsiteStore } from '../../core/website-store';
 import { AccountFields, filledAccounts } from '../../ui/account-fields';
 import { CodeSourceForm, codeSourcePayload, emptyCodeSource, fieldText } from '../../ui/code-source-form';
@@ -27,8 +27,8 @@ type Part = 'site' | 'code' | 'accounts';
 })
 export class WebsiteSettings {
   protected readonly store = inject(WebsiteStore);
-  protected readonly api = inject(HavenApi);
-  private readonly activeScans = inject(ActiveScans);
+  protected readonly api = inject(HuntrApi);
+  private readonly removal = inject(WebsiteRemoval);
   private readonly confirm = inject(ConfirmService);
   private readonly router = inject(Router);
   protected readonly t = inject(LanguageService).t;
@@ -201,17 +201,6 @@ export class WebsiteSettings {
 
   // --- Delete ---
   protected async removeWebsite(): Promise<void> {
-    const t = this.t();
-    const yes = await this.confirm.ask({
-      title: t.settings.removeTitle(this.store.website()!.name),
-      message: t.settings.removeText(this.store.scans().length),
-      confirmLabel: t.settings.remove,
-      danger: true,
-    });
-    if (!yes) return;
-    this.api.deleteWebsite(this.id).subscribe(() => {
-      this.activeScans.refresh();
-      this.router.navigate(['/']);
-    });
+    if (await this.removal.ask(this.store.website()!)) this.router.navigate(['/']);
   }
 }

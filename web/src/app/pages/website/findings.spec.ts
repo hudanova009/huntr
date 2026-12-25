@@ -1,7 +1,7 @@
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { of } from 'rxjs';
-import { FindingPatchRecord, FindingRecord, HavenApi, ScanComparison } from '../../api/haven-api';
+import { FindingPatchRecord, FindingRecord, HuntrApi, ScanComparison } from '../../api/huntr-api';
 import { WebsiteStore } from '../../core/website-store';
 import { finding, patch, press, scan, site, textOf } from '../../testing';
 import { Findings } from './findings';
@@ -24,7 +24,7 @@ describe('Findings', () => {
       },
       reportUrl: (task: number, format: string) => `/api/tasks/${task}/report?format=${format}`,
     };
-    TestBed.configureTestingModule({ providers: [provideRouter([]), WebsiteStore, { provide: HavenApi, useValue: api }] });
+    TestBed.configureTestingModule({ providers: [provideRouter([]), WebsiteStore, { provide: HuntrApi, useValue: api }] });
     const store = TestBed.inject(WebsiteStore);
     store.open(1);
     store.selectScan(3);

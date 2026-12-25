@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
-import { HavenApi, TaskRecord } from '../../api/haven-api';
+import { HuntrApi, TaskRecord } from '../../api/huntr-api';
 import { scanTypeName } from '../../core/goal-templates';
 import { relativeTime } from '../../core/labels';
 import { LanguageService } from '../../core/language.service';
@@ -111,7 +111,7 @@ import { ScanBadge } from '../../ui/scan-badge';
 })
 export class History {
   protected readonly store = inject(WebsiteStore);
-  private readonly api = inject(HavenApi);
+  private readonly api = inject(HuntrApi);
   private readonly confirm = inject(ConfirmService);
   private readonly router = inject(Router);
   private readonly language = inject(LanguageService);

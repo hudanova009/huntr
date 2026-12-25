@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { Observable } from 'rxjs';
-import { HavenApi, RaceResult, RawHttpResult } from '../../api/haven-api';
+import { HuntrApi, RaceResult, RawHttpResult } from '../../api/huntr-api';
 import { errorText } from '../../core/http-error.interceptor';
 import { LanguageService } from '../../core/language.service';
 import { fieldText } from '../../ui/code-source-form';
@@ -121,13 +121,13 @@ import { Icon } from '../../ui/icon';
   `,
 })
 export class HttpLab {
-  private readonly api = inject(HavenApi);
+  private readonly api = inject(HuntrApi);
   protected readonly t = inject(LanguageService).t;
   protected readonly text = fieldText;
 
   protected readonly method = signal('GET');
   protected readonly url = signal('');
-  protected readonly headers = signal('User-Agent: HAVEN-WireLab/0.2');
+  protected readonly headers = signal('User-Agent: HUNTR-WireLab/0.2');
   protected readonly body = signal('');
   protected readonly raw = signal('');
   protected readonly count = signal(5);

@@ -1,10 +1,11 @@
 import { NgTemplateOutlet } from '@angular/common';
 import { ChangeDetectionStrategy, Component, DestroyRef, inject, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
-import { HavenApi, WebsiteSummary } from '../../api/haven-api';
+import { HuntrApi, WebsiteSummary } from '../../api/huntr-api';
 import { relativeTime } from '../../core/labels';
 import { LanguageService } from '../../core/language.service';
 import { isActive } from '../../core/scan-status';
+import { WebsiteRemoval } from '../../core/website-removal';
 import { Empty } from '../../ui/empty';
 import { Icon, IconName } from '../../ui/icon';
 import { ScanBadge } from '../../ui/scan-badge';
@@ -26,8 +27,9 @@ const REFRESH_MS = 5000;
   styleUrl: './home.css',
 })
 export class Home {
-  protected readonly api = inject(HavenApi);
+  protected readonly api = inject(HuntrApi);
   private readonly language = inject(LanguageService);
+  private readonly removal = inject(WebsiteRemoval);
   protected readonly t = this.language.t;
 
   protected readonly views = VIEWS;
@@ -82,6 +84,10 @@ export class Home {
 
   protected capture(site: WebsiteSummary): void {
     this.api.captureScreenshot(site.id).subscribe({ next: () => this.load(), error: () => undefined });
+  }
+
+  protected async remove(site: WebsiteSummary): Promise<void> {
+    if (await this.removal.ask(site)) this.load();
   }
 
   /** "127.0.0.1:3000" for "http://127.0.0.1:3000/". */

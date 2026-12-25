@@ -1,9 +1,9 @@
 <div align="center">
 
-# 🗣️ SP-Lapor — Target Uji Rentan untuk HAVEN
+# 🗣️ SP-Lapor — Target Uji Rentan untuk HUNTR
 
 **Sistem Pengaduan Masyarakat (demo) yang SENGAJA DIBUAT RENTAN**
-untuk membuktikan HAVEN menemukan celah keamanan.
+untuk membuktikan HUNTR menemukan celah keamanan.
 
 </div>
 
@@ -11,7 +11,7 @@ untuk membuktikan HAVEN menemukan celah keamanan.
 > Aplikasi ini **sengaja penuh kerentanan**. Ia **tidak punya** proteksi apa pun.
 > - **JANGAN** jalankan di internet, jaringan kantor, atau mesin bersama.
 > - Server hanya mengikat ke **`127.0.0.1`** (localhost) — biarkan begitu.
-> - Gunakan **hanya** sebagai target scan HAVEN di komputer Anda sendiri.
+> - Gunakan **hanya** sebagai target scan HUNTR di komputer Anda sendiri.
 > - Jangan pernah menyalin kode ini ke proyek sungguhan.
 
 ---
@@ -28,7 +28,7 @@ Lalu buka **http://127.0.0.1:3000**. Untuk mengganti port: `set PORT=4000 && nod
 
 Data disimpan di memori (SQLite via WASM) dan **di-seed ulang setiap start** — aman untuk dirusak berulang kali.
 
-### Akun uji (masukkan ke HAVEN sebagai task credentials)
+### Akun uji (masukkan ke HUNTR sebagai task credentials)
 
 | Username | Password | Role | Keterangan |
 |---|---|---|---|
@@ -39,19 +39,19 @@ Data disimpan di memori (SQLite via WASM) dan **di-seed ulang setiap start** —
 
 ---
 
-## 🎯 Cara memakai dengan HAVEN
+## 🎯 Cara memakai dengan HUNTR
 
-1. Jalankan daemon HAVEN (`haven.exe serve`) dan buka panel di http://127.0.0.1:8787.
+1. Jalankan daemon HUNTR (`huntr.exe serve`) dan buka panel di http://127.0.0.1:8787.
 2. Jalankan SP-Lapor (langkah di atas) di http://127.0.0.1:3000.
-3. Di HAVEN → **Pindai & Browser** → buat scan baru dengan target **`http://127.0.0.1:3000`**.
+3. Di HUNTR → **Pindai & Browser** → buat scan baru dengan target **`http://127.0.0.1:3000`**.
 4. Tambahkan akun uji di atas sebagai kredensial task (untuk modul Auth/IDOR/Verifikasi).
-5. Jalankan scan. HAVEN akan recon → uji tiap modul → verifikasi temuan via browser.
+5. Jalankan scan. HUNTR akan recon → uji tiap modul → verifikasi temuan via browser.
 
 > Catatan scope: target `127.0.0.1:3000` adalah milik Anda sendiri — pengujian sah.
 
 ---
 
-## 🗺️ Peta celah → modul HAVEN
+## 🗺️ Peta celah → modul HUNTR
 
 Setiap celah di bawah **sengaja ditanam**. Kolom "Bukti cepat" bisa Anda jalankan sendiri
 dengan `curl` untuk konfirmasi sebelum/ sesudah scan.
@@ -119,7 +119,7 @@ dengan `curl` untuk konfirmasi sebelum/ sesudah scan.
 - **Host Header Injection**: link reset dibangun dari header `Host`/`X-Forwarded-Host` (uji `raw_http`).
 
 ### 11 — Verifikasi via Browser (wajib)
-- Bukan celah, tapi SP-Lapor menyediakan **form login nyata** (`/login`), **area terautentikasi** (`/dashboard`, `/profile`), dan **akun uji** agar HAVEN dapat login sungguhan lalu memverifikasi ulang tiap temuan.
+- Bukan celah, tapi SP-Lapor menyediakan **form login nyata** (`/login`), **area terautentikasi** (`/dashboard`, `/profile`), dan **akun uji** agar HUNTR dapat login sungguhan lalu memverifikasi ulang tiap temuan.
 
 ---
 

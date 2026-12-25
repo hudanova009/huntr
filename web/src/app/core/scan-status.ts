@@ -1,4 +1,4 @@
-import { TaskRecord } from '../api/haven-api';
+import { TaskRecord } from '../api/huntr-api';
 import { Dict } from '../i18n/id';
 
 export type ScanPage = 'ringkasan' | 'progres' | 'temuan' | 'browser' | 'lalu-lintas' | 'persetujuan';
@@ -6,7 +6,7 @@ export type ScanPage = 'ringkasan' | 'progres' | 'temuan' | 'browser' | 'lalu-li
 const isVerifying = (scan: TaskRecord) =>
   scan.status === 'achieved' && ['pending', 'running'].includes(scan.verification_status ?? '');
 
-/** Whether HAVEN is still working on this scan. */
+/** Whether HUNTR is still working on this scan. */
 export const isActive = (scan: TaskRecord) => scan.status === 'running' || isVerifying(scan);
 
 /** Its fixes stand still, by themselves or with the whole scan. */

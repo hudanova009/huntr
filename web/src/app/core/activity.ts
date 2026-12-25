@@ -1,4 +1,4 @@
-import { ActivityRecord } from '../api/haven-api';
+import { ActivityRecord } from '../api/huntr-api';
 import { Dict } from '../i18n/id';
 import { IconName } from '../ui/icon';
 

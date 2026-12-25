@@ -3,7 +3,7 @@ import { Component } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { Router, provideRouter } from '@angular/router';
 import { of, throwError } from 'rxjs';
-import { HavenApi, LocalCodeConfig, SshTargetConfig, TaskCredential } from '../../api/haven-api';
+import { HuntrApi, LocalCodeConfig, SshTargetConfig, TaskCredential } from '../../api/huntr-api';
 import { WebsiteStore } from '../../core/website-store';
 import { ConfirmService, Question } from '../../ui/confirm';
 import { press, scan, site, textOf, type } from '../../testing';
@@ -55,7 +55,7 @@ describe('WebsiteSettings', () => {
       });
     api = {
       activeScans: vi.fn(() => of()),
-      getWebsite: vi.fn(() => of({ website: site(), scans: [scan(), scan({ id: 2 })] })),
+      getWebsite: vi.fn(() => of({ website: site({ scan_count: 2 }), scans: [scan(), scan({ id: 2 })] })),
       getWebsiteSsh: vi.fn(() => of({ ssh: null })),
       getWebsiteLocalCode: vi.fn(() => of({ local_code: null })),
       listWebsiteCredentials: vi.fn(() => of({ credentials: [] })),
@@ -79,7 +79,7 @@ describe('WebsiteSettings', () => {
       providers: [
         provideRouter([{ path: '**', component: Blank }]),
         WebsiteStore,
-        { provide: HavenApi, useValue: api },
+        { provide: HuntrApi, useValue: api },
         { provide: ConfirmService, useValue: { ask } },
       ],
     });

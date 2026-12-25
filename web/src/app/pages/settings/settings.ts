@@ -14,7 +14,7 @@ import { Speed } from './speed';
 
 type Tab = 'ai' | 'bahasa' | 'kecepatan' | 'aturan' | 'panduan' | 'lab';
 
-/** Settings of HAVEN itself; what belongs to one website is set on that website. */
+/** Settings of HUNTR itself; what belongs to one website is set on that website. */
 @Component({
   selector: 'app-settings',
   imports: [RouterLink, Topbar, Icon, AiServices, LanguageChoice, Speed, ScanLimit, ApprovalRules, Playbooks, HttpLab],

@@ -2,7 +2,7 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { Observable, of, throwError } from 'rxjs';
-import { ActiveScan, HavenApi } from '../../api/haven-api';
+import { ActiveScan, HuntrApi } from '../../api/huntr-api';
 import { ActiveScans } from '../../core/active-scans';
 import { WebsiteStore } from '../../core/website-store';
 import { activeScan, press, scan, site, textOf } from '../../testing';
@@ -25,7 +25,7 @@ describe('StartScan', () => {
       health: () => of(),
       createWebsiteScan,
     };
-    TestBed.configureTestingModule({ providers: [provideRouter([]), WebsiteStore, { provide: HavenApi, useValue: api }] });
+    TestBed.configureTestingModule({ providers: [provideRouter([]), WebsiteStore, { provide: HuntrApi, useValue: api }] });
     TestBed.inject(WebsiteStore).open(1);
     const fixture = TestBed.createComponent(StartScan);
     fixture.componentRef.setInput('website', site());

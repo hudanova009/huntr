@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, OnInit, inject, input, output, signal } from '@angular/core';
-import { HavenApi, LlmProfile, LlmProfileInput } from '../../api/haven-api';
+import { HuntrApi, LlmProfile, LlmProfileInput } from '../../api/huntr-api';
 import { errorText } from '../../core/http-error.interceptor';
 import { LanguageService } from '../../core/language.service';
 import { fieldChecked, fieldText } from '../../ui/code-source-form';
@@ -140,7 +140,7 @@ const PROVIDERS: Record<Provider, Pick<LlmProfileInput, 'name' | 'format' | 'bas
   `,
 })
 export class AiServiceForm implements OnInit {
-  private readonly api = inject(HavenApi);
+  private readonly api = inject(HuntrApi);
   protected readonly t = inject(LanguageService).t;
 
   /** The service to change; null adds a new one. */

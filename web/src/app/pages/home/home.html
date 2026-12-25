@@ -21,6 +21,17 @@
   }
 </ng-template>
 
+<ng-template #actions let-site>
+  <span class="actions">
+    <a class="btn ghost icon" [routerLink]="['/website', site.id, 'atur']" [attr.aria-label]="t().home.edit(site.name)" [title]="t().home.edit(site.name)">
+      <app-icon name="pencil" [size]="16" />
+    </a>
+    <button type="button" class="ghost icon delete" [attr.aria-label]="t().common.delete + ' ' + site.name" [title]="t().common.delete + ' ' + site.name" (click)="remove(site)">
+      <app-icon name="trash" [size]="16" />
+    </button>
+  </span>
+</ng-template>
+
 <main class="page">
   @if (sites(); as list) {
     @if (offline()) {
@@ -53,6 +64,7 @@
                 <th>{{ t().home.columns.lastScan }}</th>
                 <th>{{ t().home.columns.findings }}</th>
                 <th>{{ t().home.columns.code }}</th>
+                <th>{{ t().home.columns.actions }}</th>
               </tr>
             </thead>
             <tbody>
@@ -86,6 +98,7 @@
                   <td>
                     <span [class.muted]="!site.code_source.configured" [title]="site.code_source.root">{{ t().home.code[site.code_source.kind] }}</span>
                   </td>
+                  <td><ng-container [ngTemplateOutlet]="actions" [ngTemplateOutletContext]="{ $implicit: site }" /></td>
                 </tr>
               }
             </tbody>
@@ -113,15 +126,25 @@
                       <app-icon [name]="site.screenshot_error ? 'alert' : 'image'" [size]="26" />
                       <span>{{ site.url ? site.screenshot_error || t().home.noPicture : t().home.noAddress }}</span>
                       @if (site.url) {
-                        <button type="button" class="secondary sm" (click)="capture(site)">{{ site.screenshot_error ? t().home.retake : t().home.take }}</button>
+                        <div class="row">
+                          <button type="button" class="secondary sm" (click)="capture(site)">{{ site.screenshot_error ? t().home.retake : t().home.take }}</button>
+                          @if (site.screenshot_error) {
+                            <a class="btn secondary sm" [routerLink]="['/website', site.id, 'atur']">{{ t().pages.atur }}</a>
+                          }
+                        </div>
                       }
                     </div>
                   }
                 }
               </div>
               <div class="info">
-                <a class="stretched name" [routerLink]="['/website', site.id]">{{ site.name }}</a>
-                <div class="muted address">{{ address(site) }}</div>
+                <div class="title">
+                  <div class="names">
+                    <a class="stretched name" [routerLink]="['/website', site.id]">{{ site.name }}</a>
+                    <div class="muted address">{{ address(site) }}</div>
+                  </div>
+                  <ng-container [ngTemplateOutlet]="actions" [ngTemplateOutletContext]="{ $implicit: site }" />
+                </div>
                 <div class="state">
                   <ng-container [ngTemplateOutlet]="state" [ngTemplateOutletContext]="{ $implicit: site }" />
                   @if (view() === 'besar' && !unfinished(site) && openCount(site)) {

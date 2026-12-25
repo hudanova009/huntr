@@ -1,6 +1,6 @@
 //! Local-filesystem code source: the standalone counterpart to the SSH/SFTP
 //! backend in [`crate::ssh`]. All operations are confined to a chosen root
-//! folder so HAVEN can inspect and patch a programmer's local project directly.
+//! folder so HUNTR can inspect and patch a programmer's local project directly.
 
 use crate::patching::{apply_block, backup_name, WriteOutcome};
 use crate::tr;
@@ -128,7 +128,7 @@ fn walk_collect(dir: &Path, root: &Path, query: &str, out: &mut Vec<String>) {
             }
             walk_collect(&path, root, query, out);
         } else if path.is_file() {
-            if name.ends_with(".haven.bak") {
+            if name.ends_with(".huntr.bak") || name.ends_with(".haven.bak") {
                 continue;
             }
             let meta = match fs::metadata(&path) {
@@ -172,7 +172,7 @@ pub fn search_code(root: &Path, query: &str) -> Result<String> {
 
 /// Replace the single occurrence of `from` with `to` in a project file. Other
 /// changes in the file are kept, and nothing is written when the block no
-/// longer matches. The first write saves the original as `<rel>.haven.bak`.
+/// longer matches. The first write saves the original as `<rel>.huntr.bak`.
 pub fn write_block(root: &Path, rel_path: &str, from: &str, to: &str, branch: Option<&str>) -> Result<WriteOutcome> {
     let abs = sanitize_local_path(root, rel_path)?;
     let backup_rel = backup_name(rel_path);
@@ -275,13 +275,13 @@ mod tests {
         std::fs::write(d.path().join("f.js"), "a\nb\nc\n").unwrap();
         assert_eq!(
             write(&d, "a", "A"),
-            WriteOutcome::Written { backup_rel: "f.js.haven.bak".into() }
+            WriteOutcome::Written { backup_rel: "f.js.huntr.bak".into() }
         );
         write(&d, "c", "C");
         assert_eq!(text(&d, "f.js"), "A\nb\nC\n");
         write(&d, "A", "a");
         assert_eq!(text(&d, "f.js"), "a\nb\nC\n");
-        assert_eq!(text(&d, "f.js.haven.bak"), "a\nb\nc\n");
+        assert_eq!(text(&d, "f.js.huntr.bak"), "a\nb\nc\n");
     }
 
     #[test]
@@ -290,7 +290,7 @@ mod tests {
         std::fs::write(d.path().join("f.js"), "sudah diedit\n").unwrap();
         assert!(matches!(write(&d, "a = 1", "a = 2"), WriteOutcome::Conflict(_)));
         assert_eq!(text(&d, "f.js"), "sudah diedit\n");
-        assert!(!d.path().join("f.js.haven.bak").exists());
+        assert!(!d.path().join("f.js.huntr.bak").exists());
     }
 
     #[test]
@@ -327,10 +327,10 @@ mod tests {
         git(&["add", "-A"]);
         git(&["commit", "-q", "-m", "init"]);
 
-        let branch = Some("haven-fix/scan-9");
+        let branch = Some("huntr-fix/scan-9");
         write_block(d.path(), "f.js", "a", "A", branch).unwrap();
         write_block(d.path(), "f.js", "b", "B", branch).unwrap();
-        assert_eq!(git(&["rev-parse", "--abbrev-ref", "HEAD"]), "haven-fix/scan-9");
+        assert_eq!(git(&["rev-parse", "--abbrev-ref", "HEAD"]), "huntr-fix/scan-9");
         assert_eq!(text(&d, "f.js"), "A\nB\nc\n");
 
         git(&["checkout", "-q", "-b", "punya-operator"]);
@@ -343,9 +343,9 @@ mod tests {
     fn search_skips_haven_backups() {
         let d = tempfile::tempdir().unwrap();
         std::fs::write(d.path().join("app.js"), "sqlQuery(a)\n").unwrap();
-        std::fs::write(d.path().join("app.js.haven.bak"), "sqlQuery(lama)\n").unwrap();
+        std::fs::write(d.path().join("app.js.huntr.bak"), "sqlQuery(lama)\n").unwrap();
         let out = search_code(d.path(), "sqlQuery").unwrap();
-        assert!(out.contains("app.js:1") && !out.contains("haven.bak"));
+        assert!(out.contains("app.js:1") && !out.contains("huntr.bak"));
     }
 
     #[test]

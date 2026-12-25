@@ -60,8 +60,8 @@ impl BrowserClient {
         let script = self.sidecar_dir.join("server.mjs");
         if !script.exists() {
             return Err(anyhow!(tr!(
-                "Browser HAVEN tidak ditemukan di {}.",
-                "HAVEN's browser was not found at {}.",
+                "Browser HUNTR tidak ditemukan di {}.",
+                "HUNTR's browser was not found at {}.",
                 script.display()
             )));
         }
@@ -70,8 +70,8 @@ impl BrowserClient {
         // "did not become ready" after a 7-second timeout.
         if !self.sidecar_dir.join("node_modules").exists() {
             return Err(anyhow!(tr!(
-                "Browser HAVEN belum terpasang. Jalankan `npm install` di folder {}, lalu coba lagi.",
-                "HAVEN's browser is not installed. Run `npm install` in {}, then try again.",
+                "Browser HUNTR belum terpasang. Jalankan `npm install` di folder {}, lalu coba lagi.",
+                "HUNTR's browser is not installed. Run `npm install` in {}, then try again.",
                 self.sidecar_dir.display()
             )));
         }
@@ -83,13 +83,13 @@ impl BrowserClient {
         let mut cmd = Command::new("node");
         cmd.arg("server.mjs")
             .current_dir(&self.sidecar_dir)
-            .env("HAVEN_BROWSER_PORT", self.port.to_string())
-            .env("HAVEN_OWN_PORTS", own_ports().iter().map(u16::to_string).collect::<Vec<_>>().join(","))
+            .env("HUNTR_BROWSER_PORT", self.port.to_string())
+            .env("HUNTR_OWN_PORTS", own_ports().iter().map(u16::to_string).collect::<Vec<_>>().join(","))
             .stdout(Stdio::null())
             .stderr(Stdio::piped());
         let mut child = cmd
             .spawn()
-            .map_err(|e| anyhow!(tr!("Browser HAVEN tidak bisa dijalankan ({}). Pastikan Node.js terpasang.", "HAVEN's browser could not start ({}). Make sure Node.js is installed.", e)))?;
+            .map_err(|e| anyhow!(tr!("Browser HUNTR tidak bisa dijalankan ({}). Pastikan Node.js terpasang.", "HUNTR's browser could not start ({}). Make sure Node.js is installed.", e)))?;
 
         // Forward the sidecar's stderr to our log so startup crashes (missing
         // browser, module load errors, …) are visible instead of swallowed.
@@ -110,16 +110,16 @@ impl BrowserClient {
             // If the process already exited, stop waiting and say so.
             if let Ok(Some(status)) = child.try_wait() {
                 return Err(anyhow!(tr!(
-                    "Browser HAVEN berhenti sebelum siap ({}). Sebabnya ada di baris [browser-agent] pada log.",
-                    "HAVEN's browser stopped before it was ready ({}). See the [browser-agent] lines in the log.",
+                    "Browser HUNTR berhenti sebelum siap ({}). Sebabnya ada di baris [browser-agent] pada log.",
+                    "HUNTR's browser stopped before it was ready ({}). See the [browser-agent] lines in the log.",
                     status
                 )));
             }
             tokio::time::sleep(Duration::from_millis(250)).await;
         }
         Err(anyhow!(tr!(
-            "Browser HAVEN tidak kunjung siap di {}. Sebabnya ada di baris [browser-agent] pada log.",
-            "HAVEN's browser did not become ready on {}. See the [browser-agent] lines in the log.",
+            "Browser HUNTR tidak kunjung siap di {}. Sebabnya ada di baris [browser-agent] pada log.",
+            "HUNTR's browser did not become ready on {}. See the [browser-agent] lines in the log.",
             self.base_url
         )))
     }
@@ -265,7 +265,7 @@ mod tests {
     async fn ensure_running_reports_missing_dependencies() {
         // sidecar_dir has server.mjs but no node_modules → the error must name
         // the missing dependencies and how to fix, not just "did not become ready".
-        let dir = std::env::temp_dir().join(format!("haven-browser-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("huntr-browser-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("server.mjs"), "// stub").unwrap();
         // Make sure there is no node_modules.

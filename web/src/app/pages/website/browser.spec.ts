@@ -1,7 +1,7 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { TestBed } from '@angular/core/testing';
 import { Subject, of, throwError } from 'rxjs';
-import { BrowserState, HavenApi } from '../../api/haven-api';
+import { BrowserState, HuntrApi } from '../../api/huntr-api';
 import { WebsiteStore } from '../../core/website-store';
 import { press, scan, site, textOf, type } from '../../testing';
 import { Browser } from './browser';
@@ -32,7 +32,7 @@ describe('Browser', () => {
       browserTakeover: vi.fn(() => of(state({ takeover: true }))),
       browserSetHeaded: vi.fn(() => of(state({ headed: true }))),
     };
-    TestBed.configureTestingModule({ providers: [WebsiteStore, { provide: HavenApi, useValue: api }] });
+    TestBed.configureTestingModule({ providers: [WebsiteStore, { provide: HuntrApi, useValue: api }] });
   });
   afterEach(() => vi.useRealTimers());
 

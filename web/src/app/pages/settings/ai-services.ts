@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
-import { HavenApi, LlmProfile } from '../../api/haven-api';
+import { HuntrApi, LlmProfile } from '../../api/huntr-api';
 import { AppStatus } from '../../core/app-status.service';
 import { errorText } from '../../core/http-error.interceptor';
 import { LanguageService } from '../../core/language.service';
@@ -84,7 +84,7 @@ type Answer = 'waiting' | { ok: boolean; text: string };
   `,
 })
 export class AiServices {
-  private readonly api = inject(HavenApi);
+  private readonly api = inject(HuntrApi);
   private readonly status = inject(AppStatus);
   private readonly confirm = inject(ConfirmService);
   protected readonly t = inject(LanguageService).t;

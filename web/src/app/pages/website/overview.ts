@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
 import { RouterLink } from '@angular/router';
-import { HavenApi, Severity } from '../../api/haven-api';
+import { HuntrApi, Severity } from '../../api/huntr-api';
 import { scanTypeName } from '../../core/goal-templates';
 import { SET_ASIDE, relativeTime } from '../../core/labels';
 import { LanguageService } from '../../core/language.service';
@@ -136,7 +136,7 @@ export class Overview {
   protected readonly store = inject(WebsiteStore);
   private readonly language = inject(LanguageService);
   protected readonly t = this.language.t;
-  private readonly api = inject(HavenApi);
+  private readonly api = inject(HuntrApi);
 
   protected readonly findings = perScan((id) => this.api.listFindings(id));
   protected readonly counts = computed(() => {

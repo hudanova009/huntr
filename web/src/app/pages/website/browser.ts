@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, untracked } from '@angular/core';
 import { Observable, tap } from 'rxjs';
-import { BrowserState, HavenApi } from '../../api/haven-api';
+import { BrowserState, HuntrApi } from '../../api/huntr-api';
 import { errorText } from '../../core/http-error.interceptor';
 import { LanguageService } from '../../core/language.service';
 import { PerScan, perScan } from '../../core/per-scan';
@@ -8,7 +8,7 @@ import { WebsiteStore } from '../../core/website-store';
 import { fieldText } from '../../ui/code-source-form';
 import { Icon } from '../../ui/icon';
 
-type Action = Parameters<HavenApi['browserInteract']>[1];
+type Action = Parameters<HuntrApi['browserInteract']>[1];
 
 const FRAME_MS = 1800;
 /** Size of the AI's browser window, set by the browser agent. */
@@ -25,7 +25,7 @@ const KEYS = ['Enter', 'Backspace', 'Escape', 'ArrowUp', 'ArrowDown'];
 })
 export class Browser {
   protected readonly store = inject(WebsiteStore);
-  private readonly api = inject(HavenApi);
+  private readonly api = inject(HuntrApi);
   protected readonly t = inject(LanguageService).t;
   protected readonly text = fieldText;
 

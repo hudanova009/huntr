@@ -332,7 +332,8 @@ button.ghost:hover,
   box-shadow: none;
 }
 
-button.icon {
+button.icon,
+.btn.icon {
   padding: 0.42rem;
 }
 

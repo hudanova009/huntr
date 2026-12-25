@@ -73,8 +73,8 @@ pub fn judge(claim: &RetestClaim, findings: &[Vec<Attack>], traffic: &[Sent]) ->
     }
     if findings.iter().any(Vec::is_empty) {
         return unsure(tr!(
-            "Buktinya tidak menyebut alamat, jadi HAVEN tidak bisa memastikan serangannya diulang. Coba sendiri langkah pembuktiannya.",
-            "The proof names no address, so HAVEN cannot tell whether the attack was repeated. Try the steps of the proof yourself."
+            "Buktinya tidak menyebut alamat, jadi HUNTR tidak bisa memastikan serangannya diulang. Coba sendiri langkah pembuktiannya.",
+            "The proof names no address, so HUNTR cannot tell whether the attack was repeated. Try the steps of the proof yourself."
         ));
     }
     if let Some(sent) = traffic.iter().find(|sent| sent.status >= 500) {
@@ -209,7 +209,7 @@ impl Engine {
         (outcome, if notes.is_empty() { why } else { format!("{why}\n{notes}") })
     }
 
-    /// Answers of the website to HAVEN's own tools and to the test browser.
+    /// Answers of the website to HUNTR's own tools and to the test browser.
     async fn requests_since(&self, scan: i64, started: DateTime<Utc>) -> Vec<Sent> {
         let mut requests: Vec<Sent> = self
             .db

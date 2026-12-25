@@ -13,7 +13,7 @@ pub struct AppConfig {
     pub listen_addr: String,
     #[serde(default = "default_proxy_addr")]
     pub proxy_addr: String,
-    /// Port of the browser agent; a second HAVEN on this machine needs its own.
+    /// Port of the browser agent; a second HUNTR on this machine needs its own.
     #[serde(default = "default_browser_port")]
     pub browser_port: u16,
     #[serde(default = "default_data_dir")]
@@ -36,6 +36,9 @@ pub struct AppConfig {
     pub oob_public_url: Option<String>,
     #[serde(default)]
     pub target_user_agent: Option<String>,
+    /// Path biner foxguard (SAST statis opsional). Kosong/None = fitur mati.
+    #[serde(default)]
+    pub foxguard_path: Option<String>,
     #[serde(default)]
     pub llm: EnvLlmConfig,
     #[serde(default)]
@@ -127,6 +130,7 @@ impl Default for AppConfig {
             oob_addr: None,
             oob_public_url: None,
             target_user_agent: None,
+            foxguard_path: None,
             llm: EnvLlmConfig::default(),
             budgets: EnvBudgetConfig::default(),
         }
@@ -134,7 +138,7 @@ impl Default for AppConfig {
 }
 
 impl AppConfig {
-    /// Ports HAVEN itself answers on; scans never go there.
+    /// Ports HUNTR itself answers on; scans never go there.
     pub fn own_ports(&self) -> Vec<u16> {
         [&self.listen_addr, &self.proxy_addr]
             .into_iter()
@@ -143,7 +147,7 @@ impl AppConfig {
             .collect()
     }
 
-    /// Resolve configuration: file (`HAVEN_CONFIG` or `./haven.json`) overridden by `HAVEN_*` / `ARTEX_*` env vars.
+    /// Resolve configuration: file (`HUNTR_CONFIG` or `./huntr.json`) overridden by `HUNTR_*` / `ARTEX_*` env vars.
     pub fn load(config_path: Option<&Path>) -> Result<Self> {
         let mut cfg = if let Some(p) = config_path {
             if p.exists() {
@@ -155,11 +159,20 @@ impl AppConfig {
                 AppConfig::default()
             }
         } else {
-            let env_path = env::var("HAVEN_CONFIG")
+            let env_path = env::var("HUNTR_CONFIG")
                 .or_else(|_| env::var("ARTEX_CONFIG"))
                 .ok()
                 .map(PathBuf::from)
-                .unwrap_or_else(|| PathBuf::from("haven.json"));
+                .unwrap_or_else(|| {
+                    // Prefer ./huntr.json; fall back to a pre-rename ./haven.json so an
+                    // existing install keeps its configuration after the HUNTR rename.
+                    let legacy = PathBuf::from("haven.json");
+                    if !Path::new("huntr.json").exists() && legacy.exists() {
+                        legacy
+                    } else {
+                        PathBuf::from("huntr.json")
+                    }
+                });
             if env_path.exists() {
                 let raw = fs::read_to_string(&env_path)
                     .with_context(|| format!("failed to read config file {}", env_path.display()))?;
@@ -170,59 +183,62 @@ impl AppConfig {
             }
         };
 
-        // Environment overrides (supports both HAVEN_* and ARTEX_* for drop-in compatibility)
-        if let Some(v) = env_any(&["HAVEN_ADDR", "ARTEX_ADDR"]) {
+        // Environment overrides (supports both HUNTR_* and ARTEX_* for drop-in compatibility)
+        if let Some(v) = env_any(&["HUNTR_ADDR", "ARTEX_ADDR"]) {
             cfg.listen_addr = v;
         }
-        if let Some(v) = env_any(&["HAVEN_PROXY_ADDR", "ARTEX_PROXY_ADDR"]) {
+        if let Some(v) = env_any(&["HUNTR_PROXY_ADDR", "ARTEX_PROXY_ADDR"]) {
             cfg.proxy_addr = v;
         }
-        if let Some(v) = env_any(&["HAVEN_DATA_DIR", "ARTEX_DATA_DIR"]) {
+        if let Some(v) = env_any(&["HUNTR_DATA_DIR", "ARTEX_DATA_DIR"]) {
             cfg.data_dir = v;
         }
-        if let Some(v) = env_any(&["HAVEN_BROWSER_PORT"]).and_then(|v| v.parse().ok()) {
+        if let Some(v) = env_any(&["HUNTR_BROWSER_PORT"]).and_then(|v| v.parse().ok()) {
             cfg.browser_port = v;
         }
-        if let Some(v) = env_any(&["HAVEN_KEY_DIR", "ARTEX_JWT_KEY_DIR"]) {
+        if let Some(v) = env_any(&["HUNTR_KEY_DIR", "ARTEX_JWT_KEY_DIR"]) {
             cfg.key_dir = v;
         }
-        if let Some(v) = env_any(&["HAVEN_WORKERS", "ARTEX_WORKERS"]) {
+        if let Some(v) = env_any(&["HUNTR_WORKERS", "ARTEX_WORKERS"]) {
             if let Ok(n) = v.parse::<usize>() {
                 if n > 0 {
                     cfg.worker_concurrency = n;
                 }
             }
         }
-        if let Some(v) = env_any(&["HAVEN_NOISE_PROFILE", "ARTEX_NOISE_PROFILE"]) {
+        if let Some(v) = env_any(&["HUNTR_NOISE_PROFILE", "ARTEX_NOISE_PROFILE"]) {
             cfg.noise_profile = v;
         }
-        if let Some(v) = env_any(&["HAVEN_UNTRUSTED_BOUNDARY", "ARTEX_UNTRUSTED_BOUNDARY"]) {
+        if let Some(v) = env_any(&["HUNTR_UNTRUSTED_BOUNDARY", "ARTEX_UNTRUSTED_BOUNDARY"]) {
             cfg.untrusted_boundary = !matches!(
                 v.to_lowercase().as_str(),
                 "0" | "false" | "off" | "no"
             );
         }
-        if let Some(v) = env_any(&["HAVEN_OOB_HTTP_ADDR", "ARTEX_OOB_HTTP_ADDR"]) {
+        if let Some(v) = env_any(&["HUNTR_OOB_HTTP_ADDR", "ARTEX_OOB_HTTP_ADDR"]) {
             cfg.oob_addr = Some(v);
         }
-        if let Some(v) = env_any(&["HAVEN_OOB_PUBLIC_BASE_URL", "ARTEX_OOB_PUBLIC_BASE_URL"]) {
+        if let Some(v) = env_any(&["HUNTR_OOB_PUBLIC_BASE_URL", "ARTEX_OOB_PUBLIC_BASE_URL"]) {
             cfg.oob_public_url = Some(v);
         }
-        if let Some(v) = env_any(&["HAVEN_TARGET_USER_AGENT", "ARTEX_TARGET_USER_AGENT"]) {
+        if let Some(v) = env_any(&["HUNTR_TARGET_USER_AGENT", "ARTEX_TARGET_USER_AGENT"]) {
             cfg.target_user_agent = Some(v);
+        }
+        if let Some(v) = env_any(&["HUNTR_FOXGUARD_PATH"]) {
+            cfg.foxguard_path = Some(v);
         }
 
         // LLM overrides
-        if let Some(v) = env_any(&["HAVEN_LLM_PROVIDER", "ARTEX_LLM_PROVIDER"]) {
+        if let Some(v) = env_any(&["HUNTR_LLM_PROVIDER", "ARTEX_LLM_PROVIDER"]) {
             cfg.llm.provider = Some(v);
         }
-        if let Some(v) = env_any(&["HAVEN_LLM_MODEL", "ARTEX_LLM_MODEL"]) {
+        if let Some(v) = env_any(&["HUNTR_LLM_MODEL", "ARTEX_LLM_MODEL"]) {
             cfg.llm.model = Some(v);
         }
-        if let Some(v) = env_any(&["HAVEN_LLM_BASE_URL", "ARTEX_LLM_BASE_URL"]) {
+        if let Some(v) = env_any(&["HUNTR_LLM_BASE_URL", "ARTEX_LLM_BASE_URL"]) {
             cfg.llm.base_url = Some(v);
         }
-        if let Some(v) = env_any(&["HAVEN_LLM_API_KEY", "ARTEX_LLM_API_KEY"]) {
+        if let Some(v) = env_any(&["HUNTR_LLM_API_KEY", "ARTEX_LLM_API_KEY"]) {
             cfg.llm.api_key = Some(v);
         } else if cfg.llm.api_key.is_none() {
             if let Ok(k) = env::var("ANTHROPIC_API_KEY") {
@@ -241,58 +257,58 @@ impl AppConfig {
                 }
             }
         }
-        if let Some(v) = env_any(&["HAVEN_LLM_PROXY", "ARTEX_LLM_PROXY"]) {
+        if let Some(v) = env_any(&["HUNTR_LLM_PROXY", "ARTEX_LLM_PROXY"]) {
             cfg.llm.proxy = Some(v);
         }
 
         // Budgets
-        if let Some(v) = env_any(&["HAVEN_TASK_BUDGET_TOKENS", "ARTEX_TASK_BUDGET_TOKENS"]) {
+        if let Some(v) = env_any(&["HUNTR_TASK_BUDGET_TOKENS", "ARTEX_TASK_BUDGET_TOKENS"]) {
             if let Ok(n) = v.parse() {
                 cfg.budgets.task_tokens = n;
             }
         }
-        if let Some(v) = env_any(&["HAVEN_TASK_BUDGET_TURNS", "ARTEX_TASK_BUDGET_TURNS"]) {
+        if let Some(v) = env_any(&["HUNTR_TASK_BUDGET_TURNS", "ARTEX_TASK_BUDGET_TURNS"]) {
             if let Ok(n) = v.parse() {
                 cfg.budgets.task_turns = n;
             }
         }
         if let Some(v) = env_any(&[
-            "HAVEN_TASK_BUDGET_COST",
+            "HUNTR_TASK_BUDGET_COST",
             "ARTEX_TASK_BUDGET_COST",
-            "HAVEN_TASK_BUDGET_USD",
+            "HUNTR_TASK_BUDGET_USD",
             "ARTEX_TASK_BUDGET_USD",
         ]) {
             cfg.budgets.task_cost_usd = Some(v);
         }
-        if let Some(v) = env_any(&["HAVEN_INTENT_BUDGET_TOKENS", "ARTEX_INTENT_BUDGET_TOKENS"]) {
+        if let Some(v) = env_any(&["HUNTR_INTENT_BUDGET_TOKENS", "ARTEX_INTENT_BUDGET_TOKENS"]) {
             if let Ok(n) = v.parse() {
                 cfg.budgets.intent_tokens = n;
             }
         }
-        if let Some(v) = env_any(&["HAVEN_INTENT_BUDGET_TURNS", "ARTEX_INTENT_BUDGET_TURNS"]) {
+        if let Some(v) = env_any(&["HUNTR_INTENT_BUDGET_TURNS", "ARTEX_INTENT_BUDGET_TURNS"]) {
             if let Ok(n) = v.parse() {
                 cfg.budgets.intent_turns = n;
             }
         }
         if let Some(v) = env_any(&[
-            "HAVEN_INTENT_BUDGET_COST",
+            "HUNTR_INTENT_BUDGET_COST",
             "ARTEX_INTENT_BUDGET_COST",
-            "HAVEN_INTENT_BUDGET_USD",
+            "HUNTR_INTENT_BUDGET_USD",
             "ARTEX_INTENT_BUDGET_USD",
         ]) {
             cfg.budgets.intent_cost_usd = Some(v);
         }
-        if let Some(v) = env_any(&["HAVEN_BUDGET_VERIFICATION_TOKENS", "ARTEX_BUDGET_VERIFICATION_TOKENS"]) {
+        if let Some(v) = env_any(&["HUNTR_BUDGET_VERIFICATION_TOKENS", "ARTEX_BUDGET_VERIFICATION_TOKENS"]) {
             if let Ok(n) = v.parse() {
                 cfg.budgets.verification_tokens = n;
             }
         }
-        if let Some(v) = env_any(&["HAVEN_BUDGET_VERIFICATION_TURNS", "ARTEX_BUDGET_VERIFICATION_TURNS"]) {
+        if let Some(v) = env_any(&["HUNTR_BUDGET_VERIFICATION_TURNS", "ARTEX_BUDGET_VERIFICATION_TURNS"]) {
             if let Ok(n) = v.parse() {
                 cfg.budgets.verification_turns = n;
             }
         }
-        if let Some(v) = env_any(&["HAVEN_FUNCTIONAL_TESTING", "ARTEX_FUNCTIONAL_TESTING"]) {
+        if let Some(v) = env_any(&["HUNTR_FUNCTIONAL_TESTING", "ARTEX_FUNCTIONAL_TESTING"]) {
             cfg.functional_testing = matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on");
         }
 
@@ -300,7 +316,7 @@ impl AppConfig {
     }
 
     pub fn db_path(&self) -> PathBuf {
-        PathBuf::from(&self.data_dir).join("haven.db")
+        PathBuf::from(&self.data_dir).join("huntr.db")
     }
 
     pub fn traffic_blob_dir(&self) -> PathBuf {
@@ -316,7 +332,32 @@ impl AppConfig {
         fs::create_dir_all(&self.key_dir)?;
         fs::create_dir_all(self.traffic_blob_dir())?;
         fs::create_dir_all(self.evidence_blob_dir())?;
+        self.migrate_legacy_db();
         Ok(())
+    }
+
+    /// One-time migration for installs created before the HUNTR rename: copy a
+    /// pre-rename `haven.db` (and its WAL/SHM sidecars) to the new `huntr.db`
+    /// when the new file does not exist yet, so existing websites, scans and
+    /// findings load unchanged. The original `haven.db` is left in place as a
+    /// safety copy. Best-effort — a failure here never blocks startup.
+    fn migrate_legacy_db(&self) {
+        let dir = PathBuf::from(&self.data_dir);
+        let new_db = dir.join("huntr.db");
+        let old_db = dir.join("haven.db");
+        if new_db.exists() || !old_db.exists() {
+            return;
+        }
+        for (old, new) in [
+            ("haven.db", "huntr.db"),
+            ("haven.db-wal", "huntr.db-wal"),
+            ("haven.db-shm", "huntr.db-shm"),
+        ] {
+            let (o, n) = (dir.join(old), dir.join(new));
+            if o.exists() {
+                let _ = fs::copy(&o, &n);
+            }
+        }
     }
 }
 

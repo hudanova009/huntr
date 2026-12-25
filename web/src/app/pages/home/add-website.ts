@@ -1,7 +1,7 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, inject, output, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
-import { CredentialInput, HavenApi, WebsiteSummary } from '../../api/haven-api';
+import { CredentialInput, HuntrApi, WebsiteSummary } from '../../api/huntr-api';
 import { errorText } from '../../core/http-error.interceptor';
 import { LanguageService } from '../../core/language.service';
 import { AccountFields, filledAccounts } from '../../ui/account-fields';
@@ -45,7 +45,7 @@ export const lines = (text: string) => text.split('\n').map((l) => l.trim()).fil
   `,
 })
 export class AddWebsite {
-  private readonly api = inject(HavenApi);
+  private readonly api = inject(HuntrApi);
   protected readonly t = inject(LanguageService).t;
 
   readonly saved = output<WebsiteSummary>();

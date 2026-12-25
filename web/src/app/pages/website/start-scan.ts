@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input, linkedSignal, output, signal } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
-import { HavenApi, WebsiteSummary } from '../../api/haven-api';
+import { HuntrApi, WebsiteSummary } from '../../api/huntr-api';
 import { AppStatus } from '../../core/app-status.service';
 import { GOAL_TEMPLATES, ScanTypeId } from '../../core/goal-templates';
 import { errorText } from '../../core/http-error.interceptor';
@@ -100,7 +100,7 @@ import { Icon } from '../../ui/icon';
   `,
 })
 export class StartScan {
-  private readonly api = inject(HavenApi);
+  private readonly api = inject(HuntrApi);
   protected readonly store = inject(WebsiteStore);
   private readonly router = inject(Router);
   private readonly status = inject(AppStatus);

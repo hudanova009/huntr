@@ -2,14 +2,14 @@ import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { of } from 'rxjs';
 import { App } from './app';
-import { HavenApi } from './api/haven-api';
+import { HuntrApi } from './api/huntr-api';
 import { ToastService } from './core/toast.service';
 
 describe('App', () => {
   it('loads the language and shows notifications on every page', async () => {
     localStorage.clear();
     TestBed.configureTestingModule({
-      providers: [provideRouter([]), { provide: HavenApi, useValue: { getLanguage: () => of({ language: 'en' }) } }],
+      providers: [provideRouter([]), { provide: HuntrApi, useValue: { getLanguage: () => of({ language: 'en' }) } }],
     });
     const fixture = TestBed.createComponent(App);
     TestBed.inject(ToastService).error('Gagal menyimpan');

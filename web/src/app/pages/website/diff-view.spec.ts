@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing';
-import { DiffLine } from '../../api/haven-api';
+import { DiffLine } from '../../api/huntr-api';
 import { patch, press, textOf } from '../../testing';
 import { DiffView } from './diff-view';
 

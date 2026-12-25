@@ -1,4 +1,4 @@
-import { DiffLine } from '../api/haven-api';
+import { DiffLine } from '../api/huntr-api';
 
 export interface DiffPair {
   left: DiffLine | null;

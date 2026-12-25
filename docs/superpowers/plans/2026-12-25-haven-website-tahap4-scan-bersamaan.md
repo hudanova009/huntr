@@ -1,4 +1,4 @@
-# HAVEN Tahap 4: Scan Aktif dan Dua Scan Bersamaan — Implementation Plan
+# HUNTR Tahap 4: Scan Aktif dan Dua Scan Bersamaan — Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
@@ -8,13 +8,13 @@
 
 **Tech Stack:** Rust/Tokio/Axum 0.8, SQLite (rusqlite), Angular 22.3 (signals), vitest + jsdom, Playwright sidecar.
 
-**Spec:** `docs/superpowers/specs/2026-12-25-haven-website-first-design.md` (bagian 7 "Scan aktif", 8 "Multi-scan", dan 10)
+**Spec:** `docs/superpowers/specs/2026-12-25-huntr-website-first-design.md` (bagian 7 "Scan aktif", 8 "Multi-scan", dan 10)
 
 ## Global Constraints
 
 - Branch `aptiscan`; tidak ada commit ke `main`.
 - Scan disebut aktif selama mencari celah atau memverifikasi. Scan yang dijeda dan antrean perbaikan setelah scan selesai tidak dihitung aktif.
-- Satu website hanya boleh punya satu scan aktif. Batas awal seluruh HAVEN: **2** scan aktif, bisa diubah di Pengaturan antara 1 dan 4.
+- Satu website hanya boleh punya satu scan aktif. Batas awal seluruh HUNTR: **2** scan aktif, bisa diubah di Pengaturan antara 1 dan 4.
 - Scan di atas batas ditolak dengan pesan yang menyebut scan yang sedang berjalan; tidak ada scan yang dijeda atau dihentikan diam-diam.
 - Kode pengguna hanya berubah setelah klik **Konfirmasi & Terapkan** atau **Batalkan perbaikan**.
 - Kunci LLM hanya diisi pemilik di Pengaturan. Tes memakai layanan AI tiruan di `127.0.0.1` tanpa kunci.
@@ -24,17 +24,17 @@
 
 ## Review Focus
 
-1. HAVEN dinyalakan ulang saat dua scan berjalan: keduanya dilanjutkan; bila batasnya sudah diturunkan, yang terbaru dilanjutkan dan sisanya dijeda, bukan hilang. → Task 1
+1. HUNTR dinyalakan ulang saat dua scan berjalan: keduanya dilanjutkan; bila batasnya sudah diturunkan, yang terbaru dilanjutkan dan sisanya dijeda, bukan hilang. → Task 1
 2. Dua klik "Mulai scan" pada saat yang sama ketika tersisa satu tempat: hanya satu yang berjalan, yang lain mendapat pesan dan tidak meninggalkan scan kosong di riwayat. → Task 1
 3. Kuota AI habis saat dua scan berjalan: keduanya menunggu lalu lanjut; tidak ada yang berakhir "tidak ada lagi yang bisa diuji" karena AI menolak. → Task 2
 4. Berpindah website lewat dropdown saat halaman sebelumnya masih memuat: jawaban yang terlambat tidak menimpa isi scan yang baru dibuka. → Task 3
-5. HAVEN tidak bisa dihubungi: dropdown tidak menampilkan "0 scan aktif" seolah-olah semuanya selesai. → Task 3
+5. HUNTR tidak bisa dihubungi: dropdown tidak menampilkan "0 scan aktif" seolah-olah semuanya selesai. → Task 3
 6. Scan yang dijeda diselesaikan saat tempatnya penuh: verifikasinya ikut memakai tempat, jadi ditolak dengan pesan yang sama, dan scannya tetap dijeda (bukan setengah selesai). → Task 1
 
 ## Bekal dari tahap 3
 
 - Satu website sudah hanya punya satu scan aktif (`Engine::refuse_other_scan`), termasuk saat menyelesaikan scan yang dijeda.
-- Setelah HAVEN menyala ulang, per website hanya scan terbaru yang dilanjutkan (`resume_running_tasks`).
+- Setelah HUNTR menyala ulang, per website hanya scan terbaru yang dilanjutkan (`resume_running_tasks`).
 - Setiap scan yang dikirim server sudah membawa jumlah perbaikannya (`fixes`) dan sebab berakhirnya (`end_reason`).
 - Tombol "Lanjutkan", "Scan ulang", dan "Selesaikan scan" sudah nonaktif dengan keterangan bila website yang sama sedang discan (`store.busy()`).
 
@@ -79,7 +79,7 @@ async fn lowering_the_limit_stops_nothing()     // 2 berjalan, set 1 → keduany
 ```
 
 - [ ] **Step 2: Jalankan** `cargo test limit scan` — Expected: gagal kompilasi, `scan_limit` tidak ada.
-- [ ] **Step 3: Implementasi.** Pemeriksaan jumlah berada di `start_task` dan `finish_scan`, di bawah kunci `running` yang sudah ada. Yang dihitung: gabungan `active_scans()` dan scan yang masih ada di peta `running`, tanpa scan itu sendiri. `resume_running_tasks` mengurutkan dari yang terbaru, melanjutkan sampai batas, dan menjeda sisanya dengan `pause_running_task`. `create_scan` menghapus lagi scan yang baru dibuat bila `start_task` menolaknya. Scan yang sedang memverifikasi saat HAVEN mati selalu dilanjutkan dan ikut dihitung. Pesan: `tr!("Sudah ada {} scan berjalan: {}. Tunggu, jeda, atau selesaikan salah satunya, atau ubah batasnya di Pengaturan.", "{} scans are already running: {}. Wait for one, pause or finish it, or change the limit in Settings.", …)` dengan daftar `SP-Lapor (Scan #7)`.
+- [ ] **Step 3: Implementasi.** Pemeriksaan jumlah berada di `start_task` dan `finish_scan`, di bawah kunci `running` yang sudah ada. Yang dihitung: gabungan `active_scans()` dan scan yang masih ada di peta `running`, tanpa scan itu sendiri. `resume_running_tasks` mengurutkan dari yang terbaru, melanjutkan sampai batas, dan menjeda sisanya dengan `pause_running_task`. `create_scan` menghapus lagi scan yang baru dibuat bila `start_task` menolaknya. Scan yang sedang memverifikasi saat HUNTR mati selalu dilanjutkan dan ikut dihitung. Pesan: `tr!("Sudah ada {} scan berjalan: {}. Tunggu, jeda, atau selesaikan salah satunya, atau ubah batasnya di Pengaturan.", "{} scans are already running: {}. Wait for one, pause or finish it, or change the limit in Settings.", …)` dengan daftar `SP-Lapor (Scan #7)`.
 - [ ] **Step 4: Jalankan** `cargo test` — Expected: semua lulus.
 - [ ] **Step 5: Commit** — `feat(scans): a limit for scans that run at the same time`
 
@@ -106,10 +106,10 @@ async fn stopping_one_scan_leaves_the_other()  // jeda, selesaikan, dan hapus sc
 
 ### Task 3: Dropdown "Scan aktif"
 
-**Files:** Create `web/src/app/core/active-scans.ts`, `web/src/app/core/active-scans.spec.ts`, `web/src/app/ui/active-scans-menu.ts`, `web/src/app/ui/active-scans-menu.spec.ts`. Modify `web/src/app/ui/topbar.ts`, `web/src/app/api/haven-api.ts`, `web/src/app/core/website-store.ts` dan halaman yang memulai, menjeda, atau menyelesaikan scan, `i18n/{id,en}.ts`.
+**Files:** Create `web/src/app/core/active-scans.ts`, `web/src/app/core/active-scans.spec.ts`, `web/src/app/ui/active-scans-menu.ts`, `web/src/app/ui/active-scans-menu.spec.ts`. Modify `web/src/app/ui/topbar.ts`, `web/src/app/api/huntr-api.ts`, `web/src/app/core/website-store.ts` dan halaman yang memulai, menjeda, atau menyelesaikan scan, `i18n/{id,en}.ts`.
 
 **Interfaces — Consumes:** `GET /api/active-scans` dari Task 2. **Produces:**
-- `ActiveScans` (root): `scans: Signal<ActiveScan[]>`, `limit: Signal<number>`, `known: Signal<boolean>` (false sebelum jawaban pertama dan selama HAVEN tidak bisa dihubungi), `full: Signal<boolean>`, `refresh(): void`. Bertanya setiap 5 detik selama ada isi, setiap 30 detik bila kosong, dan tidak bertanya saat tab tersembunyi; semua permintaannya `QUIET`.
+- `ActiveScans` (root): `scans: Signal<ActiveScan[]>`, `limit: Signal<number>`, `known: Signal<boolean>` (false sebelum jawaban pertama dan selama HUNTR tidak bisa dihubungi), `full: Signal<boolean>`, `refresh(): void`. Bertanya setiap 5 detik selama ada isi, setiap 30 detik bila kosong, dan tidak bertanya saat tab tersembunyi; semua permintaannya `QUIET`.
 
 Isi dropdown: tombol `Scan aktif: 2` (hanya angka dengan ikon di lebar ≤ 700 px); setiap baris berisi nama website, tahap (`progress.phase`), persentase dengan bilah tipis, dan "Menunggu persetujuan Anda" bila ada. Scan selesai yang masih menyiapkan perbaikan: "Menyiapkan perbaikan 2 dari 5", tanpa ikut dihitung di angka tombol. Kosong: "Tidak ada scan yang berjalan."
 
@@ -122,7 +122,7 @@ Isi dropdown: tombol `Scan aktif: 2` (hanya angka dengan ikon di lebar ≤ 700 p
 //   dua aktif + satu menyiapkan perbaikan → tombol "Scan aktif: 2", tiga baris, "Menyiapkan perbaikan 2 dari 5"
 //   memilih baris dari /website/1/scan/3/temuan → /website/2/scan/7/temuan
 //   memilih baris dari Beranda, Pengaturan, atau Riwayat → halaman utama scan itu (landingPage)
-//   HAVEN tidak bisa dihubungi → tombol "Scan aktif: –", bukan 0
+//   HUNTR tidak bisa dihubungi → tombol "Scan aktif: –", bukan 0
 //   bahasa Inggris → "Active scans: 2"; tombol bisa dibuka dan ditutup dengan papan ketik
 // website-shell.spec: pindah dari website 1 ke 2 sebelum jawaban website 1 datang → isi website 2 tidak tertimpa
 ```
@@ -134,7 +134,7 @@ Isi dropdown: tombol `Scan aktif: 2` (hanya angka dengan ikon di lebar ≤ 700 p
 
 ### Task 4: Batas di Pengaturan dan pesan saat penuh
 
-**Files:** Modify `web/src/app/pages/settings/speed.ts`, `web/src/app/pages/website/start-scan.ts` (tes baru `start-scan.spec.ts`), `progress.{ts,html}`, `history.ts`, `overview.ts`, `web/src/app/api/haven-api.ts`, `i18n/{id,en}.ts`, spec masing-masing.
+**Files:** Modify `web/src/app/pages/settings/speed.ts`, `web/src/app/pages/website/start-scan.ts` (tes baru `start-scan.spec.ts`), `progress.{ts,html}`, `history.ts`, `overview.ts`, `web/src/app/api/huntr-api.ts`, `i18n/{id,en}.ts`, spec masing-masing.
 
 **Interfaces — Consumes:** `ActiveScans.full`, `GET/PUT /api/scan-limit`.
 
@@ -157,11 +157,11 @@ Isi dropdown: tombol `Scan aktif: 2` (hanya angka dengan ikon di lebar ≤ 700 p
   - Dua scan berjalan bersamaan; dropdown menunjukkan keduanya di Beranda, Pengaturan, dan halaman website.
   - Scan ketiga ditolak dengan pesan; setelah satu dijeda, bisa dimulai.
   - Pindah lewat dropdown di setiap halaman scan → menu yang sama, isi scan yang lain.
-  - HAVEN dimatikan saat dua scan berjalan → keduanya lanjut setelah menyala.
+  - HUNTR dimatikan saat dua scan berjalan → keduanya lanjut setelah menyala.
   - Temuan, lalu lintas, dan browser kedua scan tidak bercampur.
   - Halaman yang berubah diperiksa dalam dua bahasa, dua tema, lebar 1280 dan 375, tanpa error konsol.
 - [ ] **Step 2: Perbarui README** (dua bahasa) dan screenshot yang menampilkan navbar. Commit — `docs: two scans at the same time`
-- [ ] **Step 3: Pasang di HAVEN asli** setelah review: tidak ada scan aktif, hentikan, build, jalankan. Harapan: website, scan, dan temuan lama utuh.
+- [ ] **Step 3: Pasang di HUNTR asli** setelah review: tidak ada scan aktif, hentikan, build, jalankan. Harapan: website, scan, dan temuan lama utuh.
 
 ## Setelah semua task
 

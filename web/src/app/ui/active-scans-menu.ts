@@ -1,12 +1,12 @@
 import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
 import { Router } from '@angular/router';
-import { ActiveScan } from '../api/haven-api';
+import { ActiveScan } from '../api/huntr-api';
 import { ActiveScans } from '../core/active-scans';
 import { LanguageService } from '../core/language.service';
 import { scanLink } from '../core/scan-status';
 import { Menu } from './menu';
 
-/** What HAVEN works on now; choosing a row shows that scan. */
+/** What HUNTR works on now; choosing a row shows that scan. */
 @Component({
   selector: 'app-active-scans-menu',
   imports: [Menu],

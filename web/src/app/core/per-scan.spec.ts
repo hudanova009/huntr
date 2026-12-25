@@ -2,7 +2,7 @@ import { Injector, runInInjectionContext, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { Subject } from 'rxjs';
 import { scan } from '../testing';
-import { TaskRecord } from '../api/haven-api';
+import { TaskRecord } from '../api/huntr-api';
 import { PerScan, perScan } from './per-scan';
 import { WebsiteStore } from './website-store';
 

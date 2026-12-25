@@ -1,4 +1,4 @@
-# Rancangan: HAVEN — Output Bahasa Indonesia, Remediasi Standalone, Bug Fungsional & Peta-Uji Otomatis
+# Rancangan: HUNTR — Output Bahasa Indonesia, Remediasi Standalone, Bug Fungsional & Peta-Uji Otomatis
 
 **Tanggal:** 2026-12-25
 **Status:** Rancangan (menunggu persetujuan sebelum perencanaan & implementasi)
@@ -9,7 +9,7 @@
 
 ## 1. Maksud & alasan (why)
 
-HAVEN sudah bisa memindai target web, menemukan kerentanan, memverifikasi lewat
+HUNTR sudah bisa memindai target web, menemukan kerentanan, memverifikasi lewat
 browser ber-login, dan **membuat patch kode red/green via SSH**. Namun dari uji
 nyata atas target contoh (SP-Lapor) muncul 4 kebutuhan dari pemilik:
 
@@ -19,11 +19,11 @@ nyata atas target contoh (SP-Lapor) muncul 4 kebutuhan dari pemilik:
    Diinginkan: temuan **menjelaskan** (di mana, dampak, perbaikan), dan patch
    bisa diterapkan **ke folder kode lokal** (standalone) maupun SSH, dengan diff
    merah/hijau yang **tetap sebatas rencana sampai programmer meng-approve**.
-4. **Pengujian otomatis ala Claude Code** — HAVEN **menyusun sendiri** peta uji
+4. **Pengujian otomatis ala Claude Code** — HUNTR **menyusun sendiri** peta uji
    blackbox (keamanan **dan** fungsionalitas), lalu **menjalankannya sendiri**
    di browser memakai kredensial yang sudah dimasukkan.
 
-Tujuan akhirnya: HAVEN berguna bukan cuma untuk pentester, tapi juga untuk
+Tujuan akhirnya: HUNTR berguna bukan cuma untuk pentester, tapi juga untuk
 **programmer standalone** yang baru selesai membuat program — membuka folder
 proyeknya, dibedah, diuji sendiri, dan diberi usulan perbaikan siap-approve.
 
@@ -46,7 +46,7 @@ proyeknya, dibedah, diuji sendiri, dan diberi usulan perbaikan siap-approve.
   "terbukti" oleh satu temuan, ia `prove_goal` dan pindah, bukan mengenumerasi
   semua instance; (b) **rate-limit free-tier** memotong ronde; (c) scan **mandek
   sebelum** tahap terautentikasi yang justru menangkap IDOR/mass-assign/SSTI-bio.
-- **Daemon lokal** (`haven.exe`) punya akses disk penuh → remediasi folder lokal
+- **Daemon lokal** (`huntr.exe`) punya akses disk penuh → remediasi folder lokal
   **tak butuh desktop app**; UI web cukup diberi input/pemilih path yang dilayani
   daemon.
 
@@ -57,7 +57,7 @@ proyeknya, dibedah, diuji sendiri, dan diberi usulan perbaikan siap-approve.
 - Kartu temuan menjelaskan dulu (lokasi, dampak, perbaikan); "Confirm" sekunder.
 - Remediasi bisa mentarget **folder lokal** (standalone) selain SSH.
 - Jenis temuan baru **"Bug Fungsional"** dengan diff merah/hijau approve-gated.
-- HAVEN menyusun & menjalankan **peta uji otomatis** (keamanan + fungsional)
+- HUNTR menyusun & menjalankan **peta uji otomatis** (keamanan + fungsional)
   per-role memakai kredensial yang ada.
 
 **Non-tujuan (untuk sekarang)**
@@ -67,7 +67,7 @@ proyeknya, dibedah, diuji sendiri, dan diberi usulan perbaikan siap-approve.
 
 **Anti-tujuan (tanda kegagalan walau "jalan")**
 - Patch diterapkan ke kode tanpa klik approve.
-- HAVEN keluar scope / menyentuh folder di luar root yang dipilih.
+- HUNTR keluar scope / menyentuh folder di luar root yang dipilih.
 - Temuan "dikonfirmasi" tanpa penjelasan yang bisa dipahami programmer awam.
 
 ## 4. Batasan (constraints)
@@ -118,13 +118,13 @@ header) dibiarkan. `vuln_class` tetap kanonik (OWASP). *Tanpa* perubahan skema D
 - UI: tab/filter memisah **Kerentanan** vs **Bug Fungsional**; pola kartu sama.
 
 ### Fase 4 — Penyusun + pelari peta-uji otomatis (besar)
-- Agen/tahap baru: dari target + kredensial + aset ter-discover, HAVEN **menyusun
+- Agen/tahap baru: dari target + kredensial + aset ter-discover, HUNTR **menyusun
   peta uji**: (a) alur **fungsional** per-role dengan perilaku diharapkan yang ia
   simpulkan sendiri; (b) kasus **keamanan** 11 modul di bawah tiap identitas login.
 - **Menjalankan sendiri** via browser + HTTP, mencatat lulus/gagal + bukti,
   memunculkan temuan **Kerentanan** dan **Bug Fungsional**.
 - Mengangkat coverage (poin 1) karena enumerasi di bawah autentikasi; menjawab
-  "HAVEN menguji sendiri" (poin 4). **Rancangan rinci dibuat saat fase ini tiba.**
+  "HUNTR menguji sendiri" (poin 4). **Rancangan rinci dibuat saat fase ini tiba.**
 
 ## 6. Yang diserahkan ke pembangun (keputusan kecil)
 - Pelabelan ulang status temuan (Fase 1B) — kata persisnya.

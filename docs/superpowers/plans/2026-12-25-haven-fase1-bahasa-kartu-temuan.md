@@ -2,13 +2,13 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Membuat output agen HAVEN berbahasa Indonesia teknis dan merombak kartu temuan agar menjelaskan (penjelasan, dampak, bukti, perbaikan) dengan kontrol status yang didemosikan.
+**Goal:** Membuat output agen HUNTR berbahasa Indonesia teknis dan merombak kartu temuan agar menjelaskan (penjelasan, dampak, bukti, perbaikan) dengan kontrol status yang didemosikan.
 
 **Architecture:** Dua perubahan independen. (1) Backend Rust: satu direktif bahasa dipasang ke prompt agen lewat helper `localized()` di titik pemanggilan LLM. (2) Frontend Angular: template kartu temuan disusun ulang menjadi penjelasan-dulu, tombol status (Confirm/Fixed/False Positive) dipindah ke area sekunder. Tanpa perubahan skema DB.
 
 **Tech Stack:** Rust (cargo test, bin crate), Angular 22 standalone + `@angular/build:unit-test` (vitest), TestBed.
 
-**Spec:** `docs/superpowers/specs/2026-12-25-haven-autotest-remediation-design.md` (Fase 1)
+**Spec:** `docs/superpowers/specs/2026-12-25-huntr-autotest-remediation-design.md` (Fase 1)
 
 ## Global Constraints
 
@@ -127,7 +127,7 @@ Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>"
 
 - [ ] **Step 1: Tulis tes komponen yang gagal** di `web/src/app/pages/findings/findings.spec.ts`:
 
-Sediakan stub `HavenApi` yang mengembalikan satu temuan via `of(...)` untuk `listFindings`, dan `of({...})`/`of({patches:[]})`/dsb. untuk `listFindingPatches`, `searchTraffic`, `listPendingApprovals`, `listInterceptRules`. Provide `{ provide: HavenApi, useValue: stub }`, `provideRouter([])`, `provideHttpClient()`.
+Sediakan stub `HuntrApi` yang mengembalikan satu temuan via `of(...)` untuk `listFindings`, dan `of({...})`/`of({patches:[]})`/dsb. untuk `listFindingPatches`, `searchTraffic`, `listPendingApprovals`, `listInterceptRules`. Provide `{ provide: HuntrApi, useValue: stub }`, `provideRouter([])`, `provideHttpClient()`.
 
 ```ts
 it('menampilkan seksi penjelasan temuan dengan label jelas', async () => {

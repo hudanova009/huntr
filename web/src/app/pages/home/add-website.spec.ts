@@ -2,14 +2,14 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { Observable, Subject, of, throwError } from 'rxjs';
-import { HavenApi } from '../../api/haven-api';
+import { HuntrApi } from '../../api/huntr-api';
 import { AddWebsite } from './add-website';
 
 describe('AddWebsite', () => {
   function render(answer: Observable<unknown> = of({ website: { id: 5 } })) {
     const createWebsite = vi.fn((_: object) => answer);
     TestBed.configureTestingModule({
-      providers: [provideRouter([]), { provide: HavenApi, useValue: { createWebsite } }],
+      providers: [provideRouter([]), { provide: HuntrApi, useValue: { createWebsite } }],
     });
     const fixture = TestBed.createComponent(AddWebsite);
     const saved = vi.fn();

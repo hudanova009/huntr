@@ -22,7 +22,7 @@ const DECIDE_STEPS: usize = 4;
 const SHOWN_FIXES: usize = 12;
 const SHOWN_FIX_CHARS: usize = 400;
 
-pub(super) const REMEDIATION_PROMPT: &str = r#"You are HAVEN's Senior Security Code Remediation Engineer.
+pub(super) const REMEDIATION_PROMPT: &str = r#"You are HUNTR's Senior Security Code Remediation Engineer.
 A confirmed vulnerability or functional bug was found in the target application. You have READ-ONLY access to its source code (a local folder or a server over SSH). All paths are relative to the code root.
 
 Your mission:
@@ -40,7 +40,7 @@ When the task lists fixes that already exist and one of them, exactly as it is, 
 
 Never invent files or line content you did not read with `remote_read_file`. Do not answer with prose; always act through the tools."#;
 
-/// Where HAVEN reads and patches code for a finding: a remote dev server over
+/// Where HUNTR reads and patches code for a finding: a remote dev server over
 /// SSH, or a local project folder. Local is preferred when both are set.
 pub enum CodeSource {
     Ssh(SshTargetRecord),
@@ -110,7 +110,7 @@ impl CodeSource {
             CodeSource::Ssh(s) => s.auto_git_branch,
             CodeSource::Local(l) => l.auto_git_branch,
         };
-        let branch = format!("haven-fix/scan-{}", scan_id);
+        let branch = format!("huntr-fix/scan-{}", scan_id);
         self.write_block(rel, search, replace, wanted.then_some(branch.as_str())).await
     }
 
@@ -730,7 +730,7 @@ mod tests {
         let p2 = f.propose("c = 3", "c = 30").await;
         let applied = apply_patch(&f.db, &lock, p1.id).await.unwrap();
         assert_eq!(applied.status, "applied");
-        assert_eq!(applied.backup_path, "server.js.haven.bak");
+        assert_eq!(applied.backup_path, "server.js.huntr.bak");
         apply_patch(&f.db, &lock, p2.id).await.unwrap();
         assert_eq!(f.text(), "a = 10\nb = 2\nc = 30\n");
 
@@ -1074,7 +1074,7 @@ mod tests {
         let lock = tokio::sync::Mutex::new(());
         let p = f.propose("a = 1", "a = 2").await;
         apply_patch(&f.db, &lock, p.id).await.unwrap();
-        let branch = format!("haven-fix/scan-{}", f.scan);
+        let branch = format!("huntr-fix/scan-{}", f.scan);
         assert_eq!(git(&["rev-parse", "--abbrev-ref", "HEAD"]), branch);
         git(&["commit", "-qam", "perbaikan"]);
         git(&["checkout", "-q", "utama"]);

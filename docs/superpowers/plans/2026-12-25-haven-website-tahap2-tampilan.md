@@ -1,4 +1,4 @@
-# HAVEN Tahap 2: Tampilan Berbasis Website — Implementation Plan
+# HUNTR Tahap 2: Tampilan Berbasis Website — Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
@@ -8,7 +8,7 @@
 
 **Tech Stack:** Angular 22.3 (standalone, signals, tanpa pustaka UI tambahan), vitest + jsdom, Rust/Axum 0.8, Playwright sidecar.
 
-**Spec:** `docs/superpowers/specs/2026-12-25-haven-website-first-design.md` (bagian 4, 8, dan 13, tanpa dropdown "Scan aktif"; urutan di bagian 10)
+**Spec:** `docs/superpowers/specs/2026-12-25-huntr-website-first-design.md` (bagian 4, 8, dan 13, tanpa dropdown "Scan aktif"; urutan di bagian 10)
 
 ## Global Constraints
 
@@ -30,7 +30,7 @@
 1. Pindah scan saat jawaban scan lama belum datang: data lama tidak pernah muncul di scan baru. → Task 7
 2. Alamat berisi scan milik website lain atau yang sudah dihapus (`/website/1/scan/3`): pesan jelas, bukan data website lain. → Task 7
 3. Website mati saat ditambahkan, atau alamatnya diganti saat gambar sedang diambil: website tetap tersimpan, dan gambar alamat lama tidak dipakai. → Task 3
-4. HAVEN mati atau dinyalakan ulang saat scan dipantau: data terakhir tetap tampil dengan keterangan terputus, lalu pulih sendiri. → Task 7
+4. HUNTR mati atau dinyalakan ulang saat scan dipantau: data terakhir tetap tampil dengan keterangan terputus, lalu pulih sendiri. → Task 7
 5. Tombol Simpan atau Mulai Scan ditekan dua kali: hanya satu website atau satu scan yang dibuat. → Task 6, Task 7
 6. Bahasa diganti saat scan berjalan atau panduan uji sudah diubah pengguna: teks AI berikutnya memakai bahasa baru, dan panduan yang diubah pengguna tidak tertimpa. → Task 2
 
@@ -153,8 +153,8 @@ Semua jalur tampilan relatif terhadap `web/src/app/`.
 | `ERR_CONNECTION_`, `ERR_ADDRESS_UNREACHABLE` | Website tidak bisa dihubungi. Pastikan alamatnya benar dan aplikasinya menyala. |
 | `ERR_NAME_NOT_RESOLVED` | Nama domain tidak ditemukan. Periksa penulisan alamatnya. |
 | `Timeout` | Website terlalu lama menjawab. |
-| `not installed` | Browser HAVEN belum terpasang. Jalankan npm install di folder browser-agent. |
-| `unknown route` | Browser HAVEN masih versi lama. Tutup HAVEN dan browser-agent, lalu jalankan lagi. |
+| `not installed` | Browser HUNTR belum terpasang. Jalankan npm install di folder browser-agent. |
+| `unknown route` | Browser HUNTR masih versi lama. Tutup HUNTR dan browser-agent, lalu jalankan lagi. |
 | lainnya | Gambar tidak bisa diambil: *baris pertama, paling banyak 160 karakter* |
 
 - [ ] **Step 1: Amankan tes yang ada.** `app()` di `src/server/websites.rs` memakai `BrowserClient::new(port tertutup, folder kosong)`, sehingga tes tidak pernah membuka Chrome atau menghubungi `a.id`.
@@ -173,14 +173,14 @@ Semua jalur tampilan relatif terhadap `web/src/app/`.
 - [ ] **Step 3: Pastikan gagal** — `cargo test screenshots` → gagal karena rute belum ada (404).
 - [ ] **Step 4: Implementasikan.**
 - [ ] **Step 5: Pastikan lulus** — `cargo test` → semua lulus.
-- [ ] **Step 6: Coba sidecar sungguhan** pada SP-Lapor: jalankan `node server.mjs` dengan `HAVEN_BROWSER_PORT=8799` di `browser-agent/`, kirim `/capture` untuk `http://127.0.0.1:3030`, simpan PNG di scratchpad, lihat gambarnya, lalu hentikan prosesnya. Harapan: halaman SP-Lapor terlihat; `/state?task_id=default` tetap `active: false`.
+- [ ] **Step 6: Coba sidecar sungguhan** pada SP-Lapor: jalankan `node server.mjs` dengan `HUNTR_BROWSER_PORT=8799` di `browser-agent/`, kirim `/capture` untuk `http://127.0.0.1:3030`, simpan PNG di scratchpad, lihat gambarnya, lalu hentikan prosesnya. Harapan: halaman SP-Lapor terlihat; `/state?task_id=default` tetap `active: false`.
 - [ ] **Step 7: Commit** — `feat(website): screenshot taken when a website is added`
 
 ### Task 4: Komponen dasar tampilan
 
 **Files:**
 - Create: `ui/icon.ts`, `ui/menu.ts`, `ui/dialog.ts`, `ui/confirm.ts`, `ui/topbar.ts`, `core/theme.service.ts`, `core/labels.ts`, `core/scan-status.ts`, beserta `*.spec.ts`
-- Modify: `app.ts`, `app.html`, `app.css`, `app.spec.ts`, `app.routes.ts` (`pengaturan` → halaman Settings yang ada), `core/http-error.interceptor.ts`, `src/styles.css`, `api/haven-api.ts`
+- Modify: `app.ts`, `app.html`, `app.css`, `app.spec.ts`, `app.routes.ts` (`pengaturan` → halaman Settings yang ada), `core/http-error.interceptor.ts`, `src/styles.css`, `api/huntr-api.ts`
 
 **Interfaces — Produces:**
 - `i18n/id.ts` mengekspor `const id = {…}` dan `type Dict = typeof id`; `i18n/en.ts` mengekspor `const en: Dict`. Teks yang belum diterjemahkan gagal saat kompilasi. Teks dengan angka berupa fungsi.
@@ -224,11 +224,11 @@ Semua jalur tampilan relatif terhadap `web/src/app/`.
 
 **Files:**
 - Create: `pages/home/home.{ts,html,css}`, `pages/home/home.spec.ts`
-- Modify: `app.routes.ts` (`''` → `Home`), `api/haven-api.ts`
+- Modify: `app.routes.ts` (`''` → `Home`), `api/huntr-api.ts`
 
 **Interfaces:**
 - Consumes: `screenshot_*` (Task 3), komponen Task 4.
-- Produces: `HavenApi.screenshotUrl(site: WebsiteRecord): string` (`…/screenshot?v=<screenshot_at>`), `HavenApi.captureScreenshot(id: number)`. Tampilan disimpan di `localStorage.haven_tampilan_website`: `besar` (awal), `kecil`, `detail`.
+- Produces: `HuntrApi.screenshotUrl(site: WebsiteRecord): string` (`…/screenshot?v=<screenshot_at>`), `HuntrApi.captureScreenshot(id: number)`. Tampilan disimpan di `localStorage.haven_tampilan_website`: `besar` (awal), `kecil`, `detail`.
 
 Kartu: gambar, nama, alamat, lalu satu baris keadaan. Bila scan aktif: status, persentase, dan bilah. Bila selesai: "4 temuan terbuka" dan jumlah per tingkat. Bila belum pernah: "Belum pernah discan". Bila ada izin yang menunggu: "Menunggu persetujuan Anda". Tabel Detail: website dan alamat, scan terakhir, temuan per tingkat, sumber kode. Seluruh kartu bisa diklik, tetapi hanya judulnya yang berupa tautan, sehingga tombol di dalam kartu tetap berfungsi.
 
@@ -241,7 +241,7 @@ Kartu: gambar, nama, alamat, lalu satu baris keadaan. Bila scan aktif: status, p
 // screenshot_pending → 'Mengambil gambar…'; error → sebabnya dan 'Ambil ulang' memanggil captureScreenshot(id)
 //   tanpa gambar dan tanpa error → 'Ambil gambar'
 // pewaktu palsu: ada scan aktif atau gambar tertunda → listWebsites dipanggil lagi setelah 5 detik; selain itu tidak
-// muat pertama gagal → 'HAVEN tidak bisa dihubungi' dan 'Coba lagi'; pemuatan berkala gagal → kartu tetap ada
+// muat pertama gagal → 'HUNTR tidak bisa dihubungi' dan 'Coba lagi'; pemuatan berkala gagal → kartu tetap ada
 ```
 
 - [ ] **Step 2: Pastikan gagal** — `npx ng test --watch=false` → gagal karena `Home` belum ada.
@@ -253,7 +253,7 @@ Kartu: gambar, nama, alamat, lalu satu baris keadaan. Bila scan aktif: status, p
 
 **Files:**
 - Create: `pages/home/add-website.{ts,html}`, `ui/code-source-form.ts`, `ui/account-fields.ts`, beserta `*.spec.ts`
-- Modify: `pages/home/home.html`, `api/haven-api.ts`
+- Modify: `pages/home/home.html`, `api/huntr-api.ts`
 
 **Interfaces — Produces:**
 - `interface CodeSourceValue { kind: 'local' | 'ssh' | 'none'; local: LocalCodeInput; ssh: SshInput }`, `emptyCodeSource(): CodeSourceValue`, `codeSourcePayload(v: CodeSourceValue): { local_code?: LocalCodeInput; ssh?: SshInput }` (hanya jenis yang dipilih)
@@ -328,7 +328,7 @@ Perilaku:
 // store: '/website/1/scan/3' dengan scans [1] → scan() null; ScanView: 'Scan ini tidak ada di website ini'
 // store: website 404 atau alamat '/website/abc' → state 'tidak-ada'; pemuatan berkala gagal → offline true, website tetap; pulih → offline false
 // store: aktif → getWebsite dipanggil lagi setelah 4 detik; semua selesai → tidak lagi; destroy → tidak lagi
-// shell: 'Koneksi ke HAVEN terputus' tampil saat offline
+// shell: 'Koneksi ke HUNTR terputus' tampil saat offline
 // landing: selesai → '/website/1/scan/9/temuan'; berjalan → '…/progres'; tanpa scan → 'Belum ada hasil scan'
 // pemilih scan: di '/website/2/scan/3/browser' memilih #2 → '/website/2/scan/2/browser'
 // start-scan: klik dua kali → createWebsiteScan sekali, scan_type 'web-owasp'; tujuan diubah → 'custom'
@@ -368,7 +368,7 @@ Isi halaman (antrean perbaikan menyusul di tahap 3): persentase dan tahap; **Jed
 
 **Files:**
 - Create: `core/diff-pairs.ts`, `core/patch-jobs.ts`, `pages/website/{findings,finding-card,diff-view}.ts` (dengan `.html`/`.css` bila perlu), beserta `*.spec.ts`
-- Modify: `app.routes.ts`, `api/haven-api.ts` (`FindingRecord.verifications?`)
+- Modify: `app.routes.ts`, `api/huntr-api.ts` (`FindingRecord.verifications?`)
 
 **Interfaces — Produces:**
 - `toPairs(lines: DiffLine[]): { left: DiffLine | null; right: DiffLine | null }[]` (dipindah dari `findings.ts` lama)
@@ -415,9 +415,9 @@ Kartu: tingkat, nama, status; penjelasan, dampak, bukti (terlipat bila lebih dar
 
 **Files:**
 - Create: `pages/website/{browser,traffic,approvals}.{ts,html}`, beserta `*.spec.ts`
-- Modify: `app.routes.ts`, `api/haven-api.ts`
+- Modify: `app.routes.ts`, `api/huntr-api.ts`
 
-**Interfaces — Produces:** `HavenApi.searchTraffic(q: { task_id?: number; host?: string; q?: string })`, `HavenApi.listPendingApprovals(q: { task_id?: number; all?: boolean })`; pemanggil lama disesuaikan.
+**Interfaces — Produces:** `HuntrApi.searchTraffic(q: { task_id?: number; host?: string; q?: string })`, `HuntrApi.listPendingApprovals(q: { task_id?: number; all?: boolean })`; pemanggil lama disesuaikan.
 
 Fungsi dipindahkan dari `tasks.ts` (browser) dan `findings.ts` (lalu lintas, persetujuan) tanpa mengurangi kemampuan: buka alamat, klik/gulir/ketik di gambar, ambil alih, jendela Chrome asli; cari dan kirim ulang rekaman; izinkan dan tolak. Persetujuan memisahkan yang menunggu dari riwayatnya. Aturan persetujuan pindah ke Pengaturan (Task 12).
 
@@ -445,7 +445,7 @@ Fungsi dipindahkan dari `tasks.ts` (browser) dan `findings.ts` (lalu lintas, per
 
 **Interfaces — Consumes:** `CodeSourceForm`, `AccountFields` (Task 6), `ConfirmService` (Task 4), `applied_patches` (Task 1).
 
-- Riwayat: nomor, jenis, waktu, status, jumlah temuan; **Buka**, **Jeda**/**Lanjutkan**, **Hapus**. Bila `applied_patches > 0`, dialog hapus memuat: "Scan ini punya 2 perbaikan yang sudah diterapkan. Kode Anda tidak berubah, tetapi tombol Batalkan perbaikan ikut hilang. File .haven.bak tetap ada."
+- Riwayat: nomor, jenis, waktu, status, jumlah temuan; **Buka**, **Jeda**/**Lanjutkan**, **Hapus**. Bila `applied_patches > 0`, dialog hapus memuat: "Scan ini punya 2 perbaikan yang sudah diterapkan. Kode Anda tidak berubah, tetapi tombol Batalkan perbaikan ikut hilang. File .huntr.bak tetap ada."
 - Atur website: **Website** (nama, alamat, alamat tambahan, Ambil ulang gambar), **Sumber kode**, **Akun uji** (daftar, tambah, hapus, dan "Uji beda hak akses"), **Hapus website** (menyebut jumlah scan yang ikut terhapus dan bahwa file proyek tidak disentuh).
 - Menyimpan sumber kode: Folder lokal → simpan folder, SSH tersimpan dibiarkan. SSH → simpan SSH, *lalu* hapus folder lokal, karena folder lokal selalu diutamakan. Nanti saja → hapus keduanya setelah konfirmasi.
 - "Uji beda hak akses" memakai scan yang sedang dipilih; tanpa scan tampil "Jalankan scan sekali dulu." Keterangannya menyebut bahwa hanya akun dengan header atau cookie login yang ikut diuji. Baris tamu dikenali tanpa membedakan huruf besar, karena server mengirim `Guest (Unauthenticated)` dan tampilan lama tidak pernah menandainya.
@@ -453,7 +453,7 @@ Fungsi dipindahkan dari `tasks.ts` (browser) dan `findings.ts` (lalu lintas, per
 - [ ] **Step 1: Tulis tes yang gagal**
 
 ```ts
-// hapus scan dengan applied_patches 2 → pesan memuat '2 perbaikan'; 0 → tidak memuat '.haven.bak'
+// hapus scan dengan applied_patches 2 → pesan memuat '2 perbaikan'; 0 → tidak memuat '.huntr.bak'
 // batal di dialog → deleteTask tidak dipanggil
 // hapus scan yang sedang dipilih → scan terbaru lain terpilih; scan terakhir → Landing 'Belum ada hasil scan'
 // SSH: saveWebsiteSsh gagal → deleteWebsiteLocalCode tidak dipanggil
@@ -471,15 +471,15 @@ Fungsi dipindahkan dari `tasks.ts` (browser) dan `findings.ts` (lalu lintas, per
 ### Task 12: Pengaturan, pembersihan, dan uji nyata
 
 **Files:**
-- Modify: `pages/settings/settings.{ts,html}`, `app.routes.ts`, `api/haven-api.ts`, `src/index.html`, `src/styles.css`, `README.md`, `screenshots/*`
+- Modify: `pages/settings/settings.{ts,html}`, `app.routes.ts`, `api/huntr-api.ts`, `src/index.html`, `src/styles.css`, `README.md`, `screenshots/*`
 - Create: `pages/settings/approval-rules.{ts,html}`, beserta spec
 - Delete: `pages/{dashboard,tasks,findings,approvals,traffic,wire-lab}/`
 
 - Rute `/pengaturan` dengan `?tab=ai|bahasa|kecepatan|aturan|panduan|lab`; awal `ai`. Breadcrumb `Beranda › Pengaturan`.
 - Tab **Bahasa / Language** (nama tab sama di kedua bahasa agar mudah ditemukan): pilihan Bahasa Indonesia dan English, dengan keterangan bahwa pilihan ini berlaku untuk tampilan, pesan, laporan, dan teks AI berikutnya, sedangkan temuan yang sudah ada tetap dalam bahasa saat dibuat.
 - Alamat lama dialihkan: `tasks`, `findings`, `traffic`, `approvals` → `/`; `settings` → `/pengaturan`; `wire-lab` → `/pengaturan?tab=lab`.
-- Metode `HavenApi` per scan yang tidak dipakai lagi dihapus (`createTask`, `updateTask`, `updateTaskFlags`, SSH, folder, akun, dan sumber kode per scan).
-- `index.html`: `lang="id"`, judul awal "HAVEN — Uji Keamanan Website".
+- Metode `HuntrApi` per scan yang tidak dipakai lagi dihapus (`createTask`, `updateTask`, `updateTaskFlags`, SSH, folder, akun, dan sumber kode per scan).
+- `index.html`: `lang="id"`, judul awal "HUNTR — Uji Keamanan Website".
 
 - [ ] **Step 1: Tulis tes yang gagal**
 
@@ -493,17 +493,17 @@ Fungsi dipindahkan dari `tasks.ts` (browser) dan `findings.ts` (lalu lintas, per
 - [ ] **Step 3: Implementasikan dan hapus halaman lama.**
 - [ ] **Step 4: Pastikan lulus** — `npx ng test --watch=false`, `npm run build`, `cargo test` → lulus. Pencarian emoji di `web/src` (`[\x{1F300}-\x{1FAFF}\x{2600}-\x{27BF}]`) → tidak ada hasil.
 - [ ] **Step 5: Commit** — `feat(ui): settings page and removal of the old screens`
-- [ ] **Step 6: Coba pada salinan** (salin database, kunci, dan `sample/` seperti tahap 1; `HAVEN_ADDR=127.0.0.1:8797`, `HAVEN_PROXY_ADDR=127.0.0.1:8798` setelah memastikan port itu kosong). Buka di browser dan bandingkan dengan harapan:
+- [ ] **Step 6: Coba pada salinan** (salin database, kunci, dan `sample/` seperti tahap 1; `HUNTR_ADDR=127.0.0.1:8797`, `HUNTR_PROXY_ADDR=127.0.0.1:8798` setelah memastikan port itu kosong). Buka di browser dan bandingkan dengan harapan:
   - Beranda: dua website; `:3000` menampilkan 4 temuan terbuka. Tambah SP-Lapor `http://127.0.0.1:3030` dengan folder salinan → gambarnya muncul tanpa memuat ulang halaman.
   - Website itu belum punya scan → halaman kosong. Mulai Scan → pindah ke Progres dan aktivitas bertambah. Bila kuota LLM habis, cukup sampai scan tercatat dan sebabnya terlihat.
   - Temuan scan #3: masukkan satu patch `proposed` ke salinan database, Konfirmasi → berkas salinan berubah; Batalkan → kembali sama persis.
   - `/website/1/scan/3/temuan` → "Scan ini tidak ada di website ini". Muat ulang halaman di alamat dalam → tetap terbuka.
-  - Hentikan server salinan saat halaman terbuka → "Koneksi ke HAVEN terputus"; nyalakan lagi → pulih.
+  - Hentikan server salinan saat halaman terbuka → "Koneksi ke HUNTR terputus"; nyalakan lagi → pulih.
   - Bahasa: teks setiap halaman diambil dalam kedua bahasa lalu dibandingkan; baris yang sama persis hanya boleh nama, alamat, angka, atau isi temuan. Ganti ke English, unduh laporan → berbahasa Inggris; panduan uji berbahasa Inggris.
   - Setiap halaman diperiksa di tema terang dan gelap, lebar 1280 dan 375, tanpa error konsol.
   - Ambil gambar README baru dari sini, lalu hapus semua salinan.
 - [ ] **Step 7: Commit** — `docs: new screenshots and UI description`
-- [ ] **Step 8: Pasang di HAVEN asli.** Pastikan tidak ada scan aktif, hentikan daemon dan sidecar yang dijalankannya, `cargo build --release`, jalankan lagi. Harapan: 2 website, 3 scan, 5 temuan seperti sebelumnya; Beranda terbuka tanpa error konsol.
+- [ ] **Step 8: Pasang di HUNTR asli.** Pastikan tidak ada scan aktif, hentikan daemon dan sidecar yang dijalankannya, `cargo build --release`, jalankan lagi. Harapan: 2 website, 3 scan, 5 temuan seperti sebelumnya; Beranda terbuka tanpa error konsol.
 
 ---
 

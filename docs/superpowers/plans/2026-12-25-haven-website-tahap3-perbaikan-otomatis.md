@@ -1,4 +1,4 @@
-# HAVEN Tahap 3: Perbaikan Otomatis dan Scan Ulang — Implementation Plan
+# HUNTR Tahap 3: Perbaikan Otomatis dan Scan Ulang — Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
@@ -8,7 +8,7 @@
 
 **Tech Stack:** Rust/Tokio/Axum 0.8, SQLite (rusqlite), Angular 22.3 (signals), vitest + jsdom, Playwright sidecar.
 
-**Spec:** `docs/superpowers/specs/2026-12-25-haven-website-first-design.md` (bagian 5 "Uji ulang", 6, 7, 9, dan 13)
+**Spec:** `docs/superpowers/specs/2026-12-25-huntr-website-first-design.md` (bagian 5 "Uji ulang", 6, 7, 9, dan 13)
 
 ## Global Constraints
 
@@ -26,7 +26,7 @@
 
 ## Review Focus
 
-1. HAVEN mati saat sebuah perbaikan sedang dikerjakan: pekerjaan itu diulang setelah menyala, tidak hilang dan tidak menghasilkan dua usulan. → Task 3
+1. HUNTR mati saat sebuah perbaikan sedang dikerjakan: pekerjaan itu diulang setelah menyala, tidak hilang dan tidak menghasilkan dua usulan. → Task 3
 2. Kuota AI habis di tengah antrean: antrean menunggu lalu mencoba lagi; temuan tidak ditandai gagal permanen. → Task 3
 3. Patch diterapkan tetapi aplikasi belum dijalankan ulang: scan kedua tidak membuat usulan kembar, melainkan mengingatkan. → Task 7
 4. Aplikasi mati saat uji ulang: hasilnya "Tidak pasti", bukan "Sudah tertutup". → Task 6
@@ -91,7 +91,7 @@ fn url_scope_limits_the_port()
 // lingkup http://127.0.0.1:3000 → :3000 boleh, :8787 ditolak, tanpa port (=80) ditolak
 // lingkup https://contoh.id → 443 boleh, 8443 ditolak; path lain di port sama boleh
 fn domain_and_ip_scopes_allow_any_port()   // lingkup lama berjenis domain/ip tidak berubah
-fn haven_itself_is_refused()               // alamat HAVEN (8787–8789) ditolak walau host-nya ada di lingkup domain/ip
+fn haven_itself_is_refused()               // alamat HUNTR (8787–8789) ditolak walau host-nya ada di lingkup domain/ip
 ```
 
 - [ ] **Step 2: Jalankan** → gagal.
@@ -188,7 +188,7 @@ async fn only_applied_fixes_are_retested()      // 'proposed' → 409
 async fn retest_waits_for_the_running_scan()    // scan website itu aktif → 409 "tunggu scan selesai"
 ```
 
-- [ ] **Step 2: Jalankan** → gagal. **Step 3: Implementasi**; hasil *Masih terbuka* selalu memuat pengingat menjalankan ulang aplikasi. Uji ulang yang terputus karena HAVEN mati kembali ke `''`.
+- [ ] **Step 2: Jalankan** → gagal. **Step 3: Implementasi**; hasil *Masih terbuka* selalu memuat pengingat menjalankan ulang aplikasi. Uji ulang yang terputus karena HUNTR mati kembali ke `''`.
 - [ ] **Step 4: Jalankan** → lulus. **Step 5: Commit** — `feat(retest): a fix counts as proven only with evidence`
 
 ### Task 7: Perbandingan dengan scan sebelumnya
@@ -223,7 +223,7 @@ async fn planner_hears_the_old_findings_first() // pesan pertama perencana memua
 
 ### Task 8: Tampilan antrean dan akhir scan
 
-**Files:** Modify `web/src/app/api/haven-api.ts`, `pages/website/{finding-card,findings,progress,overview}.*`, `core/scan-status.ts`, kamus. Delete `core/patch-jobs.ts` beserta pemakaiannya.
+**Files:** Modify `web/src/app/api/huntr-api.ts`, `pages/website/{finding-card,findings,progress,overview}.*`, `core/scan-status.ts`, kamus. Delete `core/patch-jobs.ts` beserta pemakaiannya.
 
 **Interfaces — Consumes:** `FindingRecord.fix`, `POST /findings/{id}/fix`, `POST /tasks/{id}/fixes/{pause|resume}`, `POST /tasks/{id}/finish`, `TaskRecord.end_reason`.
 
@@ -270,10 +270,10 @@ async fn planner_hears_the_old_findings_first() // pesan pertama perencana memua
   - Konfirmasi dua patch di `server.js` berurutan → keduanya ada di file akhir.
   - Uji ulang sebelum aplikasi dijalankan ulang → "Masih terbuka"; sesudahnya → "Sudah tertutup"; aplikasi dimatikan → "Tidak pasti".
   - Scan kedua → label perbandingan benar; temuan yang sudah diperbaiki ada di "Tidak muncul lagi".
-  - HAVEN dimatikan saat "Mencari kode…" → dilanjutkan setelah menyala.
+  - HUNTR dimatikan saat "Mencari kode…" → dilanjutkan setelah menyala.
   - Semua halaman yang berubah diperiksa dalam dua bahasa, dua tema, lebar 1280 dan 375, tanpa error konsol.
 - [ ] **Step 2: Perbarui README** bagian perbaikan dan scan ulang. Commit — `docs: automatic fixes and scan comparison`
-- [ ] **Step 3: Pasang di HAVEN asli** setelah review: tidak ada scan aktif, hentikan, build, jalankan. Harapan: website, scan, dan temuan lama utuh.
+- [ ] **Step 3: Pasang di HUNTR asli** setelah review: tidak ada scan aktif, hentikan, build, jalankan. Harapan: website, scan, dan temuan lama utuh.
 
 ## Setelah semua task
 

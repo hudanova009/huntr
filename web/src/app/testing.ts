@@ -1,6 +1,6 @@
 /** Data and helpers shared by the tests. */
 import { ComponentFixture } from '@angular/core/testing';
-import { ActiveScan, DiffLine, FindingPatchRecord, FindingRecord, FixJob, TaskRecord, WebsiteSummary } from './api/haven-api';
+import { ActiveScan, DiffLine, FindingPatchRecord, FindingRecord, FixJob, TaskRecord, WebsiteSummary } from './api/huntr-api';
 
 export const NO_FINDINGS = { Critical: 0, High: 0, Medium: 0, Low: 0, Info: 0 };
 

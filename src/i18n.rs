@@ -1,4 +1,4 @@
-//! The language HAVEN speaks: interface messages, AI output, reports and playbooks.
+//! The language HUNTR speaks: interface messages, AI output, reports and playbooks.
 
 use serde::{Deserialize, Serialize};
 

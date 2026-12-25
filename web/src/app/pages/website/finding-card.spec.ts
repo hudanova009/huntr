@@ -2,7 +2,7 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { Subject, of, throwError } from 'rxjs';
-import { CodeSourceSummary, FindingPatchRecord, FindingRecord, HavenApi } from '../../api/haven-api';
+import { CodeSourceSummary, FindingPatchRecord, FindingRecord, HuntrApi } from '../../api/huntr-api';
 import { ConfirmService } from '../../ui/confirm';
 import { finding, fixJob, patch, press, scan, textOf } from '../../testing';
 import { FindingCard } from './finding-card';
@@ -28,7 +28,7 @@ describe('FindingCard', () => {
       updateFindingStatus: vi.fn(() => of({ finding: finding() })),
     };
     TestBed.configureTestingModule({
-      providers: [provideRouter([]), { provide: HavenApi, useValue: api }, { provide: ConfirmService, useValue: { ask } }],
+      providers: [provideRouter([]), { provide: HuntrApi, useValue: api }, { provide: ConfirmService, useValue: { ask } }],
     });
   });
 

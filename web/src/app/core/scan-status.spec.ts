@@ -1,4 +1,4 @@
-import { TaskRecord } from '../api/haven-api';
+import { TaskRecord } from '../api/huntr-api';
 import { en } from '../i18n/en';
 import { id } from '../i18n/id';
 import { isActive, landingPage, statusLabel } from './scan-status';

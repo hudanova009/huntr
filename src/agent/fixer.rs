@@ -236,7 +236,7 @@ mod tests {
         let (_dir, _, scan) = site_with_code(&db);
         use_ai(&db, |_| proposal()).await;
         let (first, second) = (finding(&db, scan, "x"), finding(&db, scan, "y"));
-        // HAVEN stopped after storing the first proposal, and in the middle of the second.
+        // HUNTR stopped after storing the first proposal, and in the middle of the second.
         db.next_fix(scan).unwrap().unwrap();
         db.create_finding_patch(first, scan, "server.js", "r", CODE, CODE, "d", "a = 1", "a = 2").unwrap();
         assert_eq!(db.next_fix(scan).unwrap().unwrap().finding_id, second);
@@ -397,7 +397,7 @@ mod tests {
         assert_eq!((job(first).note.as_str(), job(second).note.as_str()), ("", "both use line one"));
         assert_eq!(db.list_finding_patches(second).unwrap()[0].shared_with, [first]);
 
-        // HAVEN stopped after the link was stored.
+        // HUNTR stopped after the link was stored.
         assert!(db.enqueue_fix(second).unwrap());
         db.next_fix(scan).unwrap().unwrap();
         db.requeue_interrupted_fixes(None).unwrap();

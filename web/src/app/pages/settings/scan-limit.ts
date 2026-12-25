@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
-import { HavenApi } from '../../api/haven-api';
+import { HuntrApi } from '../../api/huntr-api';
 import { ActiveScans } from '../../core/active-scans';
 import { LanguageService } from '../../core/language.service';
 import { Icon } from '../../ui/icon';
@@ -43,7 +43,7 @@ import { Icon } from '../../ui/icon';
   `,
 })
 export class ScanLimit {
-  private readonly api = inject(HavenApi);
+  private readonly api = inject(HuntrApi);
   private readonly activeScans = inject(ActiveScans);
   protected readonly t = inject(LanguageService).t;
   protected readonly limit = signal<number | null>(null);

@@ -1,7 +1,7 @@
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { of } from 'rxjs';
-import { FindingRecord, HavenApi, ScanComparison } from '../../api/haven-api';
+import { FindingRecord, HuntrApi, ScanComparison } from '../../api/huntr-api';
 import { LanguageService } from '../../core/language.service';
 import { WebsiteStore } from '../../core/website-store';
 import { finding, scan, site, textOf } from '../../testing';
@@ -16,7 +16,7 @@ describe('Overview', () => {
       getComparison: () => of({ base: null, finished: true, labels: {}, gone: [], ...comparison }),
       setLanguage: () => of({}),
     };
-    TestBed.configureTestingModule({ providers: [provideRouter([]), WebsiteStore, { provide: HavenApi, useValue: api }] });
+    TestBed.configureTestingModule({ providers: [provideRouter([]), WebsiteStore, { provide: HuntrApi, useValue: api }] });
     TestBed.inject(WebsiteStore).open(1);
     const fixture = TestBed.createComponent(Overview);
     fixture.detectChanges();

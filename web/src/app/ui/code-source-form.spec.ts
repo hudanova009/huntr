@@ -1,7 +1,7 @@
 import { Component, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { Subject, of } from 'rxjs';
-import { HavenApi } from '../api/haven-api';
+import { HuntrApi } from '../api/huntr-api';
 import { CodeSourceForm, codeSourcePayload, emptyCodeSource } from './code-source-form';
 
 @Component({
@@ -14,7 +14,7 @@ class Host {
 
 describe('CodeSourceForm', () => {
   function render(checkCodeSource: ReturnType<typeof vi.fn>) {
-    TestBed.configureTestingModule({ providers: [{ provide: HavenApi, useValue: { checkCodeSource } }] });
+    TestBed.configureTestingModule({ providers: [{ provide: HuntrApi, useValue: { checkCodeSource } }] });
     const fixture = TestBed.createComponent(Host);
     fixture.detectChanges();
     const el = fixture.nativeElement as HTMLElement;

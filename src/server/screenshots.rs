@@ -68,14 +68,15 @@ pub(super) fn start_capture(st: &AppState, id: i64) {
 }
 
 /// What a failed capture means for the person who added the website.
-pub(super) fn screenshot_reason(raw: &str) -> String {
+pub(super) fn screenshot_reason(url: &str, raw: &str) -> String {
     let has = |parts: &[&str]| parts.iter().any(|p| raw.contains(p));
     if raw.is_empty() {
         String::new()
     } else if has(&["ERR_CONNECTION_", "ERR_ADDRESS_UNREACHABLE"]) {
         tr!(
-            "Website tidak bisa dihubungi. Pastikan alamatnya benar dan aplikasinya menyala.",
-            "The website cannot be reached. Check the address and that the application is running."
+            "Tidak ada jawaban di {}. Periksa alamat dan nomor port-nya, dan pastikan aplikasinya menyala.",
+            "No answer at {}. Check the address and its port number, and that the application is running.",
+            url
         )
     } else if has(&["ERR_NAME_NOT_RESOLVED"]) {
         tr!(
@@ -86,18 +87,18 @@ pub(super) fn screenshot_reason(raw: &str) -> String {
         tr!("Website terlalu lama menjawab.", "The website took too long to answer.")
     } else if has(&["npm install"]) {
         tr!(
-            "Browser HAVEN belum terpasang. Jalankan npm install di folder browser-agent.",
-            "HAVEN's browser is not installed. Run npm install in the browser-agent folder."
+            "Browser HUNTR belum terpasang. Jalankan npm install di folder browser-agent.",
+            "HUNTR's browser is not installed. Run npm install in the browser-agent folder."
         )
     } else if has(&["Node.js", "[browser-agent]"]) {
         tr!(
-            "Browser HAVEN tidak bisa menyala. Pastikan Node.js terpasang, lalu lihat baris [browser-agent] pada log.",
-            "HAVEN's browser could not start. Make sure Node.js is installed, then see the [browser-agent] lines in the log."
+            "Browser HUNTR tidak bisa menyala. Pastikan Node.js terpasang, lalu lihat baris [browser-agent] pada log.",
+            "HUNTR's browser could not start. Make sure Node.js is installed, then see the [browser-agent] lines in the log."
         )
     } else if has(&["unknown route"]) {
         tr!(
-            "Browser HAVEN masih versi lama. Tutup HAVEN dan browser-agent, lalu jalankan lagi.",
-            "HAVEN's browser is an older version. Close HAVEN and browser-agent, then start them again."
+            "Browser HUNTR masih versi lama. Tutup HUNTR dan browser-agent, lalu jalankan lagi.",
+            "HUNTR's browser is an older version. Close HUNTR and browser-agent, then start them again."
         )
     } else {
         let line: String = raw.lines().next().unwrap_or_default().chars().take(160).collect();
@@ -197,15 +198,16 @@ mod tests {
     #[tokio::test]
     async fn dead_site_is_still_saved() {
         let (a, sidecar) = setup(100).await;
-        *sidecar.error.lock().unwrap() = Some("page.goto: net::ERR_CONNECTION_REFUSED at http://a.id/\nCall log:");
-        let id = a.add(json!({"name": "A", "url": "http://a.id"})).await;
+        *sidecar.error.lock().unwrap() = Some("page.goto: net::ERR_CONNECTION_REFUSED at http://a.id:3000/\nCall log:");
+        let id = a.add(json!({"name": "A", "url": "http://a.id:3000"})).await;
         let site = settled(&a, id).await;
         assert_eq!(site["has_screenshot"], false);
-        assert_eq!(site["screenshot_error"], "Website tidak bisa dihubungi. Pastikan alamatnya benar dan aplikasinya menyala.");
+        // The owner may have opened the application at another port, so the address is named.
+        assert_eq!(site["screenshot_error"], "Tidak ada jawaban di http://a.id:3000/. Periksa alamat dan nomor port-nya, dan pastikan aplikasinya menyala.");
         // The stored reason is translated when read.
         a.call("PUT", "/language", json!({"language": "en"})).await;
         let site = settled(&a, id).await;
-        assert!(site["screenshot_error"].as_str().unwrap().starts_with("The website cannot be reached."), "{site}");
+        assert!(site["screenshot_error"].as_str().unwrap().starts_with("No answer at http://a.id:3000/."), "{site}");
     }
 
     #[tokio::test]

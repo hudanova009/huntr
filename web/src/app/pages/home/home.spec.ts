@@ -1,25 +1,31 @@
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { NEVER, Observable, of, throwError } from 'rxjs';
-import { HavenApi, WebsiteSummary } from '../../api/haven-api';
+import { HuntrApi, WebsiteSummary } from '../../api/huntr-api';
 import { NO_FINDINGS, scan, site } from '../../testing';
+import { ConfirmService, Question } from '../../ui/confirm';
 import { Home } from './home';
 
 describe('Home', () => {
   let answer: Observable<{ websites: WebsiteSummary[] }>;
-  let api: { listWebsites: ReturnType<typeof vi.fn>; captureScreenshot: ReturnType<typeof vi.fn> };
+  let api: Record<'listWebsites' | 'captureScreenshot' | 'deleteWebsite', ReturnType<typeof vi.fn>>;
+  let yes: boolean;
+  let ask: ReturnType<typeof vi.fn>;
 
   beforeEach(() => localStorage.clear());
   afterEach(() => vi.useRealTimers());
 
   function render(first: Observable<{ websites: WebsiteSummary[] }>) {
     answer = first;
-    api = { listWebsites: vi.fn(() => answer), captureScreenshot: vi.fn(() => of(null)) };
+    api = { listWebsites: vi.fn(() => answer), captureScreenshot: vi.fn(() => of(null)), deleteWebsite: vi.fn(() => of({ ok: true })) };
+    yes = true;
+    ask = vi.fn(async (_q: Question) => yes);
     TestBed.configureTestingModule({
       providers: [
         provideRouter([]),
+        { provide: ConfirmService, useValue: { ask } },
         {
-          provide: HavenApi,
+          provide: HuntrApi,
           useValue: { ...api, health: () => NEVER, activeScans: () => NEVER, screenshotUrl: (w: WebsiteSummary) => `/gambar/${w.id}?v=${w.screenshot_at}` },
         },
       ],
@@ -89,6 +95,59 @@ describe('Home', () => {
     expect(api.captureScreenshot.mock.calls).toEqual([[2], [3]]);
   });
 
+  it('leads to the address when the picture failed', () => {
+    const { el } = render(sites(site({ screenshot_error: 'Tidak ada jawaban di http://a.id:3000/.' }), site({ id: 2 })));
+    const links = [...el.querySelectorAll('.shot a')].map((a) => [a.textContent?.trim(), a.getAttribute('href')]);
+    expect(links).toEqual([['Atur website', '/website/1/atur']]);
+  });
+
+  it('edits and deletes every website, in every view', async () => {
+    const { el, press, fixture } = render(sites(site(), site({ id: 2, name: 'B' })));
+    for (const view of ['Besar', 'Kecil', 'Detail']) {
+      press(view);
+      const edits = [...el.querySelectorAll('main a')].filter((a) => a.ariaLabel?.startsWith('Edit'));
+      expect(edits.map((a) => [a.ariaLabel, a.getAttribute('href')]), view).toEqual([
+        ['Edit SP-Lapor', '/website/1/atur'],
+        ['Edit B', '/website/2/atur'],
+      ]);
+      press('Hapus B');
+      await fixture.whenStable();
+    }
+    expect(api.deleteWebsite.mock.calls).toEqual([[2], [2], [2]]);
+  });
+
+  it('deletes a website only after a yes that knows what is lost', async () => {
+    const { press, fixture, text } = render(
+      sites(site({ scan_count: 2, last_scan: scan({ status: 'running' }), open_findings: { ...NO_FINDINGS, High: 3, Medium: 1 } })),
+    );
+    yes = false;
+    press('Hapus SP-Lapor');
+    await fixture.whenStable();
+    const { title, message, danger } = ask.mock.calls[0][0] as Question;
+    expect([title, danger]).toEqual(['Hapus SP-Lapor?', true]);
+    for (const wanted of ['2 scan', '4 temuan terbuka', 'tidak bisa dikembalikan', 'sedang berjalan', 'File proyek Anda tidak disentuh']) {
+      expect(message).toContain(wanted);
+    }
+    expect(api.deleteWebsite).not.toHaveBeenCalled();
+    yes = true;
+    answer = sites();
+    press('Hapus SP-Lapor');
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect(text()).toContain('Belum ada website');
+    });
+    expect(api.deleteWebsite.mock.calls).toEqual([[1]]);
+  });
+
+  it('says so when an empty website is deleted', async () => {
+    const { press, fixture } = render(sites(site()));
+    press('Hapus SP-Lapor');
+    await fixture.whenStable();
+    const { message } = ask.mock.calls[0][0] as Question;
+    expect(message).toContain('belum pernah discan');
+    expect(message).not.toContain('0 scan');
+  });
+
   it('shows the picture of the moment it was taken', () => {
     const { el } = render(sites(site({ has_screenshot: true, screenshot_at: 'kemarin' })));
     expect(el.querySelector('main img')?.getAttribute('src')).toBe('/gambar/1?v=kemarin');
@@ -118,9 +177,9 @@ describe('Home', () => {
     expect(api.listWebsites).toHaveBeenCalledTimes(1);
   });
 
-  it('offers to try again when HAVEN cannot be reached at first', () => {
+  it('offers to try again when HUNTR cannot be reached at first', () => {
     const { text, press } = render(throwError(() => new Error('mati')));
-    expect(text()).toContain('HAVEN tidak bisa dihubungi');
+    expect(text()).toContain('HUNTR tidak bisa dihubungi');
     answer = sites(site());
     press('Coba lagi');
     expect(text()).toContain('SP-Lapor');
@@ -133,10 +192,10 @@ describe('Home', () => {
     vi.advanceTimersByTime(5000);
     fixture.detectChanges();
     expect(text()).toContain('SP-Lapor');
-    expect(text()).toContain('HAVEN tidak bisa dihubungi');
+    expect(text()).toContain('HUNTR tidak bisa dihubungi');
     answer = sites(site());
     vi.advanceTimersByTime(5000);
     fixture.detectChanges();
-    expect(text()).not.toContain('HAVEN tidak bisa dihubungi');
+    expect(text()).not.toContain('HUNTR tidak bisa dihubungi');
   });
 });

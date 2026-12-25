@@ -3,7 +3,7 @@ import { TestBed } from '@angular/core/testing';
 import { Router, provideRouter } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
 import { of, throwError } from 'rxjs';
-import { HavenApi, InterceptRule, LlmProfile, SkillRecord } from '../../api/haven-api';
+import { HuntrApi, InterceptRule, LlmProfile, SkillRecord } from '../../api/huntr-api';
 import { routes } from '../../app.routes';
 import { ConfirmService, Question } from '../../ui/confirm';
 import { press, textOf, type } from '../../testing';
@@ -81,7 +81,7 @@ describe('Settings', () => {
       runRaceHttp: vi.fn(),
     };
     TestBed.configureTestingModule({
-      providers: [provideRouter(routes), { provide: HavenApi, useValue: api }, { provide: ConfirmService, useValue: { ask } }],
+      providers: [provideRouter(routes), { provide: HuntrApi, useValue: api }, { provide: ConfirmService, useValue: { ask } }],
     });
   });
   afterEach(() => localStorage.clear());

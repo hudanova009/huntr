@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, inject, model } from '@angular/core';
-import { CredentialInput } from '../api/haven-api';
+import { CredentialInput } from '../api/huntr-api';
 import { LanguageService } from '../core/language.service';
 import { fieldText } from './code-source-form';
 import { Icon } from './icon';
@@ -12,7 +12,7 @@ export function filledAccounts(accounts: CredentialInput[]): CredentialInput[] {
     .map((a) => ({ role_label: '', ...a }));
 }
 
-/** Test accounts HAVEN may log in with. */
+/** Test accounts HUNTR may log in with. */
 @Component({
   selector: 'app-account-fields',
   imports: [Icon],

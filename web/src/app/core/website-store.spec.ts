@@ -1,7 +1,7 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { TestBed } from '@angular/core/testing';
 import { Observable, of, throwError } from 'rxjs';
-import { HavenApi } from '../api/haven-api';
+import { HuntrApi } from '../api/huntr-api';
 import { scan, site } from '../testing';
 import { WebsiteStore } from './website-store';
 
@@ -17,7 +17,7 @@ describe('WebsiteStore', () => {
     vi.useFakeTimers();
     getWebsite = vi.fn(() => answer);
     activeScans = vi.fn(() => of());
-    TestBed.configureTestingModule({ providers: [WebsiteStore, { provide: HavenApi, useValue: { getWebsite, activeScans } }] });
+    TestBed.configureTestingModule({ providers: [WebsiteStore, { provide: HuntrApi, useValue: { getWebsite, activeScans } }] });
     store = TestBed.inject(WebsiteStore);
   });
   afterEach(() => vi.useRealTimers());
@@ -55,7 +55,7 @@ describe('WebsiteStore', () => {
     expect([store.state(), getWebsite.mock.calls.length]).toEqual(['tidak-ada', 1]);
   });
 
-  it('keeps the last data while HAVEN is down, and recovers by itself', () => {
+  it('keeps the last data while HUNTR is down, and recovers by itself', () => {
     answer = data(scan({ status: 'running' }));
     store.open(1);
     answer = down;
@@ -75,7 +75,7 @@ describe('WebsiteStore', () => {
     expect([getWebsite.mock.calls.length, activeScans.mock.calls.length]).toEqual([4, 2]);
   });
 
-  it('recovers when HAVEN is down from the start', () => {
+  it('recovers when HUNTR is down from the start', () => {
     answer = down;
     store.open(1);
     expect(store.state()).toBe('gagal');

@@ -1,14 +1,14 @@
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { of, throwError } from 'rxjs';
-import { HavenApi } from '../api/haven-api';
+import { HuntrApi } from '../api/huntr-api';
 import { LanguageService } from '../core/language.service';
 import { Topbar } from './topbar';
 
 describe('Topbar', () => {
   async function render(api: object) {
     localStorage.clear();
-    TestBed.configureTestingModule({ providers: [provideRouter([]), { provide: HavenApi, useValue: { activeScans: () => of({ limit: 2, scans: [] }), ...api } }] });
+    TestBed.configureTestingModule({ providers: [provideRouter([]), { provide: HuntrApi, useValue: { activeScans: () => of({ limit: 2, scans: [] }), ...api } }] });
     const fixture = TestBed.createComponent(Topbar);
     await fixture.whenStable();
     return { fixture, el: fixture.nativeElement as HTMLElement };
@@ -17,9 +17,9 @@ describe('Topbar', () => {
 
   it('shows the brand, and settings in the chosen language', async () => {
     const { fixture, el } = await render({ ...health(true), setLanguage: () => of({}) });
-    expect(el.querySelector('.brand')?.textContent).toContain('HAVEN');
+    expect(el.querySelector('.brand')?.textContent).toContain('HUNTR');
     const logo = el.querySelector<HTMLImageElement>('.brand img')!;
-    expect([logo.getAttribute('src'), logo.alt]).toEqual(['logo.png', '']);
+    expect([logo.getAttribute('src'), logo.alt]).toEqual(['huntr-logo.png', '']);
     expect(el.querySelector('a[href="/pengaturan"]')?.textContent).toContain('Pengaturan');
     expect(el.querySelector('app-active-scans-menu')?.textContent).toContain('Scan aktif');
     expect(el.textContent).not.toContain('AI belum diatur');
@@ -34,7 +34,7 @@ describe('Topbar', () => {
     expect(el.querySelector('a[href="/pengaturan?tab=ai"]')?.textContent).toContain('AI belum diatur');
   });
 
-  it('does not claim the AI is missing when HAVEN cannot be reached', async () => {
+  it('does not claim the AI is missing when HUNTR cannot be reached', async () => {
     const { el } = await render({ health: () => throwError(() => new Error('mati')) });
     expect(el.textContent).not.toContain('AI belum diatur');
   });

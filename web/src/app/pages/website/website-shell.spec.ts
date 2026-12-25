@@ -3,7 +3,7 @@ import { TestBed } from '@angular/core/testing';
 import { Router, provideRouter, withRouterConfig } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
 import { NEVER, Observable, Subject, of, throwError } from 'rxjs';
-import { HavenApi, HealthResponse } from '../../api/haven-api';
+import { HuntrApi, HealthResponse } from '../../api/huntr-api';
 import { AppStatus } from '../../core/app-status.service';
 import { routes } from '../../app.routes';
 import { activeScan, press, scan, site, textOf, type } from '../../testing';
@@ -26,7 +26,7 @@ describe('website pages', () => {
       providers: [
         provideRouter(routes, withRouterConfig({ paramsInheritanceStrategy: 'always' })),
         // Pages of later tasks ask for more; they get no answer here.
-        { provide: HavenApi, useValue: new Proxy(api, { get: (o, k) => Reflect.get(o, k) ?? (() => NEVER) }) },
+        { provide: HuntrApi, useValue: new Proxy(api, { get: (o, k) => Reflect.get(o, k) ?? (() => NEVER) }) },
       ],
     });
     const harness = await RouterTestingHarness.create();
@@ -122,7 +122,7 @@ describe('website pages', () => {
     press(harness.fixture, 'Scan ulang', el.querySelector('main'));
     press(harness.fixture, 'Mulai Scan', el.querySelector('dialog'));
     await settle();
-    expect(text()).toContain('Koneksi ke HAVEN terputus');
+    expect(text()).toContain('Koneksi ke HUNTR terputus');
     expect(text()).toContain('SP-Lapor');
   });
 

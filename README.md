@@ -1,8 +1,8 @@
 <div align="center">
 
-<img src="assets/haven-logo.png" alt="HAVEN" width="160" height="160" />
+<img src="assets/huntr-logo.png" alt="HUNTR" width="160" height="160" />
 
-# HAVEN
+# HUNTR
 
 **Autonomous penetration testing that keeps its receipts.**
 
@@ -10,7 +10,7 @@
 
 Self-hosted, multi-agent offensive security — written in Rust. A planner breaks a goal into intents, workers run real HTTP and browser tools, and every finding is pinned to the request and response that proves it.
 
-[![Release](https://img.shields.io/badge/release-v0.1.0-6C4BF5)](https://github.com/hudanova014/haven/releases)
+[![Release](https://img.shields.io/badge/release-v0.1.0-6C4BF5)](https://github.com/hudanova014/huntr/releases)
 [![License](https://img.shields.io/badge/license-AGPL--3.0-6C4BF5)](LICENSE)
 [![Rust](https://img.shields.io/badge/Rust-stable-6C4BF5?logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Angular](https://img.shields.io/badge/Angular-22-6C4BF5?logo=angular&logoColor=white)](https://angular.dev/)
@@ -25,7 +25,7 @@ Self-hosted, multi-agent offensive security — written in Rust. A planner break
 
 ---
 
-HAVEN is a self-hosted, LLM-driven penetration testing platform. It is **not a chat wrapper around a scanner**. A planner decomposes an authorized goal into intents; autonomous workers execute real tools — raw HTTP, a recording proxy, and a live Playwright browser — against a target you own; and a mandatory verification stage re-opens every finding, logged back in as each test account, before it reaches the report.
+HUNTR is a self-hosted, LLM-driven penetration testing platform. It is **not a chat wrapper around a scanner**. A planner decomposes an authorized goal into intents; autonomous workers execute real tools — raw HTTP, a recording proxy, and a live Playwright browser — against a target you own; and a mandatory verification stage re-opens every finding, logged back in as each test account, before it reaches the report.
 
 - **It explores, it doesn't chat.** Workers drive a real browser and real HTTP, harvest assets and endpoints, and follow the attack surface they discover.
 - **Two graphs, one audit trail.** An *asset graph* of what exists and an *exploration graph* of what was tried — so coverage and evidence are never guesswork.
@@ -71,13 +71,13 @@ cargo build --release
 cd browser-agent && npm install && cd ..
 
 # 4. Generate a starter config, then serve
-./target/release/haven init-config
-./target/release/haven serve
+./target/release/huntr init-config
+./target/release/huntr serve
 ```
 
-Open **http://127.0.0.1:8787** and add an AI service under **Settings → AI services** (a free Groq or Gemini key works), then add your website and start its first scan. HAVEN opens in Indonesian; switch to English under **Pengaturan → Bahasa / Language**.
+Open **http://127.0.0.1:8787** and add an AI service under **Settings → AI services** (a free Groq or Gemini key works), then add your website and start its first scan. HUNTR opens in Indonesian; switch to English under **Pengaturan → Bahasa / Language**.
 
-> **Authorization first.** Only ever point HAVEN at systems you own or are explicitly authorized to test. See [Security & disclaimer](#security--disclaimer).
+> **Authorization first.** Only ever point HUNTR at systems you own or are explicitly authorized to test. See [Security & disclaimer](#security--disclaimer).
 
 ---
 
@@ -85,7 +85,7 @@ Open **http://127.0.0.1:8787** and add an AI service under **Settings → AI ser
 
 ### Dual-graph architecture: asset graph + exploration graph
 
-HAVEN keeps two separate graphs so that *what exists* and *what was tried* never blur together. The planner reads both to decide the next intent, and the report is built from the exploration graph's verified edges.
+HUNTR keeps two separate graphs so that *what exists* and *what was tried* never blur together. The planner reads both to decide the next intent, and the report is built from the exploration graph's verified edges.
 
 ```mermaid
 flowchart LR
@@ -132,20 +132,20 @@ State lives in an embedded **SQLite database in WAL mode** — tasks, the dual g
 - **Two scans at the same time.** *Active scans* at the top of every page shows what is running and how far it is, and one click switches between them. The limit can be changed under **Settings → Speed**; a scan that does not fit is refused with the reason.
 - **Traffic-bound findings.** Every finding references the exact request and response captured by the recording proxy or the raw-HTTP tool.
 - **Live browser, recorded.** A Playwright sidecar drives real Chrome/Edge; the operator can watch it live, take over the session, or let the agent run.
-- **Reports in three formats.** Export any scan as Markdown, CSV, or JSON — straight from the UI or `haven report`.
+- **Reports in three formats.** Export any scan as Markdown, CSV, or JSON — straight from the UI or `huntr report`.
 
 ### Control without slowing down
 
 - **Scope lock.** Workers may only touch hosts and ports inside the authorized scope; everything else is denied at the interceptor.
-- **Shell commands are the exception to watch.** A command that names one of HAVEN's own ports is denied and one that names a host outside the scope waits for your approval, but the shell itself runs with your user rights and can hide an address. For the strongest protection, add an *ask* rule for `bash_exec` and keep Turbo off, because Turbo approves *ask* rules by itself.
+- **Shell commands are the exception to watch.** A command that names one of HUNTR's own ports is denied and one that names a host outside the scope waits for your approval, but the shell itself runs with your user rights and can hide an address. For the strongest protection, add an *ask* rule for `bash_exec` and keep Turbo off, because Turbo approves *ask* rules by itself.
 - **Approvals + Turbo.** Risky actions pause for approval by default; Turbo auto-approves in-scope *ask* rules while *deny* rules still block.
 - **Budgets + circuit breaker.** Per-task budgets and a multi-LLM circuit breaker keep a run from spiralling in cost or stalling on a dead provider.
 
 ### From finding to fix
 
-- **Fixes prepare themselves.** Set a code folder or an SSH server, and HAVEN looks up the code behind every finding while the scan is still running. One fix can close several findings with the same cause.
+- **Fixes prepare themselves.** Set a code folder or an SSH server, and HUNTR looks up the code behind every finding while the scan is still running. One fix can close several findings with the same cause.
 - **Only you change the code.** Every fix is a side-by-side red/green diff. Nothing is written until you confirm it, one click undoes it, and a proposal that no longer fits the file is prepared again.
-- **"Closed" needs proof.** *Test again* repeats the attack on the running application, and HAVEN compares the requests that were really made with the proof. A fix only counts as proven when that attack was sent and fails, and the page still works; an application that is down or answers with errors, or a proof without an address, gives "not certain".
+- **"Closed" needs proof.** *Test again* repeats the attack on the running application, and HUNTR compares the requests that were really made with the proof. A fix only counts as proven when that attack was sent and fails, and the page still works; an application that is down or answers with errors, or a proof without an address, gives "not certain".
 - **Scans you can compare.** Scan again and see what is new, what is still there, and what is no longer seen, on screen and in the reports. What you marked as "not a vulnerability" stays that way when it is surely the same finding, and the card says in which scan you decided it.
 - **A scan that ends.** It stops when all goals are proven, when nothing is left to test, at the AI limit, or when you finish it, and it says which one it was.
 
@@ -171,13 +171,13 @@ State lives in an embedded **SQLite database in WAL mode** — tasks, the dual g
 ### Build from source
 
 ```bash
-git clone https://github.com/hudanova014/haven.git
-cd haven
+git clone https://github.com/hudanova014/huntr.git
+cd huntr
 
 # Angular UI → web/dist/web/browser
 cd web && npm install && npm run build && cd ..
 
-# Rust daemon → target/release/haven
+# Rust daemon → target/release/huntr
 cargo build --release
 
 # Browser sidecar deps
@@ -187,19 +187,19 @@ cd browser-agent && npm install && cd ..
 ### Run
 
 ```bash
-./target/release/haven init-config          # writes haven.json
-./target/release/haven serve                # API+UI :8787, proxy :8788, sidecar :8789
+./target/release/huntr init-config          # writes huntr.json
+./target/release/huntr serve                # API+UI :8787, proxy :8788, sidecar :8789
 ```
 
 ### CLI
 
 | Command | Purpose |
 | --- | --- |
-| `haven serve` | Start the API, operator UI, recording proxy, and browser sidecar |
-| `haven init-config` | Generate a starter `haven.json` |
-| `haven new-task --title … --goal … --domain example.com` | Create an autonomous task from the CLI |
-| `haven add-llm --name … --format … --model …` | Add an LLM provider profile |
-| `haven report --task-id 1 --format md` | Export a task report (md · json · csv) |
+| `huntr serve` | Start the API, operator UI, recording proxy, and browser sidecar |
+| `huntr init-config` | Generate a starter `huntr.json` |
+| `huntr new-task --title … --goal … --domain example.com` | Create an autonomous task from the CLI |
+| `huntr add-llm --name … --format … --model …` | Add an LLM provider profile |
+| `huntr report --task-id 1 --format md` | Export a task report (md · json · csv) |
 
 ---
 
@@ -211,7 +211,7 @@ cd browser-agent && npm install && cd ..
 
 ```bash
 # Example: a Groq profile as the default engine
-./target/release/haven add-llm \
+./target/release/huntr add-llm \
   --name groq-free \
   --format openai \
   --model openai/gpt-oss-120b \
@@ -220,7 +220,7 @@ cd browser-agent && npm install && cd ..
   --default
 ```
 
-**Database.** An embedded SQLite file (WAL mode) created on first run; path is set in `haven.json`. Secrets are encrypted at rest with a key generated into the configured key directory.
+**Database.** An embedded SQLite file (WAL mode) created on first run; path is set in `huntr.json`. Secrets are encrypted at rest with a key generated into the configured key directory.
 
 **Skills.** The 11 OWASP WSTG playbooks are seeded from `skills/id` or `skills/en` (following the language setting) on boot and can be edited, disabled, or extended from the UI.
 
@@ -228,7 +228,7 @@ cd browser-agent && npm install && cd ..
 
 ## Security & disclaimer
 
-HAVEN is an **offensive security tool for authorized testing only.**
+HUNTR is an **offensive security tool for authorized testing only.**
 
 - Use it exclusively against systems you own or have **explicit, written permission** to test. Unauthorized scanning or exploitation is illegal in most jurisdictions.
 - Scope lock, approvals, and deny rules are safety controls — not a licence to point the tool at third-party systems.

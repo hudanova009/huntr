@@ -1,8 +1,8 @@
 [package]
-name = "haven"
+name = "huntr"
 version = "0.1.0"
 edition = "2021"
-description = "HAVEN — Autonomous multi-agent penetration testing platform written in Rust (ARTEX alternative)"
+description = "HUNTR — Autonomous multi-agent penetration testing platform written in Rust (ARTEX alternative)"
 license = "AGPL-3.0-or-later"
 
 [dependencies]

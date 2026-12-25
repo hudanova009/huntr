@@ -3,7 +3,7 @@ import { Component } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { Router, provideRouter } from '@angular/router';
 import { Observable, of, throwError } from 'rxjs';
-import { HavenApi } from '../api/haven-api';
+import { HuntrApi } from '../api/huntr-api';
 import { LanguageService } from '../core/language.service';
 import { activeScan, press, textOf } from '../testing';
 import { ActiveScansMenu } from './active-scans-menu';
@@ -17,7 +17,7 @@ describe('ActiveScansMenu', () => {
     TestBed.configureTestingModule({
       providers: [
         provideRouter([{ path: '**', component: Blank }]),
-        { provide: HavenApi, useValue: { activeScans: () => answer, setLanguage: () => of({}) } },
+        { provide: HuntrApi, useValue: { activeScans: () => answer, setLanguage: () => of({}) } },
       ],
     });
     const router = TestBed.inject(Router);
@@ -91,11 +91,11 @@ describe('ActiveScansMenu', () => {
     expect(textOf(el.querySelector('.menu-list')!)).toBe('Tidak ada scan yang berjalan.');
   });
 
-  it('does not claim that nothing runs when HAVEN cannot be reached', async () => {
+  it('does not claim that nothing runs when HUNTR cannot be reached', async () => {
     const { el, trigger, show } = await render(throwError(() => new HttpErrorResponse({ status: 0 })));
     expect(textOf(trigger)).toBe('Scan aktif: –');
     await show();
-    expect(textOf(el.querySelector('.menu-list')!)).toBe('HAVEN belum menjawab.');
+    expect(textOf(el.querySelector('.menu-list')!)).toBe('HUNTR belum menjawab.');
   });
 
   it('speaks English', async () => {

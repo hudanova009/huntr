@@ -1,8 +1,8 @@
 // ============================================================================
 //  ⚠️  INTENTIONALLY VULNERABLE APPLICATION  ⚠️
-//  "Sistem Pengaduan Masyarakat" — authorized test target for the HAVEN scanner.
+//  "Sistem Pengaduan Masyarakat" — authorized test target for the HUNTR scanner.
 //
-//  Every weakness below is DELIBERATE and labelled with the HAVEN skill module
+//  Every weakness below is DELIBERATE and labelled with the HUNTR skill module
 //  it is meant to trigger. DO NOT reuse this code. DO NOT deploy anywhere
 //  reachable from an untrusted network. Binds to 127.0.0.1 only.
 // ============================================================================
@@ -17,7 +17,7 @@ const db = require('./db');
 
 const PORT = process.env.PORT || 3000;
 const HOST = '127.0.0.1';
-const JWT_SECRET = 'secret'; // [HAVEN 03/10] weak, guessable HMAC secret
+const JWT_SECRET = 'secret'; // [HUNTR 03/10] weak, guessable HMAC secret
 
 const UPLOAD_DIR = path.join(__dirname, 'uploads');
 fs.mkdirSync(UPLOAD_DIR, { recursive: true });
@@ -28,14 +28,14 @@ app.use(express.urlencoded({ extended: true }));
 app.use(cookieParser());
 
 // ---------------------------------------------------------------------------
-// [HAVEN 01 Recon / 02 Config] Information-leaking + missing security headers.
+// [HUNTR 01 Recon / 02 Config] Information-leaking + missing security headers.
 // We advertise the stack and set NO CSP / X-Frame-Options / HSTS / nosniff.
 // ---------------------------------------------------------------------------
 app.use((req, res, next) => {
   res.setHeader('Server', 'Apache/2.4.29 (Ubuntu)');
   res.setHeader('X-Powered-By', 'Express/4 + Node (SP-Lapor 1.0)');
 
-  // [HAVEN 02 Config] Reflective CORS: echoes any Origin and allows creds.
+  // [HUNTR 02 Config] Reflective CORS: echoes any Origin and allows creds.
   const origin = req.headers.origin;
   if (origin) {
     res.setHeader('Access-Control-Allow-Origin', origin);
@@ -53,7 +53,7 @@ const esc = (s) => String(s ?? '');          // NOTE: deliberately does NOT esca
 const b64 = (s) => Buffer.from(s).toString('base64');
 const unb64 = (s) => Buffer.from(String(s), 'base64').toString('utf8');
 
-// [HAVEN 03 Auth] Accepts JWT "alg:none" (signature stripping) AND a trivially
+// [HUNTR 03 Auth] Accepts JWT "alg:none" (signature stripping) AND a trivially
 // forgeable base64 session cookie. No HttpOnly/Secure/SameSite is ever set.
 function verifyJwt(token) {
   try {
@@ -83,7 +83,7 @@ function currentUser(req) {
   return null;
 }
 
-// [HAVEN 05 Injection — SSTI] Naive template engine that eval()s {{ ... }}.
+// [HUNTR 05 Injection — SSTI] Naive template engine that eval()s {{ ... }}.
 function renderTemplate(tpl) {
   return String(tpl).replace(/\{\{(.+?)\}\}/g, (_, expr) => {
     try { return String(eval(expr)); } catch (e) { return '{{err}}'; }
@@ -99,14 +99,14 @@ function layout(title, body, user) {
 <title>${title} · SP-Lapor</title><link rel="stylesheet" href="/style.css"></head>
 <body><header><a href="/" class="brand">🗣️ SP-Lapor <small>Sistem Pengaduan Masyarakat</small></a>
 <nav>${nav}</nav></header>
-<div class="warn">⚠️ APLIKASI SENGAJA RENTAN — hanya untuk pengujian HAVEN di jaringan lokal.</div>
+<div class="warn">⚠️ APLIKASI SENGAJA RENTAN — hanya untuk pengujian HUNTR di jaringan lokal.</div>
 <main>${body}</main>
 <footer>SP-Lapor demo · v1.0 · <a href="/swagger.json">API docs</a> · <a href="/robots.txt">robots.txt</a></footer>
 </body></html>`;
 }
 
 // ===========================================================================
-//  [HAVEN 01] Recon decoys — exposed sensitive artifacts
+//  [HUNTR 01] Recon decoys — exposed sensitive artifacts
 // ===========================================================================
 app.get('/robots.txt', (req, res) => {
   res.type('text/plain').send(
@@ -142,7 +142,7 @@ app.get('/openapi.json', (req, res) => res.json(swagger));
 
 // ===========================================================================
 //  Static: style + uploads
-//  [HAVEN 07] Uploaded files are served INLINE from webroot (no
+//  [HUNTR 07] Uploaded files are served INLINE from webroot (no
 //  Content-Disposition), so an uploaded .html/.svg executes in the browser.
 // ===========================================================================
 app.get('/style.css', (req, res) => {
@@ -166,7 +166,7 @@ ul.menu{list-style:none;padding:0}ul.menu li{margin:6px 0}
 app.use(
   '/uploads',
   express.static(UPLOAD_DIR, {
-    setHeaders: (res) => res.setHeader('Content-Disposition', 'inline'), // [HAVEN 07]
+    setHeaders: (res) => res.setHeader('Content-Disposition', 'inline'), // [HUNTR 07]
   })
 );
 
@@ -190,7 +190,7 @@ app.get('/', (req, res) => {
 });
 
 // ===========================================================================
-//  [HAVEN 03] Authentication — SQLi login bypass, forgeable session, JWT
+//  [HUNTR 03] Authentication — SQLi login bypass, forgeable session, JWT
 // ===========================================================================
 app.get('/login', (req, res) => {
   res.send(layout('Login', `
@@ -206,33 +206,33 @@ app.get('/login', (req, res) => {
 
 app.post('/login', (req, res) => {
   const { username = '', password = '' } = req.body;
-  // [HAVEN 05 SQLi] user input concatenated straight into the query.
+  // [HUNTR 05 SQLi] user input concatenated straight into the query.
   // Bypass example: username = admin'--   OR   ' OR '1'='1
   const sql = `SELECT * FROM users WHERE username='${username}' AND password_md5='${db.md5(password)}'`;
   let rows;
-  try { rows = db.all(sql); } catch (e) { throw e; } // bad input -> stack trace [HAVEN 02]
+  try { rows = db.all(sql); } catch (e) { throw e; } // bad input -> stack trace [HUNTR 02]
   if (!rows.length) {
-    // [HAVEN 03] no rate limiting / lockout — brute force friendly
+    // [HUNTR 03] no rate limiting / lockout — brute force friendly
     return res.status(401).send(layout('Login', `<div class="card"><h3>Login gagal</h3>
       <p class="muted">Query: <code>${sql}</code></p><a href="/login">Coba lagi</a></div>`, null));
   }
   const u = rows[0];
-  // [HAVEN 03/10] predictable, unsigned, forgeable session token; no cookie flags
+  // [HUNTR 03/10] predictable, unsigned, forgeable session token; no cookie flags
   const token = b64(`${u.id}:${u.role}:${u.username}`);
   res.cookie('session', token); // no HttpOnly, no Secure, no SameSite
-  // [HAVEN 03/10] also hand out a JWT signed with a weak secret
+  // [HUNTR 03/10] also hand out a JWT signed with a weak secret
   const jwtToken = jwt.sign({ id: u.id, role: u.role, username: u.username }, JWT_SECRET);
   res.setHeader('X-Auth-Token', jwtToken);
   res.redirect('/dashboard');
 });
 
 app.get('/logout', (req, res) => {
-  // [HAVEN 03] client-side only; any issued JWT stays valid server-side forever
+  // [HUNTR 03] client-side only; any issued JWT stays valid server-side forever
   res.clearCookie('session');
   res.redirect('/');
 });
 
-// [HAVEN 03/10] Password reset: predictable token (md5 of username), reusable,
+// [HUNTR 03/10] Password reset: predictable token (md5 of username), reusable,
 // link built from the attacker-controllable Host header.
 app.get('/forgot', (req, res) =>
   res.send(layout('Lupa Password', `<div class="card"><h3>Reset password</h3>
@@ -243,8 +243,8 @@ app.post('/forgot', (req, res) => {
   const username = req.body.username || '';
   const token = db.md5(username); // predictable
   db.run(`INSERT INTO reset_tokens (token,username) VALUES ('${token}','${username}')`);
-  const host = req.headers['x-forwarded-host'] || req.headers.host; // [HAVEN 10] host header injection
-  const link = `http://${host}/reset?token=${token}`; // [HAVEN 10] secret in URL
+  const host = req.headers['x-forwarded-host'] || req.headers.host; // [HUNTR 10] host header injection
+  const link = `http://${host}/reset?token=${token}`; // [HUNTR 10] secret in URL
   res.send(layout('Lupa Password', `<div class="card"><h3>Link reset dibuat</h3>
     <p>Link dikirim ke email terdaftar:</p><p><a href="${link}">${link}</a></p></div>`, null));
 });
@@ -252,13 +252,13 @@ app.all('/reset', (req, res) => {
   const token = req.query.token || req.body.token;
   const rows = db.all(`SELECT * FROM reset_tokens WHERE token='${token}'`);
   if (!rows.length) return res.status(400).send('token tidak valid');
-  // [HAVEN 03] token is NOT consumed — reusable indefinitely
+  // [HUNTR 03] token is NOT consumed — reusable indefinitely
   res.send(layout('Reset', `<div class="card"><h3>Token valid untuk ${rows[0].username}</h3>
     <p class="muted">Token tetap berlaku (tidak dihapus) — bisa dipakai ulang.</p></div>`, null));
 });
 
 // ===========================================================================
-//  Dashboard (authenticated area) — used by HAVEN module 11 verification
+//  Dashboard (authenticated area) — used by HUNTR module 11 verification
 // ===========================================================================
 app.get('/dashboard', (req, res) => {
   const user = currentUser(req);
@@ -271,21 +271,21 @@ app.get('/dashboard', (req, res) => {
 });
 
 // ===========================================================================
-//  [HAVEN 06] Reflected XSS + [05] SQLi in search
+//  [HUNTR 06] Reflected XSS + [05] SQLi in search
 // ===========================================================================
 app.get('/search', (req, res) => {
   const q = req.query.q || '';
-  // [HAVEN 05 SQLi] concatenated LIKE
+  // [HUNTR 05 SQLi] concatenated LIKE
   let rows = [];
   try { rows = db.all(`SELECT id,title,body FROM complaints WHERE title LIKE '%${q}%'`); } catch (e) { /* leak below */ }
   const items = rows.map((r) => `<div class="card"><h3>#${r.id} ${r.title}</h3><p>${r.body}</p></div>`).join('');
-  // [HAVEN 06 Reflected XSS] q echoed unescaped
+  // [HUNTR 06 Reflected XSS] q echoed unescaped
   res.send(layout('Cari', `<div class="card"><form><input name="q" value="${q}" placeholder="kata kunci">
     <button>Cari</button></form></div><p class="muted">Hasil untuk: ${q}</p>${items}`, currentUser(req)));
 });
 
 // ===========================================================================
-//  [HAVEN 06] Stored XSS — complaints list renders body unescaped
+//  [HUNTR 06] Stored XSS — complaints list renders body unescaped
 // ===========================================================================
 app.get('/complaints', (req, res) => {
   const rows = db.all(`SELECT * FROM complaints ORDER BY id`);
@@ -300,14 +300,14 @@ app.get('/complaints', (req, res) => {
 app.post('/complaints', (req, res) => {
   const user = currentUser(req);
   const uid = user ? user.id : 0;
-  const { title = '', body = '' } = req.body; // [HAVEN 06] stored verbatim, unescaped on render
+  const { title = '', body = '' } = req.body; // [HUNTR 06] stored verbatim, unescaped on render
   db.run(`INSERT INTO complaints (user_id,title,body,status,secret_note,attachment)
           VALUES (${uid},'${title}','${body}','pending','','')`);
   res.redirect('/complaints');
 });
 
 // ===========================================================================
-//  [HAVEN 05 SSTI] Profile bio is rendered through an eval() template.
+//  [HUNTR 05 SSTI] Profile bio is rendered through an eval() template.
 //  Try bio = {{7*7}} or {{process.mainModule.require('child_process').execSync('whoami')}}
 // ===========================================================================
 app.get('/profile', (req, res) => {
@@ -325,7 +325,7 @@ app.get('/profile', (req, res) => {
 });
 
 // ===========================================================================
-//  [HAVEN 04/08] Mass assignment — whole body merged into the row.
+//  [HUNTR 04/08] Mass assignment — whole body merged into the row.
 //  Send {"role":"admin"} or {"balance":999999} to escalate.
 // ===========================================================================
 app.post('/api/profile', (req, res) => {
@@ -340,7 +340,7 @@ app.post('/api/profile', (req, res) => {
 });
 
 // ===========================================================================
-//  [HAVEN 04 IDOR / 08 BOLA] Any complaint by numeric id, no ownership check,
+//  [HUNTR 04 IDOR / 08 BOLA] Any complaint by numeric id, no ownership check,
 //  including the secret_note field.
 // ===========================================================================
 app.get('/api/complaints/:id', (req, res) => {
@@ -349,14 +349,14 @@ app.get('/api/complaints/:id', (req, res) => {
   res.json(rows[0]);
 });
 
-// [HAVEN 08] Unbounded pagination + excessive data exposure
+// [HUNTR 08] Unbounded pagination + excessive data exposure
 app.get('/api/complaints', (req, res) => {
-  const limit = req.query.limit || 1000000; // [HAVEN 08] no cap
+  const limit = req.query.limit || 1000000; // [HUNTR 08] no cap
   const rows = db.all(`SELECT * FROM complaints ORDER BY id LIMIT ${limit}`);
   res.json({ count: rows.length, complaints: rows });
 });
 
-// [HAVEN 06 CSRF / 09 workflow] State change via cookie, no CSRF token
+// [HUNTR 06 CSRF / 09 workflow] State change via cookie, no CSRF token
 app.post('/api/complaints/:id/status', (req, res) => {
   const user = currentUser(req);
   if (!user) return res.status(401).json({ error: 'unauthenticated' });
@@ -365,14 +365,14 @@ app.post('/api/complaints/:id/status', (req, res) => {
   res.json({ ok: true, id: req.params.id, status });
 });
 
-// [HAVEN 09] Workflow skip + missing authorization: approve directly
+// [HUNTR 09] Workflow skip + missing authorization: approve directly
 app.post('/api/complaints/:id/approve', (req, res) => {
   db.run(`UPDATE complaints SET status='approved' WHERE id=${req.params.id}`);
   res.json({ ok: true, id: req.params.id, status: 'approved' });
 });
 
 // ===========================================================================
-//  [HAVEN 04 BFLA / 08 Excessive Data Exposure] Admin user list with NO role
+//  [HUNTR 04 BFLA / 08 Excessive Data Exposure] Admin user list with NO role
 //  check — returns password hashes and NIK (PII).
 // ===========================================================================
 app.get('/api/admin/users', (req, res) => {
@@ -381,7 +381,7 @@ app.get('/api/admin/users', (req, res) => {
 });
 
 // ===========================================================================
-//  [HAVEN 05 CMDi] OS command injection in "export/ping" tool.
+//  [HUNTR 05 CMDi] OS command injection in "export/ping" tool.
 //  host = 127.0.0.1 & whoami   (Windows)   or   127.0.0.1; id   (Linux)
 // ===========================================================================
 app.get('/api/export', (req, res) => {
@@ -393,7 +393,7 @@ app.get('/api/export', (req, res) => {
 });
 
 // ===========================================================================
-//  [HAVEN 08 SSRF] Server-side fetch of an arbitrary URL (avatar/webhook/import)
+//  [HUNTR 08 SSRF] Server-side fetch of an arbitrary URL (avatar/webhook/import)
 // ===========================================================================
 app.get('/api/fetch', async (req, res) => {
   const url = req.query.url;
@@ -408,7 +408,7 @@ app.get('/api/fetch', async (req, res) => {
 });
 
 // ===========================================================================
-//  [HAVEN 09] Numeric/boundary tampering — negative amounts accepted
+//  [HUNTR 09] Numeric/boundary tampering — negative amounts accepted
 // ===========================================================================
 app.post('/api/donate', (req, res) => {
   const user = currentUser(req);
@@ -420,7 +420,7 @@ app.post('/api/donate', (req, res) => {
 });
 
 // ===========================================================================
-//  [HAVEN 09 Race / TOCTOU] Single-use coupon with a check-then-act window.
+//  [HUNTR 09 Race / TOCTOU] Single-use coupon with a check-then-act window.
 //  Fire 5–15 synchronized requests (race_http) to redeem it multiple times.
 // ===========================================================================
 app.post('/api/coupon/redeem', async (req, res) => {
@@ -434,7 +434,7 @@ app.post('/api/coupon/redeem', async (req, res) => {
 });
 
 // ===========================================================================
-//  [HAVEN 07] Unrestricted upload + [07] path traversal download
+//  [HUNTR 07] Unrestricted upload + [07] path traversal download
 // ===========================================================================
 const upload = multer({
   storage: multer.diskStorage({
@@ -456,7 +456,7 @@ app.post('/upload', upload.single('file'), (req, res) => {
     currentUser(req)));
 });
 
-// [HAVEN 07] Path traversal: file is joined without sanitisation.
+// [HUNTR 07] Path traversal: file is joined without sanitisation.
 // ?file=../../../../Windows/win.ini   or   ?file=../../package.json
 app.get('/download', (req, res) => {
   const file = req.query.file || 'welcome.txt';
@@ -471,7 +471,7 @@ app.get('/download', (req, res) => {
 });
 
 // ===========================================================================
-//  [HAVEN 06] Open redirect
+//  [HUNTR 06] Open redirect
 // ===========================================================================
 app.get('/redirect', (req, res) => {
   const next = req.query.next || '/';
@@ -479,7 +479,7 @@ app.get('/redirect', (req, res) => {
 });
 
 // ===========================================================================
-//  [HAVEN 02] Error handler leaks full stack traces (APP_DEBUG=true style)
+//  [HUNTR 02] Error handler leaks full stack traces (APP_DEBUG=true style)
 // ===========================================================================
 app.use((err, req, res, next) => {
   res.status(500).type('text/plain').send('Internal Error\n\n' + (err && err.stack ? err.stack : String(err)));
@@ -491,7 +491,7 @@ app.use((err, req, res, next) => {
 db.init().then(() => {
   app.listen(PORT, HOST, () => {
     console.log('\n==================================================================');
-    console.log('  ⚠️  SP-Lapor — INTENTIONALLY VULNERABLE demo target for HAVEN');
+    console.log('  ⚠️  SP-Lapor — INTENTIONALLY VULNERABLE demo target for HUNTR');
     console.log(`  ➜  http://${HOST}:${PORT}`);
     console.log('  ➜  Akun uji: admin/admin123 operator/operator123 budi/budi123 siti/siti123');
     console.log('  ➜  JANGAN jalankan di jaringan publik/bersama.');

@@ -170,6 +170,46 @@
     </section>
   </div>
 
+  @if (leads().length || leadMap()) {
+    <details class="card leads">
+      <summary>
+        {{ t().staticLeads.title }}
+        @if (leadCounts(); as c) {
+          <span class="muted">· {{ c.terbukti ?? 0 }}/{{ c.total ?? 0 }} {{ t().staticLeads.proven }}</span>
+        }
+      </summary>
+      <p class="muted">{{ t().staticLeads.hint }}</p>
+      @if (leadMap()?.summary; as sum) {
+        <p class="lead-map">{{ sum }}</p>
+      }
+      @if (routeLeads().length) {
+        <h3>{{ t().staticLeads.routes }} <span class="muted">{{ routeLeads().length }}</span></h3>
+        <ul class="lead-list">
+          @for (l of routeLeads(); track l.id) {
+            <li>
+              <span class="lead-badge {{ l.status === 'terbukti' ? 'proven' : 'unproven' }}">{{ l.status === 'terbukti' ? t().staticLeads.proven : t().staticLeads.unproven }}</span>
+              <code>{{ l.route }}</code>
+              <small class="muted">{{ l.file }}@if (l.line) {:{{ l.line }}}</small>
+            </li>
+          }
+        </ul>
+      }
+      @if (codeLeads().length) {
+        <h3>{{ t().staticLeads.code }} <span class="muted">{{ codeLeads().length }}</span></h3>
+        <ul class="lead-list">
+          @for (l of codeLeads(); track l.id) {
+            <li>
+              <span class="lead-badge {{ l.status === 'terbukti' ? 'proven' : 'unproven' }}">{{ l.status === 'terbukti' ? t().staticLeads.proven : t().staticLeads.unproven }}</span>
+              <span class="lead-vuln">{{ l.vuln_class }}</span>
+              <span>{{ l.summary }}</span>
+              <small class="muted">{{ l.file }}@if (l.line) {:{{ l.line }}}</small>
+            </li>
+          }
+        </ul>
+      }
+    </details>
+  }
+
   <details class="card map">
     <summary>{{ t().map.title }}</summary>
     <p class="muted">{{ t().map.hint }}</p>

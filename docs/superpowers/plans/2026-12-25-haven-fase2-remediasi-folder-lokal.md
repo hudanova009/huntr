@@ -2,27 +2,27 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** HAVEN dapat menambal kode di folder proyek lokal (standalone, tanpa dev server), berdampingan dengan jalur SSH yang sudah ada, memakai diff red/green dan alur approve-gated yang sama.
+**Goal:** HUNTR dapat menambal kode di folder proyek lokal (standalone, tanpa dev server), berdampingan dengan jalur SSH yang sudah ada, memakai diff red/green dan alur approve-gated yang sama.
 
 **Architecture:** Tambah sumber-kode "filesystem lokal" paralel dengan SSH. (1) Modul `localfs` meniru operasi `ssh` di disk lokal (jail path, search, read, apply+backup, rollback) — murni & dapat diuji dengan `tempfile`. (2) Tabel DB `local_code_target` + CRUD. (3) Abstraksi `CodeSource` (Ssh|Local) yang dipakai remediasi & handler apply/rollback; endpoint konfigurasi `/tasks/{id}/local-code`. (4) UI panel "Kode Lokal" di halaman Scans + generalisasi label tombol patch.
 
 **Tech Stack:** Rust (std::fs, anyhow, rusqlite, tempfile untuk tes), Axum, Angular 22 + vitest.
 
-**Spec:** `docs/superpowers/specs/2026-12-25-haven-autotest-remediation-design.md` (Fase 2)
+**Spec:** `docs/superpowers/specs/2026-12-25-huntr-autotest-remediation-design.md` (Fase 2)
 
 ## Global Constraints
 
 - Patch TIDAK PERNAH diterapkan tanpa klik approve programmer (apply tetap aksi eksplisit).
 - Semua operasi file lokal dikurung ke root folder terpilih (tolak `..`, path absolut, null byte, keluar root).
 - Cap baca file 256KB (sama dengan SSH).
-- `localfs` mengembalikan `backup_rel` dan memulihkan dari `<rel>.haven.bak`, konsisten dengan SSH.
+- `localfs` mengembalikan `backup_rel` dan memulihkan dari `<rel>.huntr.bak`, konsisten dengan SSH.
 - Reuse `ssh::build_diff` (sudah generik); jangan duplikasi diff builder.
 - Branch kerja `aptiscan`. Commit diakhiri `Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>`.
 
 ## Review Focus
 
 - Path jail lokal: `..`, path absolut (`C:\`, `/etc`), symlink keluar root, null byte — harus ditolak. → diuji Task 1.
-- Apply pada file yang belum punya backup vs sudah ada `.haven.bak` (idempotensi backup) — jangan menimpa backup asli dengan versi ter-patch. → diuji Task 1.
+- Apply pada file yang belum punya backup vs sudah ada `.huntr.bak` (idempotensi backup) — jangan menimpa backup asli dengan versi ter-patch. → diuji Task 1.
 - Pemilihan sumber saat KEDUA target (ssh + local) ada: local didahulukan; saat tak ada satu pun: error jelas. → diuji Task 3.
 - Root lokal yang tidak ada / bukan direktori saat konfigurasi → validasi menolak dengan pesan jelas. → diuji Task 3 (validate).
 - File non-UTF8 / biner saat read/search → tidak panik, dilewati/ditandai. → ditinjau reviewer (Task 1 best-effort lossy).
@@ -86,7 +86,7 @@ fn search_finds_seeded_text_and_skips_node_modules() {
   - `sanitize_local_path`: tolak null byte; pecah `rel` per `/` dan `\\`, tolak segmen `..`/`.`/kosong; gabung ke `root`; hasil akhir harus tetap diawali `root` (bandingkan setelah normalisasi komponen, tanpa mewajibkan file sudah ada).
   - `read_file`: baca, cap 256KB, `String::from_utf8_lossy`.
   - `search_code`: rekursi std manual dari `root`, lewati dir `node_modules/.git/vendor/dist/storage`, cocokkan substring (case-sensitive) per baris, kumpulkan `relpath:lineno:teks`, cap ~35 baris / 6000 char.
-  - `apply_patch_with_backup`: baca asli; tulis `<rel>.haven.bak` HANYA jika belum ada (jaga backup asli); tulis `patched`; kembalikan `backup_rel`.
+  - `apply_patch_with_backup`: baca asli; tulis `<rel>.huntr.bak` HANYA jika belum ada (jaga backup asli); tulis `patched`; kembalikan `backup_rel`.
   - `rollback_patch`: salin isi backup kembali ke `rel`.
   - `validate_root`: `Path::new(app_root)` harus ada & `is_dir()`.
 
@@ -205,14 +205,14 @@ Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>"
 ### Task 4: UI — panel konfigurasi "Kode Lokal" + generalisasi label patch
 
 **Files:**
-- Modify: `web/src/app/api/haven-api.ts` (metode local-code meniru metode ssh)
+- Modify: `web/src/app/api/huntr-api.ts` (metode local-code meniru metode ssh)
 - Modify: `web/src/app/pages/tasks/tasks.html` + `tasks.ts` (panel konfigurasi Kode Lokal)
 - Modify: `web/src/app/pages/findings/findings.html` (label tombol "(SSH)" → netral)
 - Test: `web/src/app/pages/findings/findings.spec.ts` (tegaskan label netral)
 
 **Interfaces:**
 - Consumes: endpoint Task 3 (`/tasks/{id}/local-code` get/put/delete/validate).
-- Produces: `HavenApi.getLocalCode/upsertLocalCode/deleteLocalCode/validateLocalCode` (meniru metode ssh yang ada).
+- Produces: `HuntrApi.getLocalCode/upsertLocalCode/deleteLocalCode/validateLocalCode` (meniru metode ssh yang ada).
 
 - [ ] **Step 1: Tulis tes yang gagal** — tambah ke `findings.spec.ts`:
 
@@ -229,7 +229,7 @@ it('label tombol patch bersifat netral (bukan khusus SSH)', async () => {
 
 - [ ] **Step 3: Implementasi**
   - Ubah label tombol di `findings.html` dari `🔧 Analisis Kode & Buat Patch (SSH)` → `🔧 Analisis Kode & Buat Patch` (dan teks busy tetap).
-  - Tambah metode `HavenApi` local-code (baca metode ssh dulu untuk pola & tipe).
+  - Tambah metode `HuntrApi` local-code (baca metode ssh dulu untuk pola & tipe).
   - Di `tasks` (tempat SSH dikonfigurasi): tambah panel "Kode Lokal (Standalone)" — input path + tombol "Validasi folder" (panggil validate, tampilkan hasil/err) + Simpan/Hapus; beri catatan singkat bahwa Local diutamakan atas SSH bila keduanya diisi.
 
 - [ ] **Step 4: Jalankan tes + build** — Run: `cd web && npx ng test --watch=false` lalu `npm run build` — Expected: semua tes PASS; build sukses.
@@ -239,7 +239,7 @@ it('label tombol patch bersifat netral (bukan khusus SSH)', async () => {
 - [ ] **Step 6: Commit**
 
 ```bash
-git add web/src/app/api/haven-api.ts web/src/app/pages/tasks/tasks.html web/src/app/pages/tasks/tasks.ts web/src/app/pages/findings/findings.html web/src/app/pages/findings/findings.spec.ts
+git add web/src/app/api/huntr-api.ts web/src/app/pages/tasks/tasks.html web/src/app/pages/tasks/tasks.ts web/src/app/pages/findings/findings.html web/src/app/pages/findings/findings.spec.ts
 git commit -m "feat(ui): local code folder config panel + neutral patch button label
 
 Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>"

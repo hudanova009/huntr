@@ -2,18 +2,18 @@ import http from 'node:http';
 import fs from 'node:fs';
 import { chromium } from 'playwright-core';
 
-const PORT = Number(process.env.HAVEN_BROWSER_PORT || 8789);
+const PORT = Number(process.env.HUNTR_BROWSER_PORT || 8789);
 const HOST = '127.0.0.1';
 const VIEWPORT = { width: 1280, height: 800 };
-// Nothing in the test browser may open HAVEN's own pages: a link on the tested site could lead there.
-const OWN_PORTS = (process.env.HAVEN_OWN_PORTS || '8787,8788,8789').split(',');
-const AVOID_HAVEN = `--host-resolver-rules=${OWN_PORTS.flatMap((port) =>
+// Nothing in the test browser may open HUNTR's own pages: a link on the tested site could lead there.
+const OWN_PORTS = (process.env.HUNTR_OWN_PORTS || '8787,8788,8789').split(',');
+const AVOID_HUNTR = `--host-resolver-rules=${OWN_PORTS.flatMap((port) =>
   ['localhost', '*.localhost', '127.0.0.1', '[::1]'].map((host) => `MAP ${host}:${port} ~NOTFOUND`),
 ).join(',')}`;
 
 function detectExecutable() {
-  if (process.env.HAVEN_BROWSER_EXE && fs.existsSync(process.env.HAVEN_BROWSER_EXE)) {
-    return process.env.HAVEN_BROWSER_EXE;
+  if (process.env.HUNTR_BROWSER_EXE && fs.existsSync(process.env.HUNTR_BROWSER_EXE)) {
+    return process.env.HUNTR_BROWSER_EXE;
   }
   const candidates = [
     'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
@@ -49,7 +49,7 @@ async function getBrowser(headed = false) {
     headedBrowserPromise = chromium.launch({
       headless: false,
       executablePath,
-      args: [AVOID_HAVEN, '--no-first-run', '--disable-dev-shm-usage', `--window-size=${VIEWPORT.width},${VIEWPORT.height + 90}`],
+      args: [AVOID_HUNTR, '--no-first-run', '--disable-dev-shm-usage', `--window-size=${VIEWPORT.width},${VIEWPORT.height + 90}`],
     });
     const b = await headedBrowserPromise;
     b.on('disconnected', () => {
@@ -72,7 +72,7 @@ async function getBrowser(headed = false) {
   headlessBrowserPromise = chromium.launch({
     headless: true,
     executablePath,
-    args: [AVOID_HAVEN, '--disable-gpu', '--no-first-run', '--disable-dev-shm-usage'],
+    args: [AVOID_HUNTR, '--disable-gpu', '--no-first-run', '--disable-dev-shm-usage'],
   });
   return headlessBrowserPromise;
 }
@@ -236,7 +236,7 @@ async function buildSnapshot(st) {
       const href = el.getAttribute('href') || '';
       const text = (el.innerText || el.value || el.getAttribute('aria-label') || '').trim().replace(/\s+/g, ' ').slice(0, 80);
       const ref = `e${idx++}`;
-      el.setAttribute('data-haven-ref', ref);
+      el.setAttribute('data-huntr-ref', ref);
       out.push({ ref, tag, type, name, id, placeholder, href, text });
       if (out.length >= 60) break;
     }
@@ -413,7 +413,7 @@ const server = http.createServer(async (req, res) => {
 
     if (url.pathname === '/click') {
       const ref = String(body.ref || '');
-      const loc = st.page.locator(`[data-haven-ref="${ref}"]`).first();
+      const loc = st.page.locator(`[data-huntr-ref="${ref}"]`).first();
       await loc.click({ timeout: 10000 });
       await st.page.waitForTimeout(900);
       logAction(st, 'click', ref);
@@ -436,7 +436,7 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/fill') {
       const ref = String(body.ref || '');
       const value = String(body.value || '');
-      const loc = st.page.locator(`[data-haven-ref="${ref}"]`).first();
+      const loc = st.page.locator(`[data-huntr-ref="${ref}"]`).first();
       await loc.fill(value, { timeout: 10000 });
       logAction(st, 'fill', `${ref} = ${body.secret ? '***' : value.slice(0, 40)}`);
       await captureFrame(st);

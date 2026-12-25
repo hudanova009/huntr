@@ -1,7 +1,7 @@
 // ============================================================================
 //  db.js — in-memory SQLite (via sql.js / WASM, no native build needed)
 //  Seeded fresh on every start. Passwords are stored as UNSALTED MD5 on
-//  purpose (HAVEN module 10 — Cryptography). Numeric IDs are sequential on
+//  purpose (HUNTR module 10 — Cryptography). Numeric IDs are sequential on
 //  purpose (IDOR / predictable identifiers).
 // ============================================================================
 const path = require('path');

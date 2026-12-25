@@ -1,8 +1,8 @@
 {
-  "name": "haven-vulnerable-sample",
+  "name": "huntr-vulnerable-sample",
   "version": "1.0.0",
   "private": true,
-  "description": "INTENTIONALLY VULNERABLE web app (Sistem Pengaduan Masyarakat) — authorized testing target for the HAVEN scanner. DO NOT deploy on any public/shared network.",
+  "description": "INTENTIONALLY VULNERABLE web app (Sistem Pengaduan Masyarakat) — authorized testing target for the HUNTR scanner. DO NOT deploy on any public/shared network.",
   "type": "commonjs",
   "main": "server.js",
   "scripts": {

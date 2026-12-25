@@ -60,7 +60,7 @@ export interface TaskRecord {
   pending_approvals?: number;
 }
 
-/** A scan HAVEN works on now, as listed in the top bar. */
+/** A scan HUNTR works on now, as listed in the top bar. */
 export interface ActiveScan extends TaskRecord {
   website_name: string;
   /** False for a finished scan whose fixes are still being prepared. */
@@ -78,7 +78,7 @@ export interface FixCounts {
   retesting: number;
 }
 
-/** The fix HAVEN prepares for a finding. */
+/** The fix HUNTR prepares for a finding. */
 export interface FixJob {
   finding_id: number;
   state: 'queued' | 'working' | 'ready' | 'failed';
@@ -113,6 +113,26 @@ export interface ExplorationNode {
   owner?: string;
   blocked_reason?: string;
   created_at: string;
+}
+
+/** A foxguard static lead (dugaan): unproven until reproduced live. */
+export interface StaticLead {
+  id: number;
+  status: string | null;
+  vuln_class: string | null;
+  route: string | null;
+  file: string | null;
+  line: number | null;
+  rule_id: string | null;
+  severity: string | null;
+  summary: string | null;
+  confirmed_by: number | null;
+}
+
+export interface StaticLeadsResponse {
+  map: { summary?: string; detail?: string } | null;
+  leads: StaticLead[];
+  counts: { total?: number; terbukti?: number; belum_terbukti?: number };
 }
 
 export interface ActivityRecord {
@@ -406,7 +426,7 @@ export interface RaceResult {
 }
 
 @Injectable({ providedIn: 'root' })
-export class HavenApi {
+export class HuntrApi {
   private readonly http = inject(HttpClient);
   private readonly baseUrl =
     typeof window !== 'undefined' && window.location.port === '4200'
@@ -597,6 +617,10 @@ export class HavenApi {
       `${this.baseUrl}/tasks/${id}/activity`,
       quietly(),
     );
+  }
+
+  getStaticLeads(id: number): Observable<StaticLeadsResponse> {
+    return this.http.get<StaticLeadsResponse>(`${this.baseUrl}/tasks/${id}/static-leads`, quietly());
   }
 
   addHint(id: number, text: string): Observable<unknown> {

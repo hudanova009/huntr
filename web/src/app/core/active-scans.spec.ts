@@ -1,7 +1,7 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { TestBed } from '@angular/core/testing';
 import { Observable, Subject, of, throwError } from 'rxjs';
-import { ActiveScan, HavenApi } from '../api/haven-api';
+import { ActiveScan, HuntrApi } from '../api/huntr-api';
 import { activeScan } from '../testing';
 import { ActiveScans } from './active-scans';
 
@@ -13,7 +13,7 @@ describe('ActiveScans', () => {
 
   function start(): ActiveScans {
     ask = vi.fn(() => answer);
-    TestBed.configureTestingModule({ providers: [{ provide: HavenApi, useValue: { activeScans: ask } }] });
+    TestBed.configureTestingModule({ providers: [{ provide: HuntrApi, useValue: { activeScans: ask } }] });
     return TestBed.inject(ActiveScans);
   }
   const hide = (hidden: boolean) => {
@@ -53,7 +53,7 @@ describe('ActiveScans', () => {
     expect(ask).toHaveBeenCalledTimes(3);
   });
 
-  it('knows nothing before the first answer and while HAVEN is down', () => {
+  it('knows nothing before the first answer and while HUNTR is down', () => {
     answer = new Subject();
     const active = start();
     expect([active.known(), active.full()]).toEqual([false, false]);

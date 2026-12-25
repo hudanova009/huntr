@@ -210,7 +210,7 @@ pub async fn search_code(cfg: &SshTargetRecord, query: &str) -> Result<String> {
     }
     let handle = connect(cfg).await?;
     let cmd = format!(
-        "cd {} && grep -rnI --exclude-dir=node_modules --exclude-dir=vendor --exclude-dir=.git --exclude-dir=storage --exclude-dir=dist --exclude='*.haven.bak' --exclude='*.haven.tmp' -F {} . | head -n 35",
+        "cd {} && grep -rnI --exclude-dir=node_modules --exclude-dir=vendor --exclude-dir=.git --exclude-dir=storage --exclude-dir=dist --exclude='*.huntr.bak' --exclude='*.huntr.tmp' -F {} . | head -n 35",
         shell_escape(&root),
         shell_escape(q)
     );
@@ -291,7 +291,7 @@ pub async fn write_block(
         .await;
     }
 
-    let tmp_abs = format!("{}.haven.tmp", abs);
+    let tmp_abs = format!("{}.huntr.tmp", abs);
     let (file, bak, tmp) = (shell_escape(&abs), shell_escape(&backup_abs), shell_escape(&tmp_abs));
     // `cp -p` keeps the file's permissions on the copy that replaces it.
     run_step(
@@ -465,10 +465,10 @@ mod tests {
         assert!(list_root(&cfg).await.unwrap().contains(&"f.js".to_string()));
         assert!(search_code(&cfg, "b").await.unwrap().contains("f.js:2:"));
         let done = write_block(&cfg, "f.js", "a", "A", None).await.unwrap();
-        assert_eq!(done, WriteOutcome::Written { backup_rel: "f.js.haven.bak".into() });
+        assert_eq!(done, WriteOutcome::Written { backup_rel: "f.js.huntr.bak".into() });
         write_block(&cfg, "f.js", "c", "C", None).await.unwrap();
         assert_eq!(text("f.js"), "A\r\nb\r\nC\r\n");
-        assert_eq!(text("f.js.haven.bak"), "a\r\nb\r\nc\r\n");
+        assert_eq!(text("f.js.huntr.bak"), "a\r\nb\r\nc\r\n");
         assert_eq!(text("lama.js"), "a\r\nb\r\nc\r\n", "file ditulis di tempat, bukan diganti utuh");
 
         assert!(matches!(write_block(&cfg, "f.js", "z", "Z", None).await.unwrap(), WriteOutcome::Conflict(_)));
@@ -479,6 +479,6 @@ mod tests {
             .map(|e| e.unwrap().file_name().into_string().unwrap())
             .collect();
         names.sort();
-        assert_eq!(names, ["f.js", "f.js.haven.bak", "lama.js"], "tidak boleh ada berkas sementara tersisa");
+        assert_eq!(names, ["f.js", "f.js.huntr.bak", "lama.js"], "tidak boleh ada berkas sementara tersisa");
     }
 }

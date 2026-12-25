@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, linkedSignal, output, signal, untracked } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { Observable } from 'rxjs';
-import { CodeSourceSummary, FindingPatchRecord, FindingRecord, HavenApi, TaskRecord } from '../../api/haven-api';
+import { CodeSourceSummary, FindingPatchRecord, FindingRecord, HuntrApi, TaskRecord } from '../../api/huntr-api';
 import { errorText } from '../../core/http-error.interceptor';
 import { findingStatusLabel, patchStatusLabel, severityLabel } from '../../core/labels';
 import { LanguageService } from '../../core/language.service';
@@ -36,7 +36,7 @@ export class FindingCard {
   readonly version = input(0);
   readonly changed = output<void>();
 
-  private readonly api = inject(HavenApi);
+  private readonly api = inject(HuntrApi);
   private readonly confirm = inject(ConfirmService);
   protected readonly t = inject(LanguageService).t;
   protected readonly severity = severityLabel;

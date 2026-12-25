@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
-import { HavenApi, PendingApproval } from '../../api/haven-api';
+import { HuntrApi, PendingApproval } from '../../api/huntr-api';
 import { relativeTime } from '../../core/labels';
 import { LanguageService } from '../../core/language.service';
 import { perScan } from '../../core/per-scan';
@@ -112,7 +112,7 @@ import { Icon } from '../../ui/icon';
 })
 export class Approvals {
   private readonly store = inject(WebsiteStore);
-  private readonly api = inject(HavenApi);
+  private readonly api = inject(HuntrApi);
   private readonly language = inject(LanguageService);
   protected readonly t = this.language.t;
 

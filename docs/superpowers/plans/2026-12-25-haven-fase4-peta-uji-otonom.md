@@ -2,13 +2,13 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans. Steps use checkbox (`- [ ]`) syntax.
 
-**Goal:** HAVEN, setelah recon + verifikasi, masuk setiap identitas login (per-role) dan **menyusun sendiri** peta uji — alur fungsional (perilaku diharapkan vs aktual) + kasus keamanan di bawah autentikasi — lalu **menjalankannya sendiri** via browser, memunculkan temuan **Kerentanan** (`report_finding`) dan **Bug Fungsional** (`report_functional_bug`, tipe fungsional dari Fase 3).
+**Goal:** HUNTR, setelah recon + verifikasi, masuk setiap identitas login (per-role) dan **menyusun sendiri** peta uji — alur fungsional (perilaku diharapkan vs aktual) + kasus keamanan di bawah autentikasi — lalu **menjalankannya sendiri** via browser, memunculkan temuan **Kerentanan** (`report_finding`) dan **Bug Fungsional** (`report_functional_bug`, tipe fungsional dari Fase 3).
 
 **Architecture:** Memakai ulang mesin agen yang sudah ada (`run_agent_turns`, tool browser, kredensial, pool LLM, pola `run_verification_stage`). Yang baru: (1) tool agen `report_functional_bug` → `db.create_functional_bug`; (2) builder `functional_tools()` (set browser + kedua tool pelaporan); (3) prompt `FUNCTIONAL_MAP_PROMPT` (persona penyusun+pelari, di-`localized`); (4) tahap `run_functional_test_stage` di engine, di-gate flag config `functional_testing` (default mati), dijalankan setelah verifikasi bila ada kredensial + LLM terkonfigurasi.
 
 **Tech Stack:** Rust (Tokio/Axum/rusqlite), prompt LLM.
 
-**Spec:** `docs/superpowers/specs/2026-12-25-haven-autotest-remediation-design.md` (Fase 4)
+**Spec:** `docs/superpowers/specs/2026-12-25-huntr-autotest-remediation-design.md` (Fase 4)
 
 ## Global Constraints
 

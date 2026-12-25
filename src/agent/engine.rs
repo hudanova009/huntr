@@ -259,7 +259,7 @@ impl Engine {
         }
     }
 
-    /// Resume the scans that were running when HAVEN stopped: per website only
+    /// Resume the scans that were running when HUNTR stopped: per website only
     /// the newest one and not more than the limit, the others wait for the owner.
     pub fn resume_running_tasks(&self) {
         let _ = self.db.requeue_interrupted_fixes(None);
@@ -438,6 +438,7 @@ impl Engine {
             },
         ));
 
+        self.seed_foxguard(exploration_id).await;
         self.set_goals(exploration_id, &ledger).await;
 
         // Spawn N concurrent workers
@@ -620,11 +621,51 @@ impl Engine {
 
     /// Break the goal of the scan into steps, unless that is done. A busy AI is
     /// asked again: without steps the scan would soon look finished.
+    /// Semai analisis statis foxguard bila website punya folder kode lokal
+    /// dan biner tersedia. Mati diam-diam selain itu (bukan folder lokal), atau
+    /// mencatat satu fakta "dilewati" bila biner/jalannya gagal.
+    async fn seed_foxguard(&self, exploration_id: i64) {
+        use crate::agent::remediation::{resolve_code_source, CodeSource};
+        let Ok(CodeSource::Local(local)) = resolve_code_source(&self.db, exploration_id) else {
+            return;
+        };
+        let Some(bin) = crate::foxguard::locate_binary(&self.cfg) else {
+            crate::foxguard::seed_skipped(&self.db, exploration_id);
+            return;
+        };
+        let root = std::path::PathBuf::from(&local.app_root_path);
+        let seeds = match tokio::task::spawn_blocking(move || {
+            crate::foxguard::run(&bin, &root, Duration::from_secs(120))
+        })
+        .await
+        {
+            Ok(Ok(s)) => s,
+            _ => {
+                crate::foxguard::seed_skipped(&self.db, exploration_id);
+                return;
+            }
+        };
+        let _ = crate::foxguard::seed_into_graph(&self.db, exploration_id, &seeds);
+    }
+
     async fn set_goals(&self, exploration_id: i64, ledger: &BudgetLedger) {
         let Ok(Some(task)) = self.db.get_task(exploration_id) else {
             return;
         };
-        let input = format!("Task title: {}\nDescription: {}\nGoal: {}", task.title, task.description, task.goal);
+        let mut input =
+            format!("Task title: {}\nDescription: {}\nGoal: {}", task.title, task.description, task.goal);
+        if let Ok(facts) = self.db.list_nodes(exploration_id, Some("fact")) {
+            if let Some(mapf) = facts.iter().find(|n| {
+                n.payload.get("source").and_then(|v| v.as_str()) == Some("static_analysis")
+                    && n.payload.get("kind").and_then(|v| v.as_str()) != Some("lead")
+            }) {
+                let s = mapf.payload.get("summary").and_then(|v| v.as_str()).unwrap_or("");
+                let d = mapf.payload.get("detail").and_then(|v| v.as_str()).unwrap_or("");
+                if !s.is_empty() {
+                    input.push_str(&format!("\n\n[Analisis statis foxguard]\n{s}\n{d}"));
+                }
+            }
+        }
         while self.llm.has_configured_profile() && self.db.list_nodes(exploration_id, Some("goal")).is_ok_and(|goals| goals.is_empty()) {
             self.emit(exploration_id, "goals", "round", &tr!("Menyusun tujuan pengujian", "Breaking the goal into steps"));
             let Err(e) = self
@@ -1315,7 +1356,39 @@ mod tests {
         (t.status, t.end_reason, t.verification_status)
     }
 
-    /// An AI service that switches HAVEN to English while it answers the first call.
+    /// Tanpa folder kode lokal, seed foxguard diam: tak ada fakta statis.
+    #[tokio::test]
+    async fn seed_foxguard_skips_without_local_folder() {
+        let (eng, db) = test_engine();
+        let scan = scan_of(&db, "http://example.com");
+        eng.seed_foxguard(scan).await;
+        assert_eq!(db.list_static_leads(scan).unwrap().len(), 0);
+        assert!(db.list_nodes(scan, Some("fact")).unwrap().is_empty(), "tak ada fakta statis");
+    }
+
+    /// Dengan folder lokal + biner nyata (env HUNTR_FOXGUARD_PATH), dugaan tersemai.
+    #[tokio::test]
+    async fn seed_foxguard_seeds_leads_for_local_folder() {
+        let Some(bin) = std::env::var("HUNTR_FOXGUARD_PATH").ok() else {
+            return; // di-skip tanpa biner
+        };
+        let (mut eng, db) = test_engine();
+        eng.cfg.foxguard_path = Some(bin);
+        let scan = scan_of(&db, "http://a.id");
+        let site = db.website_id_of_task(scan).unwrap();
+        db.upsert_website_local_code(site, "sample", false).unwrap();
+        eng.seed_foxguard(scan).await;
+        assert!(!db.list_static_leads(scan).unwrap().is_empty(), "ada dugaan");
+        let facts = db.list_nodes(scan, Some("fact")).unwrap();
+        assert!(
+            facts.iter().any(|n| n.payload.get("source").and_then(|v| v.as_str())
+                == Some("static_analysis")
+                && n.payload.get("kind").and_then(|v| v.as_str()) != Some("lead")),
+            "fakta peta hadir"
+        );
+    }
+
+    /// An AI service that switches HUNTR to English while it answers the first call.
     #[tokio::test]
     async fn language_change_reaches_the_next_ai_turn() {
         use crate::i18n::{set_current, Lang};
@@ -1385,7 +1458,7 @@ mod tests {
         let (eng, db) = test_engine();
         let scans = [scan_of(&db, "http://a.id"), scan_of(&db, "http://a.id"), scan_of(&db, "http://b.id")];
         for scan in scans {
-            db.update_task_status(scan, "running").unwrap(); // as an older HAVEN could leave them
+            db.update_task_status(scan, "running").unwrap(); // as an older HUNTR could leave them
         }
         eng.resume_running_tasks();
         assert_eq!(scans.map(|s| end_of(&db, s).0), ["paused", "running", "running"]);

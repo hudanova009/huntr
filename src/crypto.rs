@@ -24,9 +24,9 @@ pub struct SecretBox {
 }
 
 impl SecretBox {
-    /// Load or initialize `secret.key` (env `HAVEN_SECRET_KEY` / `ARTEX_SECRET_KEY` > `<key_dir>/secret.key` > generate new).
+    /// Load or initialize `secret.key` (env `HUNTR_SECRET_KEY` / `ARTEX_SECRET_KEY` > `<key_dir>/secret.key` > generate new).
     pub fn init(key_dir: &Path) -> Result<Self> {
-        if let Ok(raw) = env::var("HAVEN_SECRET_KEY").or_else(|_| env::var("ARTEX_SECRET_KEY")) {
+        if let Ok(raw) = env::var("HUNTR_SECRET_KEY").or_else(|_| env::var("ARTEX_SECRET_KEY")) {
             if !raw.trim().is_empty() {
                 let key = parse_key32(&raw)?;
                 return Ok(Self { key });
@@ -109,7 +109,7 @@ impl SecretBox {
                     aad: aad.as_bytes(),
                 },
             )
-            .map_err(|_| anyhow!(tr!("Rahasia tersimpan ({}) tidak bisa dibuka: kunci HAVEN berbeda dari saat disimpan.", "The stored secret ({}) cannot be opened: HAVEN's key differs from when it was saved.", aad)))?;
+            .map_err(|_| anyhow!(tr!("Rahasia tersimpan ({}) tidak bisa dibuka: kunci HUNTR berbeda dari saat disimpan.", "The stored secret ({}) cannot be opened: HUNTR's key differs from when it was saved.", aad)))?;
         String::from_utf8(plain).map_err(|_| anyhow!("decrypt {}: invalid utf-8", aad))
     }
 

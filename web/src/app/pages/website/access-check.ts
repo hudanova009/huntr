@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, inject, input, signal } from '@angular/core';
-import { HavenApi, IdentityDiffResult } from '../../api/haven-api';
+import { HuntrApi, IdentityDiffResult } from '../../api/huntr-api';
 import { errorText } from '../../core/http-error.interceptor';
 import { LanguageService } from '../../core/language.service';
 import { fieldText } from '../../ui/code-source-form';
@@ -108,7 +108,7 @@ const opened = (status: number) => status >= 200 && status < 300;
 })
 export class AccessCheck {
   readonly scanId = input.required<number>();
-  private readonly api = inject(HavenApi);
+  private readonly api = inject(HuntrApi);
   protected readonly t = inject(LanguageService).t;
   protected readonly text = fieldText;
   protected readonly open = opened;

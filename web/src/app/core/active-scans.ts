@@ -1,17 +1,17 @@
 import { DestroyRef, Injectable, computed, inject, signal } from '@angular/core';
 import { Subscription } from 'rxjs';
-import { ActiveScan, HavenApi } from '../api/haven-api';
+import { ActiveScan, HuntrApi } from '../api/huntr-api';
 
 const BUSY_MS = 5_000;
 const IDLE_MS = 30_000;
 
-/** What HAVEN works on now, for every page. Asks again by itself. */
+/** What HUNTR works on now, for every page. Asks again by itself. */
 @Injectable({ providedIn: 'root' })
 export class ActiveScans {
-  private readonly api = inject(HavenApi);
+  private readonly api = inject(HuntrApi);
   private readonly answer = signal<{ limit: number; scans: ActiveScan[] } | null>(null);
 
-  /** False until HAVEN answers, and while it cannot be reached. */
+  /** False until HUNTR answers, and while it cannot be reached. */
   readonly known = computed(() => this.answer() !== null);
   /** Active scans, then finished ones whose fixes are still being prepared. */
   readonly scans = computed(() => this.answer()?.scans ?? []);

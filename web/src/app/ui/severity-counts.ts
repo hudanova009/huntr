@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core';
-import { Severity } from '../api/haven-api';
+import { Severity } from '../api/huntr-api';
 import { LanguageService } from '../core/language.service';
 import { SEVERITIES, severityLabel } from '../core/labels';
 

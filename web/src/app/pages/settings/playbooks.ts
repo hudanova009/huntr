@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
-import { HavenApi, SkillRecord } from '../../api/haven-api';
+import { HuntrApi, SkillRecord } from '../../api/huntr-api';
 import { errorText } from '../../core/http-error.interceptor';
 import { LanguageService } from '../../core/language.service';
 import { fieldText } from '../../ui/code-source-form';
@@ -111,7 +111,7 @@ interface Draft {
   `,
 })
 export class Playbooks {
-  private readonly api = inject(HavenApi);
+  private readonly api = inject(HuntrApi);
   private readonly confirm = inject(ConfirmService);
   protected readonly t = inject(LanguageService).t;
   protected readonly text = fieldText;

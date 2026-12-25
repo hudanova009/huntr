@@ -74,7 +74,7 @@ impl OobStore {
         let base = self
             .public_base_url
             .as_ref()
-            .ok_or_else(|| anyhow!(tr!("Penerima OOB belum diatur (isi HAVEN_OOB_PUBLIC_BASE_URL).", "The OOB listener is not set up (set HAVEN_OOB_PUBLIC_BASE_URL).")))?;
+            .ok_or_else(|| anyhow!(tr!("Penerima OOB belum diatur (isi HUNTR_OOB_PUBLIC_BASE_URL).", "The OOB listener is not set up (set HUNTR_OOB_PUBLIC_BASE_URL).")))?;
         let mut st = self.inner.lock().unwrap();
         let task_count = st.probes.values().filter(|p| p.task_id == task_id).count();
         if task_count >= MAX_TASK_PROBES {

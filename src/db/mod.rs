@@ -1176,6 +1176,19 @@ impl Database {
         Ok(out)
     }
 
+    /// Dugaan statis dari foxguard: node fakta bersumber `static_analysis`
+    /// dengan payload `kind == "lead"`. Fakta peta (bukan lead) tak termasuk.
+    pub fn list_static_leads(&self, exploration_id: i64) -> Result<Vec<ExplorationNode>> {
+        let facts = self.list_nodes(exploration_id, Some("fact"))?;
+        Ok(facts
+            .into_iter()
+            .filter(|n| {
+                n.payload.get("source").and_then(|v| v.as_str()) == Some("static_analysis")
+                    && n.payload.get("kind").and_then(|v| v.as_str()) == Some("lead")
+            })
+            .collect())
+    }
+
     pub fn claim_next_intent(&self, exploration_id: i64, worker_name: &str) -> Result<Option<ExplorationNode>> {
         let now = Utc::now().to_rfc3339();
         let conn = self.conn.lock().unwrap();
@@ -1212,6 +1225,17 @@ impl Database {
              updated_at=?3, completed_at=CASE WHEN ?4=1 THEN ?3 ELSE completed_at END
              WHERE id=?5",
             params![state, blocked_reason, now, completed as i32, node_id],
+        )?;
+        Ok(())
+    }
+
+    /// Ganti payload JSON sebuah node (dipakai untuk mempromosikan dugaan statis).
+    pub fn update_node_payload(&self, node_id: i64, payload: &Value) -> Result<()> {
+        let now = Utc::now().to_rfc3339();
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "UPDATE exploration_nodes SET payload=?1, updated_at=?2 WHERE id=?3",
+            params![payload.to_string(), now, node_id],
         )?;
         Ok(())
     }

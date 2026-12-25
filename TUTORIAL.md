@@ -1,9 +1,9 @@
-# Tutorial Lengkap & Bedah Arsitektur: ARTEX (Go) → HAVEN (Rust + Angular 22)
+# Tutorial Lengkap & Bedah Arsitektur: ARTEX (Go) → HUNTR (Rust + Angular 22)
 
 Dokumen ini berisi:
 1. **Bedah Mendalam Arsitektur `baarai/artex`** (hasil analisis langsung dari repositori `artex/`).
-2. **Perbandingan ARTEX (Go + Next.js) vs HAVEN (Rust + Angular 22)**.
-3. **Panduan Instalasi, Konfigurasi, dan Tutorial Penggunaan HAVEN langkah demi langkah**.
+2. **Perbandingan ARTEX (Go + Next.js) vs HUNTR (Rust + Angular 22)**.
+3. **Panduan Instalasi, Konfigurasi, dan Tutorial Penggunaan HUNTR langkah demi langkah**.
 
 ---
 
@@ -48,9 +48,9 @@ Graph Change (debounced) ──▶ Planner (memeriksa overview, coverage, stagna
 
 ---
 
-## 2. Perbandingan ARTEX (Go) vs HAVEN (Rust + Angular 22)
+## 2. Perbandingan ARTEX (Go) vs HUNTR (Rust + Angular 22)
 
-| Aspek | ARTEX (Upstream) | HAVEN (Rewrite) |
+| Aspek | ARTEX (Upstream) | HUNTR (Rewrite) |
 | --- | --- | --- |
 | **Backend** | Go (~440k LOC) | **Rust (Tokio + Axum 0.8)** |
 | **Frontend** | Next.js 16 + React 19 | **Angular 22.3** (2025 style guide tanpa `.component`, Zoneless, Signals, `@if`/`@for`) |
@@ -71,11 +71,11 @@ Graph Change (debounced) ──▶ Planner (memeriksa overview, coverage, stagna
 .
 ├── artex/                   # Repo asli baarai/artex (referensi Go + Next.js)
 ├── TUTORIAL.md              # Panduan & bedah arsitektur ini
-└── haven/                # Implementasi Rust + Angular 22
+└── huntr/                # Implementasi Rust + Angular 22
     ├── Cargo.toml
     ├── src/
     │   ├── main.rs          # CLI (serve, init-config, new-task, add-llm, report)
-    │   ├── config.rs        # Loader haven.json + env + fail-closed DSN redactor
+    │   ├── config.rs        # Loader huntr.json + env + fail-closed DSN redactor
     │   ├── crypto.rs        # AES-256-GCM (AAD) + HS256 JWT
     │   ├── db/mod.rs        # Dual-Graph SQLite WAL persistence
     │   ├── llm/mod.rs       # Multi-provider LLM Pool (Anthropic/OpenAI/Responses/Ollama)
@@ -90,7 +90,7 @@ Graph Change (debounced) ──▶ Planner (memeriksa overview, coverage, stagna
     └── web/                 # Frontend Angular 22 (tanpa .component suffix)
         └── src/app/
             ├── app.ts / app.html / app.css
-            ├── api/haven-api.ts
+            ├── api/huntr-api.ts
             └── pages/
                 ├── dashboard/    (dashboard.ts, dashboard.html)
                 ├── tasks/        (tasks.ts, tasks.html)
@@ -111,43 +111,43 @@ Pastikan sudah terpasang:
 
 ### Langkah 1 — Build Frontend Angular 22 (Produksi)
 ```powershell
-cd haven\web
+cd huntr\web
 npm install
 npm run build
 ```
-Output produksi akan terbentuk di `haven/web/dist/web/browser/` yang otomatis dilayani oleh server Rust!
+Output produksi akan terbentuk di `huntr/web/dist/web/browser/` yang otomatis dilayani oleh server Rust!
 
 ### Langkah 2 — Build & Test Backend Rust
 ```powershell
-cd haven
+cd huntr
 cargo test
 cargo build --release
 ```
-Binary tunggal akan tersedia di `haven/target/release/haven.exe` (atau `./target/release/haven` di Linux/macOS).
+Binary tunggal akan tersedia di `huntr/target/release/huntr.exe` (atau `./target/release/huntr` di Linux/macOS).
 
 ---
 
 ## 5. Tutorial Penggunaan Langkah demi Langkah
 
 ### Mode A — Menjalankan Full-Stack Satu Server (Direkomendasikan)
-Jalankan dari folder `haven/`:
+Jalankan dari folder `huntr/`:
 ```powershell
 cargo run --release -- serve
 ```
-HAVEN akan langsung menjalankan:
+HUNTR akan langsung menjalankan:
 - **Web Panel Angular 22 + REST API**: `http://127.0.0.1:8787`
 - **Recording HTTP Proxy**: `http://127.0.0.1:8788`
-- **SQLite Database + Enkripsi Kunci**: otomatis dibuat di `./data/haven.db` dan `./keys/secret.key`
+- **SQLite Database + Enkripsi Kunci**: otomatis dibuat di `./data/huntr.db` dan `./keys/secret.key`
 
 ### Mode B — Mode Development (Hot-Reload Angular + Rust)
 Terminal 1 (Rust API + Proxy):
 ```powershell
-cd haven
+cd huntr
 cargo run -- serve
 ```
 Terminal 2 (Angular 22 Dev Server di port `4200`, otomatis mengarah ke Rust API `:8787`):
 ```powershell
-cd haven\web
+cd huntr\web
 npm start
 ```
 Buka browser ke `http://localhost:4200`.
@@ -185,9 +185,9 @@ $env:OPENAI_API_KEY="sk-..."
 # atau
 $env:ANTHROPIC_API_KEY="sk-ant-..."
 # atau Ollama
-$env:HAVEN_LLM_PROVIDER="ollama"
-$env:HAVEN_LLM_MODEL="qwen2.5-coder:14b"
-$env:HAVEN_LLM_BASE_URL="http://127.0.0.1:11434/v1"
+$env:HUNTR_LLM_PROVIDER="ollama"
+$env:HUNTR_LLM_MODEL="qwen2.5-coder:14b"
+$env:HUNTR_LLM_BASE_URL="http://127.0.0.1:11434/v1"
 ```
 
 ---
@@ -246,8 +246,8 @@ Buka menu **Tasks & Dual-Graph**:
 ### Langkah 6: Mengaktifkan OOB Callback Listener (Blind SSRF / XXE / RCE)
 Jika Anda memiliki alamat/IP yang dapat dijangkau target:
 ```powershell
-$env:HAVEN_OOB_HTTP_ADDR="0.0.0.0:9000"
-$env:HAVEN_OOB_PUBLIC_BASE_URL="http://your-public-ip:9000"
+$env:HUNTR_OOB_HTTP_ADDR="0.0.0.0:9000"
+$env:HUNTR_OOB_PUBLIC_BASE_URL="http://your-public-ip:9000"
 cargo run --release -- serve
 ```
 Worker akan otomatis memiliki tool `oob_allocate` (membuat URL unik `/cb/oob_<hex>` terisolasi per task) dan `oob_poll` untuk memeriksa callback masuk.
@@ -269,44 +269,44 @@ Worker akan otomatis memiliki tool `oob_allocate` (membuat URL unik `/cb/oob_<he
 
 | Variable | Default | Fungsi |
 | --- | --- | --- |
-| `HAVEN_ADDR` | `127.0.0.1:8787` | Alamat server REST API & UI Angular |
-| `HAVEN_PROXY_ADDR` | `127.0.0.1:8788` | Alamat Recording HTTP Proxy |
-| `HAVEN_DATA_DIR` | `./data` | Direktori SQLite & blob traffic/evidence |
-| `HAVEN_KEY_DIR` | `./keys` | Direktori `secret.key` (AES-256-GCM) & `jwt.key` |
-| `HAVEN_SECRET_KEY` | *(auto-generate)* | Kunci master 32-byte (hex/base64) |
-| `HAVEN_WORKERS` | `3` | Jumlah worker paralel per task |
-| `HAVEN_NOISE_PROFILE` | `off` | `off`, `quiet`, `balanced`, `aggressive` |
-| `HAVEN_UNTRUSTED_BOUNDARY` | `true` | `0`/`false` untuk menonaktifkan tag nonce |
-| `HAVEN_TASK_BUDGET_TOKENS` | `0` (unlimited) | Batas total token per task |
-| `HAVEN_TASK_BUDGET_TURNS` | `0` (unlimited) | Batas total LLM turn per task |
-| `HAVEN_INTENT_BUDGET_TURNS` | `0` (unlimited) | Batas turn per worker intent |
-| `HAVEN_OOB_HTTP_ADDR` | *(off)* | Alamat bind listener OOB (misal `0.0.0.0:9000`) |
-| `HAVEN_OOB_PUBLIC_BASE_URL` | *(off)* | URL publik callback OOB |
+| `HUNTR_ADDR` | `127.0.0.1:8787` | Alamat server REST API & UI Angular |
+| `HUNTR_PROXY_ADDR` | `127.0.0.1:8788` | Alamat Recording HTTP Proxy |
+| `HUNTR_DATA_DIR` | `./data` | Direktori SQLite & blob traffic/evidence |
+| `HUNTR_KEY_DIR` | `./keys` | Direktori `secret.key` (AES-256-GCM) & `jwt.key` |
+| `HUNTR_SECRET_KEY` | *(auto-generate)* | Kunci master 32-byte (hex/base64) |
+| `HUNTR_WORKERS` | `3` | Jumlah worker paralel per task |
+| `HUNTR_NOISE_PROFILE` | `off` | `off`, `quiet`, `balanced`, `aggressive` |
+| `HUNTR_UNTRUSTED_BOUNDARY` | `true` | `0`/`false` untuk menonaktifkan tag nonce |
+| `HUNTR_TASK_BUDGET_TOKENS` | `0` (unlimited) | Batas total token per task |
+| `HUNTR_TASK_BUDGET_TURNS` | `0` (unlimited) | Batas total LLM turn per task |
+| `HUNTR_INTENT_BUDGET_TURNS` | `0` (unlimited) | Batas turn per worker intent |
+| `HUNTR_OOB_HTTP_ADDR` | *(off)* | Alamat bind listener OOB (misal `0.0.0.0:9000`) |
+| `HUNTR_OOB_PUBLIC_BASE_URL` | *(off)* | URL publik callback OOB |
 
-> **Peringatan Etika & Legal**: Gunakan HAVEN **hanya** pada sistem, jaringan, dan aplikasi yang Anda miliki atau memiliki izin tertulis resmi untuk diuji (*authorized penetration testing*).
+> **Peringatan Etika & Legal**: Gunakan HUNTR **hanya** pada sistem, jaringan, dan aplikasi yang Anda miliki atau memiliki izin tertulis resmi untuk diuji (*authorized penetration testing*).
 
 
 ---
 
-## 9. Fitur Baru HAVEN v2 (Enterprise Pentest + Greybox Code Patch)
+## 9. Fitur Baru HUNTR v2 (Enterprise Pentest + Greybox Code Patch)
 
-HAVEN v2 melengkapi engine dengan 6 modul utama untuk audit aplikasi nyata (termasuk aplikasi SPA Angular/React/Vue dan standar audit OWASP WSTG v4.2 / BSSN):
+HUNTR v2 melengkapi engine dengan 6 modul utama untuk audit aplikasi nyata (termasuk aplikasi SPA Angular/React/Vue dan standar audit OWASP WSTG v4.2 / BSSN):
 
 1. **📚 Standard OWASP WSTG v4.2 / BSSN Skills + Custom Skills Manager**
-   - 10 modul playbook standar otomatis dimuat dari folder `haven/skills/` ke SQLite saat startup (`01-recon-info-gathering.md` hingga `10-cryptography-wire.md`).
+   - 10 modul playbook standar otomatis dimuat dari folder `huntr/skills/` ke SQLite saat startup (`01-recon-info-gathering.md` hingga `10-cryptography-wire.md`).
    - Buka menu **Skills & Setup → 📚 Skills & Playbooks** untuk mengaktifkan/menonaktifkan modul, mengedit checklist Markdown, atau menambahkan **Custom Skill** mandiri sesuai standar aplikasi internal Anda.
 2. **🔑 Multi-Role Test Credentials Vault & Access Control Matrix (`identity_diff`)**
    - Buka **Scans & Browser → Pilih Scan → Tab 🔑 Test Accounts**.
    - Tambahkan akun uji multi-role (misal: `Admin`, `Operator`, `User A`, `User B`) dengan username/password, Bearer token, atau session cookie — seluruh rahasia terenkripsi **AES-256-GCM**.
    - Gunakan **Uji Access Control Matrix (Identity Diff)** untuk mengetes 1 endpoint sekaligus sebagai `Guest` + semua Role terdaftar guna mendeteksi IDOR/BOLA/BFLA secara deterministik.
 3. **🖥️ Autonomous Playwright / Chromium Browser Agent + Live View & Take-Over**
-   - Dijalankan otomatis oleh sidecar `haven/browser-agent/server.mjs` (menggunakan Chrome/Edge yang sudah terpasang).
+   - Dijalankan otomatis oleh sidecar `huntr/browser-agent/server.mjs` (menggunakan Chrome/Edge yang sudah terpasang).
    - Buka **Scans & Browser → Tab 🖥️ Live Browser** untuk melihat screenshot layar Chromium secara real-time, riwayat aksi klik/ketik AI, daftar XHR/Fetch API yang otomatis tertangkap, serta tombol **✋ Pause / Take-Over** bila Anda ingin mengambil alih browser sementara (misal untuk melewati login OTP/SSO).
 4. **🔌 Dev Server SSH Greybox Scanner + GitLab-Style Red/Green Diff + 1-Klik Fix**
    - Buka **Scans & Browser → Tab 🔌 Dev Server SSH** untuk memasukkan Host, Port, Username, Password / Private Key (terenkripsi AES-256-GCM), dan `app_root_path` (Path Jail ketat — traversal `..` diblokir di level Rust).
    - Setelah temuan muncul di **Results & Patches → 🛡️ Findings & Code Patches**, klik **🔧 Analisis Kode & Buat Patch (SSH)**.
    - Review **GitLab-Style Diff** (baris lama berlatar **merah**, baris perbaikan berlatar **hijau**), lalu klik:
-     - **✅ Accept & Apply**: membuat backup otomatis `*.haven.bak` (dan opsional git branch `haven/fix-*`) lalu menulis perbaikan.
+     - **✅ Accept & Apply**: membuat backup otomatis `*.huntr.bak` (dan opsional git branch `huntr/fix-*`) lalu menulis perbaikan.
      - **🧪 Auto-Retest**: memutar ulang traffic PoC untuk memverifikasi celah sudah tertutup.
      - **↩ Rollback**: mengembalikan file ke versi asli kapan saja.
 5. **📊 Real-Time Scan Progress (`0%–100%`) & Fase Audit**

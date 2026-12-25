@@ -104,6 +104,7 @@ pub fn build_router(state: AppState, static_dir: Option<PathBuf>) -> Router {
         .route("/tasks/{id}/finish", post(finish_task))
         .route("/tasks/{id}/flags", put(update_task_flags))
         .route("/tasks/{id}/graph", get(get_task_graph))
+        .route("/tasks/{id}/static-leads", get(get_task_static_leads))
         .route("/tasks/{id}/activity", get(get_task_activity))
         .route("/tasks/{id}/hint", post(add_task_hint))
         .route("/tasks/{id}/report", get(get_task_report))
@@ -223,7 +224,7 @@ fn ui_service(dir: PathBuf, index: PathBuf) -> Router {
 }
 
 pub async fn serve(listener: TcpListener, state: AppState, static_dir: Option<PathBuf>) -> Result<()> {
-    tracing::info!("HAVEN server listening on http://{}", listener.local_addr()?);
+    tracing::info!("HUNTR server listening on http://{}", listener.local_addr()?);
     let app = build_router(state, static_dir);
     axum::serve(listener, app).await?;
     Ok(())
@@ -239,7 +240,7 @@ async fn health(State(st): State<AppState>) -> Json<Value> {
     let pending = st.db.list_pending_approvals(None, true).map(|v| v.len()).unwrap_or(0);
     Json(json!({
         "status": "ok",
-        "name": "HAVEN",
+        "name": "HUNTR",
         "version": env!("CARGO_PKG_VERSION"),
         "llm_configured": st.llm.has_configured_profile(),
         "noise_profile": st.egress.profile().name,
@@ -263,7 +264,7 @@ struct LanguageReq {
     language: String,
 }
 
-/// Switch everything HAVEN writes from now on: messages, AI output, reports and playbooks.
+/// Switch everything HUNTR writes from now on: messages, AI output, reports and playbooks.
 async fn set_language(State(st): State<AppState>, Json(req): Json<LanguageReq>) -> Result<Json<Value>, ApiError> {
     let Some(lang) = Lang::parse(&req.language) else {
         return Err(ApiError {
@@ -487,6 +488,52 @@ async fn get_task_graph(
         "nodes": nodes,
         "edges": edges,
         "overview": overview
+    })))
+}
+
+/// Dugaan statis foxguard untuk sebuah scan: fakta peta + daftar dugaan +
+/// ringkasan hitungan. Dipakai panel "Petunjuk statis".
+async fn get_task_static_leads(
+    State(st): State<AppState>,
+    AxumPath(id): AxumPath<i64>,
+) -> Result<Json<Value>, ApiError> {
+    let lead_nodes = st.db.list_static_leads(id)?;
+    let map = st
+        .db
+        .list_nodes(id, Some("fact"))?
+        .into_iter()
+        .find(|n| {
+            n.payload.get("source").and_then(|v| v.as_str()) == Some("static_analysis")
+                && n.payload.get("kind").and_then(|v| v.as_str()) != Some("lead")
+        })
+        .map(|n| n.payload);
+    let total = lead_nodes.len();
+    let terbukti = lead_nodes
+        .iter()
+        .filter(|n| n.payload.get("status").and_then(|v| v.as_str()) == Some("terbukti"))
+        .count();
+    let leads: Vec<Value> = lead_nodes
+        .into_iter()
+        .map(|n| {
+            let p = &n.payload;
+            json!({
+                "id": n.id,
+                "status": p.get("status"),
+                "vuln_class": p.get("vuln_class"),
+                "route": p.get("route"),
+                "file": p.get("file"),
+                "line": p.get("line"),
+                "rule_id": p.get("rule_id"),
+                "severity": p.get("severity"),
+                "summary": p.get("summary"),
+                "confirmed_by": p.get("confirmed_by"),
+            })
+        })
+        .collect();
+    Ok(Json(json!({
+        "map": map,
+        "leads": leads,
+        "counts": { "total": total, "terbukti": terbukti, "belum_terbukti": total - terbukti }
     })))
 }
 

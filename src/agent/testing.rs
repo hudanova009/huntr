@@ -67,7 +67,7 @@ pub async fn until(what: &str, done: impl Fn() -> bool) {
 
 pub fn test_engine() -> (Engine, Database) {
     let db = Database::open_in_memory(crate::crypto::SecretBox::from_bytes([7u8; 32])).unwrap();
-    let tmp = std::env::temp_dir().join(format!("haven-eng-{}", uuid::Uuid::new_v4()));
+    let tmp = std::env::temp_dir().join(format!("huntr-eng-{}", uuid::Uuid::new_v4()));
     let mut eng = Engine::new(
         AppConfig::default(),
         db.clone(),

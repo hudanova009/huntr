@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
-import { FindingRecord, HavenApi, Severity } from '../../api/haven-api';
+import { FindingRecord, HuntrApi, Severity } from '../../api/huntr-api';
 import { SET_ASIDE, SEVERITIES, findingStatusLabel, severityLabel } from '../../core/labels';
 import { LanguageService } from '../../core/language.service';
 import { perScan } from '../../core/per-scan';
@@ -134,7 +134,7 @@ const rank = (f: FindingRecord) => {
 })
 export class Findings {
   protected readonly store = inject(WebsiteStore);
-  protected readonly api = inject(HavenApi);
+  protected readonly api = inject(HuntrApi);
   protected readonly t = inject(LanguageService).t;
   protected readonly formats = [
     { id: 'md', name: 'Markdown' },

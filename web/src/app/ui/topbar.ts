@@ -13,9 +13,9 @@ import { Icon } from './icon';
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <header>
-      <a class="brand" routerLink="/" [attr.aria-label]="'HAVEN, ' + t().topbar.home">
-        <img class="mark" src="logo.png" width="42" height="42" alt="" />
-        <span class="name">HAVEN</span>
+      <a class="brand" routerLink="/" [attr.aria-label]="'HUNTR, ' + t().topbar.home">
+        <img class="mark" src="huntr-logo.png" width="42" height="42" alt="" />
+        <span class="name">HUNTR</span>
       </a>
       <div class="crumbs"><ng-content /></div>
       @if (aiMissing()) {

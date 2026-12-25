@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input, signal } from '@angular/core';
-import { DiffLine, FindingPatchRecord } from '../../api/haven-api';
+import { DiffLine, FindingPatchRecord } from '../../api/huntr-api';
 import { foldUnchanged, toPairs } from '../../core/diff-pairs';
 import { LanguageService } from '../../core/language.service';
 

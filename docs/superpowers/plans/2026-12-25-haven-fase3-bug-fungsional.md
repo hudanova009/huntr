@@ -8,7 +8,7 @@
 
 **Tech Stack:** Rust (rusqlite), Angular 22 + vitest.
 
-**Spec:** `docs/superpowers/specs/2026-12-25-haven-autotest-remediation-design.md` (Fase 3)
+**Spec:** `docs/superpowers/specs/2026-12-25-huntr-autotest-remediation-design.md` (Fase 3)
 
 ## Global Constraints
 
@@ -73,7 +73,7 @@ Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>"
 ### Task 2: UI — filter tipe + penyajian Bug Fungsional
 
 **Files:**
-- Modify: `web/src/app/api/haven-api.ts` (`FindingRecord.finding_type`)
+- Modify: `web/src/app/api/huntr-api.ts` (`FindingRecord.finding_type`)
 - Modify: `web/src/app/pages/findings/findings.html` + `findings.ts` (filter + badge + label kontekstual)
 - Test: `web/src/app/pages/findings/findings.spec.ts`
 
@@ -95,7 +95,7 @@ it('memfilter temuan berdasarkan tipe', async () => {
 - [ ] **Step 2: Run → GAGAL** (`cd web && npx ng test --watch=false`).
 
 - [ ] **Step 3: Implementasi**
-  - `haven-api.ts`: `FindingRecord` tambah `finding_type: string`.
+  - `huntr-api.ts`: `FindingRecord` tambah `finding_type: string`.
   - `findings.ts`: signal `typeFilter = signal<'all'|'keamanan'|'fungsional'>('all')`; computed/method `filteredFindings()` memfilter `findings()` by tipe; ganti `@for (f of findings())` → `filteredFindings()`.
   - `findings.html`: baris tombol filter (Semua / 🛡️ Kerentanan / 🐞 Bug Fungsional); di kepala kartu tambah pill tipe (`f.finding_type === 'fungsional' ? '🐞 Bug Fungsional' : '🛡️ Kerentanan'`); untuk fungsional, label seksi kontekstual (`Penjelasan`→`Perilaku (diharapkan vs aktual)`, `Bukti (PoC)`→`Langkah reproduksi`).
 
@@ -104,7 +104,7 @@ it('memfilter temuan berdasarkan tipe', async () => {
 - [ ] **Step 5: Commit**
 
 ```bash
-git add web/src/app/api/haven-api.ts web/src/app/pages/findings/findings.html web/src/app/pages/findings/findings.ts web/src/app/pages/findings/findings.spec.ts
+git add web/src/app/api/huntr-api.ts web/src/app/pages/findings/findings.html web/src/app/pages/findings/findings.ts web/src/app/pages/findings/findings.spec.ts
 git commit -m "feat(ui): finding type filter + functional-bug presentation
 
 Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>"

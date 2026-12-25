@@ -141,7 +141,7 @@ fn summary(st: &AppState, site: &WebsiteRecord, scans: &[TaskRecord]) -> Result<
     };
     let mut value = json!(site);
     value["screenshot_pending"] = json!(is_pending(st, site.id));
-    value["screenshot_error"] = json!(screenshot_reason(&site.screenshot_error));
+    value["screenshot_error"] = json!(screenshot_reason(&site.url, &site.screenshot_error));
     value["scan_count"] = json!(scans.len());
     value["last_scan"] = match scans.first() {
         Some(scan) => scan_json(st, scan)?,
@@ -1037,6 +1037,56 @@ pub(super) mod tests {
         for action in ["start", "pause"] {
             assert_eq!(a.call("POST", &format!("/tasks/99/{action}"), Value::Null).await.0, StatusCode::NOT_FOUND);
         }
+    }
+
+    #[tokio::test]
+    async fn static_leads_endpoint_lists_map_and_leads() {
+        use crate::foxguard::normalize::{FactSeed, LeadSeed, Seeds};
+        let a = app();
+        let site = a.add(json!({"name": "A", "url": "http://a.id"})).await;
+        let scan = a.state.db.create_website_scan(site, "S", "", "g", "custom", true, false, false).unwrap().id;
+        let seeds = Seeds {
+            map_fact: FactSeed {
+                summary: "34 route; 8 tanpa penjaga".into(),
+                detail: "GET /api/admin/users (server.js:1)".into(),
+            },
+            leads: vec![
+                LeadSeed {
+                    summary: "route".into(),
+                    vuln_class: "otorisasi".into(),
+                    route: Some("GET /api/admin/users".into()),
+                    file: "server.js".into(),
+                    line: 1,
+                    rule_id: "missing-guard".into(),
+                    severity: "HIGH".into(),
+                },
+                LeadSeed {
+                    summary: "md5".into(),
+                    vuln_class: "kripto-lemah".into(),
+                    route: None,
+                    file: "db.js".into(),
+                    line: 3,
+                    rule_id: "js/x".into(),
+                    severity: "MEDIUM".into(),
+                },
+            ],
+        };
+        crate::foxguard::seed_into_graph(&a.state.db, scan, &seeds).unwrap();
+
+        let body = a.get(&format!("/tasks/{scan}/static-leads")).await;
+        assert_eq!(body["leads"].as_array().unwrap().len(), 2, "{body}");
+        assert_eq!(body["counts"]["total"], 2);
+        assert_eq!(body["counts"]["belum_terbukti"], 2);
+        assert!(body["map"]["summary"].as_str().unwrap().contains("tanpa penjaga"));
+        let routes: Vec<_> = body["leads"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|l| l["rule_id"] == "missing-guard")
+            .collect();
+        assert_eq!(routes.len(), 1);
+        assert_eq!(routes[0]["status"], "belum_terbukti");
+        assert_eq!(routes[0]["route"], "GET /api/admin/users");
     }
 
     #[tokio::test]

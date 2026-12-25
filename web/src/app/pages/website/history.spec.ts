@@ -2,7 +2,7 @@ import { Component } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { Router, provideRouter } from '@angular/router';
 import { Subject, of } from 'rxjs';
-import { ActiveScan, HavenApi, TaskRecord } from '../../api/haven-api';
+import { ActiveScan, HuntrApi, TaskRecord } from '../../api/huntr-api';
 import { WebsiteStore } from '../../core/website-store';
 import { Question, ConfirmService } from '../../ui/confirm';
 import { activeScan, press, scan, site, textOf } from '../../testing';
@@ -32,7 +32,7 @@ describe('History', () => {
       providers: [
         provideRouter([{ path: '**', component: Blank }]),
         WebsiteStore,
-        { provide: HavenApi, useValue: api },
+        { provide: HuntrApi, useValue: api },
         { provide: ConfirmService, useValue: { ask } },
       ],
     });
@@ -84,9 +84,9 @@ describe('History', () => {
     const { ask, api, remove } = open();
     await remove(9);
     expect(ask.mock.calls[0][0].message).toContain('2 perbaikan');
-    expect(ask.mock.calls[0][0].message).toContain('.haven.bak');
+    expect(ask.mock.calls[0][0].message).toContain('.huntr.bak');
     await remove(3);
-    expect(ask.mock.calls[1][0].message).not.toContain('.haven.bak');
+    expect(ask.mock.calls[1][0].message).not.toContain('.huntr.bak');
     expect(api.deleteTask).not.toHaveBeenCalled(); // both were answered with "no"
   });
 

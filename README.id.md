@@ -1,8 +1,8 @@
 <div align="center">
 
-<img src="assets/haven-logo.png" alt="HAVEN" width="160" height="160" />
+<img src="assets/huntr-logo.png" alt="HUNTR" width="160" height="160" />
 
-# HAVEN
+# HUNTR
 
 **Uji penetrasi otonom yang selalu menyimpan buktinya.**
 
@@ -10,7 +10,7 @@
 
 Keamanan ofensif multi-agen, self-hosted — ditulis dengan Rust. Perencana (planner) memecah sebuah tujuan menjadi intent, worker menjalankan tool HTTP dan browser sungguhan, dan setiap temuan ditautkan ke request dan response yang membuktikannya.
 
-[![Release](https://img.shields.io/badge/release-v0.1.0-6C4BF5)](https://github.com/hudanova014/haven/releases)
+[![Release](https://img.shields.io/badge/release-v0.1.0-6C4BF5)](https://github.com/hudanova014/huntr/releases)
 [![License](https://img.shields.io/badge/license-AGPL--3.0-6C4BF5)](LICENSE)
 [![Rust](https://img.shields.io/badge/Rust-stable-6C4BF5?logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Angular](https://img.shields.io/badge/Angular-22-6C4BF5?logo=angular&logoColor=white)](https://angular.dev/)
@@ -25,7 +25,7 @@ Keamanan ofensif multi-agen, self-hosted — ditulis dengan Rust. Perencana (pla
 
 ---
 
-HAVEN adalah platform uji penetrasi berbasis LLM yang self-hosted. Ini **bukan sekadar pembungkus chat di atas sebuah scanner**. Perencana memecah tujuan yang diizinkan menjadi intent; worker otonom menjalankan tool sungguhan — raw HTTP, recording proxy, dan browser Playwright langsung — terhadap target yang Anda miliki; lalu tahap verifikasi yang wajib membuka kembali setiap temuan, masuk ulang sebagai tiap akun uji, sebelum temuan itu sampai ke laporan.
+HUNTR adalah platform uji penetrasi berbasis LLM yang self-hosted. Ini **bukan sekadar pembungkus chat di atas sebuah scanner**. Perencana memecah tujuan yang diizinkan menjadi intent; worker otonom menjalankan tool sungguhan — raw HTTP, recording proxy, dan browser Playwright langsung — terhadap target yang Anda miliki; lalu tahap verifikasi yang wajib membuka kembali setiap temuan, masuk ulang sebagai tiap akun uji, sebelum temuan itu sampai ke laporan.
 
 - **Menjelajah, bukan sekadar mengobrol.** Worker mengendalikan browser dan HTTP sungguhan, memanen aset dan endpoint, lalu menelusuri attack surface yang ditemukan.
 - **Dua graf, satu jejak audit.** *Asset graph* berisi apa yang ada dan *exploration graph* berisi apa yang sudah dicoba — sehingga cakupan dan bukti tak pernah menebak-nebak.
@@ -71,13 +71,13 @@ cargo build --release
 cd browser-agent && npm install && cd ..
 
 # 4. Buat config awal, lalu jalankan
-./target/release/haven init-config
-./target/release/haven serve
+./target/release/huntr init-config
+./target/release/huntr serve
 ```
 
 Buka **http://127.0.0.1:8787**, tambahkan layanan AI di **Pengaturan → Layanan AI** (key gratis Groq atau Gemini sudah cukup), lalu tambahkan website Anda dan mulai scan pertamanya. Bahasa diganti di **Pengaturan → Bahasa / Language**.
 
-> **Izin dulu.** Arahkan HAVEN hanya ke sistem yang Anda miliki atau yang secara eksplisit Anda diizinkan untuk menguji. Lihat [Keamanan & penafian](#keamanan--penafian).
+> **Izin dulu.** Arahkan HUNTR hanya ke sistem yang Anda miliki atau yang secara eksplisit Anda diizinkan untuk menguji. Lihat [Keamanan & penafian](#keamanan--penafian).
 
 ---
 
@@ -85,7 +85,7 @@ Buka **http://127.0.0.1:8787**, tambahkan layanan AI di **Pengaturan → Layanan
 
 ### Arsitektur dua-graf: asset graph + exploration graph
 
-HAVEN menyimpan dua graf terpisah agar *apa yang ada* dan *apa yang sudah dicoba* tak pernah bercampur. Perencana membaca keduanya untuk menentukan intent berikutnya, dan laporan dibangun dari edge terverifikasi pada exploration graph.
+HUNTR menyimpan dua graf terpisah agar *apa yang ada* dan *apa yang sudah dicoba* tak pernah bercampur. Perencana membaca keduanya untuk menentukan intent berikutnya, dan laporan dibangun dari edge terverifikasi pada exploration graph.
 
 ```mermaid
 flowchart LR
@@ -132,20 +132,20 @@ Status tersimpan di **database SQLite mode WAL** tertanam — task, graf ganda, 
 - **Dua scan sekaligus.** *Scan aktif* di bagian atas setiap halaman menunjukkan apa yang sedang berjalan dan sudah sampai mana, dan satu klik memindahkan Anda di antaranya. Batasnya bisa diubah di **Pengaturan → Kecepatan**; scan yang tidak muat ditolak beserta alasannya.
 - **Temuan terikat trafik.** Tiap temuan merujuk request dan response persis yang ditangkap recording proxy atau tool raw-HTTP.
 - **Browser langsung, terekam.** Sidecar Playwright mengendalikan Chrome/Edge sungguhan; operator bisa menonton langsung, mengambil alih sesi, atau membiarkan agen berjalan.
-- **Laporan tiga format.** Ekspor scan apa pun sebagai Markdown, CSV, atau JSON — langsung dari UI atau `haven report`.
+- **Laporan tiga format.** Ekspor scan apa pun sebagai Markdown, CSV, atau JSON — langsung dari UI atau `huntr report`.
 
 ### Kendali tanpa memperlambat
 
 - **Scope lock.** Worker hanya boleh menyentuh host dan port di dalam scope yang diizinkan; selebihnya ditolak di interceptor.
-- **Perintah shell perlu perhatian khusus.** Perintah yang menyebut port milik HAVEN sendiri ditolak dan yang menyebut host di luar scope menunggu persetujuan Anda, tetapi shell-nya berjalan dengan hak pengguna Anda dan bisa menyembunyikan alamat. Untuk perlindungan terkuat, tambahkan aturan *tanya* untuk `bash_exec` dan biarkan Turbo mati, karena Turbo menyetujui sendiri aturan *tanya*.
+- **Perintah shell perlu perhatian khusus.** Perintah yang menyebut port milik HUNTR sendiri ditolak dan yang menyebut host di luar scope menunggu persetujuan Anda, tetapi shell-nya berjalan dengan hak pengguna Anda dan bisa menyembunyikan alamat. Untuk perlindungan terkuat, tambahkan aturan *tanya* untuk `bash_exec` dan biarkan Turbo mati, karena Turbo menyetujui sendiri aturan *tanya*.
 - **Persetujuan + Turbo.** Aksi berisiko berhenti untuk persetujuan secara bawaan; Turbo menyetujui otomatis aturan *tanya* yang dalam scope, sementara aturan *tolak* tetap memblokir.
 - **Budget + circuit breaker.** Budget per-task dan circuit breaker multi-LLM menjaga sebuah run agar tak membengkak biaya atau macet pada penyedia yang mati.
 
 ### Dari temuan ke perbaikan
 
-- **Perbaikan disiapkan sendiri.** Atur folder kode atau server SSH, lalu HAVEN mencari kode penyebab setiap temuan selagi scan masih berjalan. Satu perbaikan bisa menutup beberapa temuan yang sebabnya sama.
+- **Perbaikan disiapkan sendiri.** Atur folder kode atau server SSH, lalu HUNTR mencari kode penyebab setiap temuan selagi scan masih berjalan. Satu perbaikan bisa menutup beberapa temuan yang sebabnya sama.
 - **Hanya Anda yang mengubah kode.** Setiap perbaikan tampil sebagai diff merah/hijau berdampingan. Tidak ada yang ditulis sebelum Anda konfirmasi, satu klik membatalkannya, dan usulan yang tidak cocok lagi dengan filenya disiapkan ulang.
-- **"Sudah tertutup" harus terbukti.** *Uji ulang* mengulang serangannya pada aplikasi yang berjalan, lalu HAVEN mencocokkan permintaan yang benar-benar dikirim dengan buktinya. Perbaikan baru dianggap terbukti bila serangan itu dikirim dan gagal, dan halamannya tetap berfungsi; aplikasi yang mati atau menjawab error, atau bukti tanpa alamat, menghasilkan "Tidak pasti".
+- **"Sudah tertutup" harus terbukti.** *Uji ulang* mengulang serangannya pada aplikasi yang berjalan, lalu HUNTR mencocokkan permintaan yang benar-benar dikirim dengan buktinya. Perbaikan baru dianggap terbukti bila serangan itu dikirim dan gagal, dan halamannya tetap berfungsi; aplikasi yang mati atau menjawab error, atau bukti tanpa alamat, menghasilkan "Tidak pasti".
 - **Scan yang bisa dibandingkan.** Scan ulang lalu lihat mana yang baru, masih ada, dan tidak muncul lagi, di layar maupun di laporan. Yang sudah Anda tandai "Bukan celah" tetap begitu bila temuannya pasti sama, dan kartunya menyebut di scan mana Anda memutuskannya.
 - **Scan yang benar-benar selesai.** Scan berhenti saat semua tujuan terbukti, saat tidak ada lagi yang bisa diuji, saat batas pemakaian AI habis, atau saat Anda menyelesaikannya, dan sebabnya ditampilkan.
 
@@ -171,13 +171,13 @@ Status tersimpan di **database SQLite mode WAL** tertanam — task, graf ganda, 
 ### Build dari sumber
 
 ```bash
-git clone https://github.com/hudanova014/haven.git
-cd haven
+git clone https://github.com/hudanova014/huntr.git
+cd huntr
 
 # UI Angular → web/dist/web/browser
 cd web && npm install && npm run build && cd ..
 
-# Daemon Rust → target/release/haven
+# Daemon Rust → target/release/huntr
 cargo build --release
 
 # Dependensi browser sidecar
@@ -187,19 +187,19 @@ cd browser-agent && npm install && cd ..
 ### Menjalankan
 
 ```bash
-./target/release/haven init-config          # menulis haven.json
-./target/release/haven serve                # API+UI :8787, proxy :8788, sidecar :8789
+./target/release/huntr init-config          # menulis huntr.json
+./target/release/huntr serve                # API+UI :8787, proxy :8788, sidecar :8789
 ```
 
 ### CLI
 
 | Perintah | Kegunaan |
 | --- | --- |
-| `haven serve` | Menjalankan API, UI operator, recording proxy, dan browser sidecar |
-| `haven init-config` | Membuat `haven.json` awal |
-| `haven new-task --title … --goal … --domain example.com` | Membuat task otonom dari CLI |
-| `haven add-llm --name … --format … --model …` | Menambah profil penyedia LLM |
-| `haven report --task-id 1 --format md` | Mengekspor laporan task (md · json · csv) |
+| `huntr serve` | Menjalankan API, UI operator, recording proxy, dan browser sidecar |
+| `huntr init-config` | Membuat `huntr.json` awal |
+| `huntr new-task --title … --goal … --domain example.com` | Membuat task otonom dari CLI |
+| `huntr add-llm --name … --format … --model …` | Menambah profil penyedia LLM |
+| `huntr report --task-id 1 --format md` | Mengekspor laporan task (md · json · csv) |
 
 ---
 
@@ -211,7 +211,7 @@ cd browser-agent && npm install && cd ..
 
 ```bash
 # Contoh: profil Groq sebagai mesin default
-./target/release/haven add-llm \
+./target/release/huntr add-llm \
   --name groq-free \
   --format openai \
   --model openai/gpt-oss-120b \
@@ -220,7 +220,7 @@ cd browser-agent && npm install && cd ..
   --default
 ```
 
-**Database.** Berkas SQLite tertanam (mode WAL) dibuat saat pertama dijalankan; path diatur di `haven.json`. Rahasia dienkripsi saat disimpan dengan kunci yang dibuat ke direktori key yang dikonfigurasi.
+**Database.** Berkas SQLite tertanam (mode WAL) dibuat saat pertama dijalankan; path diatur di `huntr.json`. Rahasia dienkripsi saat disimpan dengan kunci yang dibuat ke direktori key yang dikonfigurasi.
 
 **Skill.** 11 playbook OWASP WSTG di-seed dari `skills/id` atau `skills/en` (mengikuti pengaturan bahasa) saat boot dan dapat diedit, dinonaktifkan, atau diperluas dari UI.
 
@@ -228,7 +228,7 @@ cd browser-agent && npm install && cd ..
 
 ## Keamanan & penafian
 
-HAVEN adalah **alat keamanan ofensif untuk pengujian yang berizin saja.**
+HUNTR adalah **alat keamanan ofensif untuk pengujian yang berizin saja.**
 
 - Gunakan hanya terhadap sistem yang Anda miliki atau yang **izin tertulisnya** jelas. Pemindaian atau eksploitasi tanpa izin melanggar hukum di sebagian besar yurisdiksi.
 - Scope lock, persetujuan, dan aturan tolak adalah kendali keselamatan — bukan lisensi untuk mengarahkan alat ke sistem pihak ketiga.

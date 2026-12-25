@@ -1,12 +1,12 @@
 import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
-import { HavenApi } from '../../api/haven-api';
+import { HuntrApi } from '../../api/huntr-api';
 import { LanguageService } from '../../core/language.service';
 import { fieldText } from '../../ui/code-source-form';
 import { Icon } from '../../ui/icon';
 
 type SpeedName = 'quiet' | 'balanced' | 'aggressive' | 'off';
 
-/** How many requests HAVEN may send to one host. */
+/** How many requests HUNTR may send to one host. */
 @Component({
   selector: 'app-speed',
   imports: [Icon],
@@ -25,7 +25,7 @@ type SpeedName = 'quiet' | 'balanced' | 'aggressive' | 'off';
     <form class="card" novalidate (submit)="$event.preventDefault(); save(current())">
       <label>
         {{ t().config.speed.userAgent }}
-        <input name="user-agent" [value]="userAgent()" placeholder="HAVEN-AuthorizedAudit/1.0" spellcheck="false" (input)="userAgent.set(text($event))" />
+        <input name="user-agent" [value]="userAgent()" placeholder="HUNTR-AuthorizedAudit/1.0" spellcheck="false" (input)="userAgent.set(text($event))" />
       </label>
       <p class="hint-text">{{ t().config.speed.userAgentHint }}</p>
       <div class="row">
@@ -88,7 +88,7 @@ type SpeedName = 'quiet' | 'balanced' | 'aggressive' | 'off';
   `,
 })
 export class Speed {
-  private readonly api = inject(HavenApi);
+  private readonly api = inject(HuntrApi);
   protected readonly t = inject(LanguageService).t;
   protected readonly text = fieldText;
   protected readonly names: SpeedName[] = ['quiet', 'balanced', 'aggressive', 'off'];

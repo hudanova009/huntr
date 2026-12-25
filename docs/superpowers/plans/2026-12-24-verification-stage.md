@@ -140,7 +140,7 @@ fn test_skill_11_seeds() {
 - Modify: `src/config.rs` (field `EnvBudgetConfig`, default, parse env, test)
 
 **Interfaces:**
-- Produces: `EnvBudgetConfig` bertambah `verification_tokens: i64`, `verification_turns: i64`. Default: `verification_tokens` setara satu intent (samakan dengan `intent_tokens` default), `verification_turns = 8`. Env: `HAVEN_BUDGET_VERIFICATION_TOKENS`, `HAVEN_BUDGET_VERIFICATION_TURNS` (ikuti pola env budget yang ada).
+- Produces: `EnvBudgetConfig` bertambah `verification_tokens: i64`, `verification_turns: i64`. Default: `verification_tokens` setara satu intent (samakan dengan `intent_tokens` default), `verification_turns = 8`. Env: `HUNTR_BUDGET_VERIFICATION_TOKENS`, `HUNTR_BUDGET_VERIFICATION_TURNS` (ikuti pola env budget yang ada).
 
 - [ ] **Step 1: Tulis test gagal** di `src/config.rs` tests: `assert!(EnvBudgetConfig::default().verification_turns > 0 && .verification_tokens > 0)`.
 - [ ] **Step 2: Jalankan, pastikan GAGAL.** Run: `cargo test -p` config test → FAIL.

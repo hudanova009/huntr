@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
-import { HavenApi, InterceptRule } from '../../api/haven-api';
+import { HuntrApi, InterceptRule } from '../../api/huntr-api';
 import { errorText } from '../../core/http-error.interceptor';
 import { LanguageService } from '../../core/language.service';
 import { fieldText } from '../../ui/code-source-form';
@@ -131,7 +131,7 @@ const NOT_A_PROGRAM = /^-|[;&|<>`$()]/;
   `,
 })
 export class ApprovalRules {
-  private readonly api = inject(HavenApi);
+  private readonly api = inject(HuntrApi);
   protected readonly t = inject(LanguageService).t;
   protected readonly text = fieldText;
 

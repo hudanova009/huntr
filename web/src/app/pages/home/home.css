@@ -42,7 +42,8 @@
   position: absolute;
   inset: 0;
 }
-.site button {
+.site button,
+.shot a {
   position: relative;
   z-index: 1;
 }
@@ -52,6 +53,27 @@
   font-size: 1.02rem;
   font-weight: 700;
   text-decoration: none;
+}
+.title {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6rem;
+}
+.names {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+/* Above the link that covers the whole card. */
+.actions {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  gap: 0.15rem;
+  margin: -0.2rem -0.35rem 0 0;
+}
+.actions .delete:hover {
+  color: var(--bad);
 }
 .address {
   overflow: hidden;
@@ -102,6 +124,9 @@
   color: var(--muted);
   line-height: 1.45;
   text-align: center;
+}
+.alone .row {
+  justify-content: center;
 }
 .retake {
   position: absolute !important;

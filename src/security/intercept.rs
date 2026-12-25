@@ -51,10 +51,10 @@ impl Interceptor {
         let input_json = serde_json::to_string(input)?;
         let targets = extract_targets(tool_name, input);
 
-        // 0. HAVEN's own API could confirm fixes and approvals on the owner's behalf.
+        // 0. HUNTR's own API could confirm fixes and approvals on the owner's behalf.
         if let Some(own) = targets.iter().find(|t| is_haven(t)) {
             return Ok(GateDecision::Deny {
-                reason: tr!("HAVEN tidak boleh menguji dirinya sendiri ({})", "HAVEN must not test itself ({})", own),
+                reason: tr!("HUNTR tidak boleh menguji dirinya sendiri ({})", "HUNTR must not test itself ({})", own),
                 decided_by: "system".to_string(),
             });
         }
@@ -62,8 +62,8 @@ impl Interceptor {
         if let Some(port) = own_port_in(command) {
             return Ok(GateDecision::Deny {
                 reason: tr!(
-                    "Perintah ini menyebut port {} milik HAVEN sendiri. Tulis ulang tanpa angka itu.",
-                    "This command names port {}, which belongs to HAVEN itself. Write it without that number.",
+                    "Perintah ini menyebut port {} milik HUNTR sendiri. Tulis ulang tanpa angka itu.",
+                    "This command names port {}, which belongs to HUNTR itself. Write it without that number.",
                     port
                 ),
                 decided_by: "system".to_string(),
@@ -288,7 +288,7 @@ fn plain_host(host: &str) -> String {
     host.trim().trim_matches(['[', ']']).trim_end_matches('.').to_ascii_lowercase()
 }
 
-/// The ports of this HAVEN: panel, recording proxy and test browser.
+/// The ports of this HUNTR: panel, recording proxy and test browser.
 static OWN_PORTS: OnceLock<Vec<u16>> = OnceLock::new();
 
 pub fn set_own_ports(ports: Vec<u16>) {
@@ -311,7 +311,7 @@ pub fn is_haven(target: &Target) -> bool {
     }
 }
 
-/// A port of HAVEN in a shell command. The host does not matter: it can hide in a
+/// A port of HUNTR in a shell command. The host does not matter: it can hide in a
 /// variable or be written in many ways. A number in the path of an address is no port.
 fn own_port_in(command: &str) -> Option<u16> {
     static NUMBER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:^|[^\w./-]|/dev/(?:tcp|udp)/[^/\s]+/)(\d{1,5})\b").unwrap());
@@ -506,7 +506,7 @@ mod tests {
         }
     }
 
-    /// The AI could otherwise press the owner's buttons through HAVEN's own API.
+    /// The AI could otherwise press the owner's buttons through HUNTR's own API.
     #[tokio::test]
     async fn haven_itself_is_refused() {
         let db = Database::open_in_memory(SecretBox::from_bytes([3u8; 32])).unwrap();

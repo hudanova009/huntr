@@ -7,7 +7,7 @@ import { ChangeDetectionStrategy, Component, input } from '@angular/core';
   template: `
     <svg viewBox="0 0 240 150" fill="none" aria-hidden="true">
       <defs>
-        <linearGradient id="haven-empty" x1="0" y1="0" x2="1" y2="1">
+        <linearGradient id="huntr-empty" x1="0" y1="0" x2="1" y2="1">
           <stop stop-color="#6366f1" />
           <stop offset="1" stop-color="#06b6d4" />
         </linearGradient>
@@ -28,16 +28,16 @@ import { ChangeDetectionStrategy, Component, input } from '@angular/core';
       </g>
       @switch (kind()) {
         @case ('website') {
-          <circle cx="158" cy="92" r="27" fill="url(#haven-empty)" />
+          <circle cx="158" cy="92" r="27" fill="url(#huntr-empty)" />
           <path d="M158 80v24M146 92h24" stroke="#fff" stroke-width="4" stroke-linecap="round" />
         }
         @case ('scan') {
-          <circle cx="152" cy="84" r="25" fill="var(--panel)" stroke="url(#haven-empty)" stroke-width="7" />
-          <path d="m171 103 19 19" stroke="url(#haven-empty)" stroke-width="10" stroke-linecap="round" />
+          <circle cx="152" cy="84" r="25" fill="var(--panel)" stroke="url(#huntr-empty)" stroke-width="7" />
+          <path d="m171 103 19 19" stroke="url(#huntr-empty)" stroke-width="10" stroke-linecap="round" />
           <path class="sweep" d="M152 84V66a18 18 0 0 1 16 10z" fill="#06b6d4" opacity=".55" />
         }
         @default {
-          <path d="M158 58l-28 12v18c0 16 10 29 28 36 18-7 28-20 28-36V70z" fill="url(#haven-empty)" />
+          <path d="M158 58l-28 12v18c0 16 10 29 28 36 18-7 28-20 28-36V70z" fill="url(#huntr-empty)" />
           <path d="m146 91 9 9 16-18" stroke="#fff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" />
         }
       }

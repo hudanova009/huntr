@@ -89,9 +89,9 @@ pub enum WriteOutcome {
     Conflict(String),
 }
 
-/// `<file>.haven.bak`: the file as it was before HAVEN first changed it.
+/// `<file>.huntr.bak`: the file as it was before HUNTR first changed it.
 pub fn backup_name(rel_path: &str) -> String {
-    format!("{}.haven.bak", rel_path.trim().replace('\\', "/").trim_start_matches('/'))
+    format!("{}.huntr.bak", rel_path.trim().replace('\\', "/").trim_start_matches('/'))
 }
 
 fn to_lf(s: &str) -> String {

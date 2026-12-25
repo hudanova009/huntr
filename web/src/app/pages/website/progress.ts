@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, inject, linkedSignal, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { Observable } from 'rxjs';
-import { ActivityRecord, ExplorationNode, HavenApi } from '../../api/haven-api';
+import { ActivityRecord, ExplorationNode, HuntrApi } from '../../api/huntr-api';
 import { ActivityLine, describeActivity } from '../../core/activity';
 import { relativeTime } from '../../core/labels';
 import { LanguageService } from '../../core/language.service';
@@ -24,7 +24,7 @@ const SHORT_LIST = 12;
 })
 export class Progress {
   protected readonly store = inject(WebsiteStore);
-  private readonly api = inject(HavenApi);
+  private readonly api = inject(HuntrApi);
   private readonly confirm = inject(ConfirmService);
   private readonly language = inject(LanguageService);
   protected readonly t = this.language.t;
@@ -50,6 +50,14 @@ export class Progress {
   /** A task that was interrupted stays marked as running until the scan goes on. */
   protected readonly working = computed(() => (this.active() ? this.nodes().filter((n) => n.kind === 'intent' && n.state === 'running') : []));
   protected readonly hints = computed(() => this.nodes().filter((n) => n.kind === 'hint'));
+
+  /** foxguard static hints (dugaan): shown only when a code scan produced any. */
+  protected readonly staticLeads = perScan((id) => this.api.getStaticLeads(id));
+  protected readonly leads = computed(() => this.staticLeads.data()?.leads ?? []);
+  protected readonly leadMap = computed(() => this.staticLeads.data()?.map ?? null);
+  protected readonly leadCounts = computed(() => this.staticLeads.data()?.counts ?? null);
+  protected readonly routeLeads = computed(() => this.leads().filter((l) => l.rule_id === 'missing-guard'));
+  protected readonly codeLeads = computed(() => this.leads().filter((l) => l.rule_id !== 'missing-guard'));
   protected readonly map = computed(() => {
     const m = this.t().map;
     const columns: { kind: string; title: string; icon: IconName }[] = [

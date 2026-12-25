@@ -2,7 +2,7 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { Observable, Subject, of, throwError } from 'rxjs';
-import { ActiveScan, ActivityRecord, HavenApi } from '../../api/haven-api';
+import { ActiveScan, ActivityRecord, HuntrApi, StaticLeadsResponse } from '../../api/huntr-api';
 import { scanStages } from '../../core/scan-status';
 import { WebsiteStore } from '../../core/website-store';
 import { id } from '../../i18n/id';
@@ -41,6 +41,8 @@ describe('Progress', () => {
   const node = (n: number, kind: string, state: string, payload: object) => ({ id: n, kind, state, payload, owner: 'worker-1' });
 
   let working: ActiveScan[] = [];
+  const noLeads = (): StaticLeadsResponse => ({ map: null, leads: [], counts: {} });
+  let leads: StaticLeadsResponse = noLeads();
 
   function open(over: object, activity: ActivityRecord[] = [], nodes: object[] = [], others: object[] = []) {
     const ask = vi.fn(async () => true);
@@ -52,11 +54,12 @@ describe('Progress', () => {
       resumeFixes: vi.fn(() => of({ ok: true })),
       getTaskGraph: vi.fn(() => of({ nodes, edges: [] })),
       getTaskActivity: vi.fn(() => of({ activity, total: activity.length })),
+      getStaticLeads: vi.fn(() => of(leads)),
       pauseTask: vi.fn(() => of({ ok: true })),
       startTask: vi.fn((): Observable<unknown> => of({ ok: true })),
       addHint: vi.fn(() => of({})),
     };
-    TestBed.configureTestingModule({ providers: [provideRouter([]), WebsiteStore, { provide: HavenApi, useValue: api }, { provide: ConfirmService, useValue: { ask } }] });
+    TestBed.configureTestingModule({ providers: [provideRouter([]), WebsiteStore, { provide: HuntrApi, useValue: api }, { provide: ConfirmService, useValue: { ask } }] });
     TestBed.inject(WebsiteStore).open(1);
     TestBed.inject(WebsiteStore).selectScan(3);
     const fixture = TestBed.createComponent(Progress);
@@ -65,7 +68,33 @@ describe('Progress', () => {
     const buttons = () => [...el.querySelectorAll('button')].map(textOf);
     return { api, ask, fixture, el, buttons, text: () => textOf(el) };
   }
-  afterEach(() => TestBed.resetTestingModule());
+  afterEach(() => {
+    leads = noLeads();
+    TestBed.resetTestingModule();
+  });
+
+  it('shows static hints with proven and unproven badges', () => {
+    leads = {
+      map: { summary: '34 route; 8 tanpa penjaga' },
+      leads: [
+        { id: 1, status: 'belum_terbukti', vuln_class: 'otorisasi', route: 'GET /api/admin/users', file: 'server.js', line: 1, rule_id: 'missing-guard', severity: 'HIGH', summary: 'route', confirmed_by: null },
+        { id: 2, status: 'terbukti', vuln_class: 'kripto-lemah', route: null, file: 'db.js', line: 3, rule_id: 'js/no-weak-crypto', severity: 'MEDIUM', summary: 'md5 lemah', confirmed_by: 9 },
+      ],
+      counts: { total: 2, terbukti: 1, belum_terbukti: 1 },
+    };
+    const { text } = open({ status: 'running' });
+    const panel = text();
+    expect(panel).toContain(id.staticLeads.title);
+    expect(panel).toContain('GET /api/admin/users');
+    expect(panel).toContain('db.js');
+    expect(panel).toContain(id.staticLeads.proven);
+    expect(panel).toContain(id.staticLeads.unproven);
+  });
+
+  it('hides the static-hints panel when there are none', () => {
+    const { text } = open({ status: 'running' });
+    expect(text()).not.toContain(id.staticLeads.title);
+  });
 
   it('says how the verification ended, once it did', () => {
     const verification_summary = 'Verifikasi browser selesai: 1 terbukti. AI berhenti menjawab, jadi sisanya belum diperiksa.';

@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core';
-import { TaskRecord } from '../api/haven-api';
+import { TaskRecord } from '../api/huntr-api';
 import { LanguageService } from '../core/language.service';
 import { isActive, statusLabel } from '../core/scan-status';
 

@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, untracked } from '@angular/core';
-import { HavenApi, TrafficExchange } from '../../api/haven-api';
+import { HuntrApi, TrafficExchange } from '../../api/huntr-api';
 import { errorText } from '../../core/http-error.interceptor';
 import { relativeTime } from '../../core/labels';
 import { LanguageService } from '../../core/language.service';
@@ -168,7 +168,7 @@ interface Detail {
 })
 export class Traffic {
   private readonly store = inject(WebsiteStore);
-  private readonly api = inject(HavenApi);
+  private readonly api = inject(HuntrApi);
   private readonly language = inject(LanguageService);
   protected readonly t = this.language.t;
   protected readonly text = fieldText;

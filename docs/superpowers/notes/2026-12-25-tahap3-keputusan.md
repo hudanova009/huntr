@@ -1,6 +1,6 @@
 # Tahap 3: keputusan yang diambil saat pengerjaan
 
-Rencana: `docs/superpowers/plans/2026-12-25-haven-website-tahap3-perbaikan-otomatis.md`. Setiap baris: keputusan, alasannya, lalu akibatnya bila ternyata tidak cocok. Semuanya bisa diubah.
+Rencana: `docs/superpowers/plans/2026-12-25-huntr-website-tahap3-perbaikan-otomatis.md`. Setiap baris: keputusan, alasannya, lalu akibatnya bila ternyata tidak cocok. Semuanya bisa diubah.
 
 ## Scan
 
@@ -11,7 +11,7 @@ Rencana: `docs/superpowers/plans/2026-12-25-haven-website-tahap3-perbaikan-otoma
 | AI yang dihentikan karena mengulang-ulang dihitung "tidak menemukan apa-apa". | Kalau tidak, scan tidak pernah selesai. | Belum terlihat ada. |
 | Uji fungsi (bawaan mati) tidak berjalan pada scan yang dijeda. | Browser uji dipakai bersama. | Tidak ada. |
 | Permintaan izin dari scan yang berhenti ditutup sebagai "tidak dijawab". | Tidak ada lagi yang menunggunya. | AI bertanya lagi setelah "Lanjutkan". |
-| Setelah HAVEN menyala ulang, per website hanya scan terbaru yang lanjut. | Versi lama mengizinkan beberapa sekaligus. | Scan yang lebih lama dijeda. |
+| Setelah HUNTR menyala ulang, per website hanya scan terbaru yang lanjut. | Versi lama mengizinkan beberapa sekaligus. | Scan yang lebih lama dijeda. |
 | "Selesaikan scan" yang ditekan dua kali ditolak pada kali kedua. | Agar jelas scan sudah selesai. | Tidak ada. |
 | "Lanjutkan" dan "Selesaikan scan" nonaktif saat scan lain website itu berjalan. | Keduanya memakai browser uji yang sama. | Tunggu scan lain selesai. |
 | Database disalin otomatis sebelum struktur baru dipasang. | Bisa kembali bila ada masalah. | Satu file `.bak` tambahan. |
@@ -22,10 +22,10 @@ Rencana: `docs/superpowers/plans/2026-12-25-haven-website-tahap3-perbaikan-otoma
 | Keputusan | Alasan | Akibat |
 |---|---|---|
 | Alamat tanpa port mengizinkan port 80 dan 443. | Kebanyakan website memindahkan pengunjung dari http ke https. | Port bawaan yang satunya ikut diuji. |
-| Alamat HAVEN sendiri selalu ditolak, juga saat Turbo. | AI bisa mengonfirmasi perbaikan lewat API HAVEN. | HAVEN tidak bisa menscan dirinya sendiri. |
+| Alamat HUNTR sendiri selalu ditolak, juga saat Turbo. | AI bisa mengonfirmasi perbaikan lewat API HUNTR. | HUNTR tidak bisa menscan dirinya sendiri. |
 | Pengalihan ke host lain, beberapa alamat dalam satu perintah, dan `file://` ikut diperiksa. | Semuanya jalan memutar melewati batas yang sama. | Beberapa permintaan izin tambahan. |
-| Tidak ada kunci rahasia pada API HAVEN; perintah shell yang menyebut port HAVEN ditolak. | Shell AI berjalan dengan hak pengguna Anda, jadi bisa membaca kunci apa pun. | Shell yang menyamarkan angka port masih bisa lolos. Penutupnya: aturan "tanya" untuk `bash_exec` dan Turbo mati. |
-| Perintah yang menyebut 8787–8789 untuk hal lain juga ditolak. | HAVEN tidak bisa membedakannya. | Target di port itu hanya bisa diuji lewat alat web, bukan shell. |
+| Tidak ada kunci rahasia pada API HUNTR; perintah shell yang menyebut port HUNTR ditolak. | Shell AI berjalan dengan hak pengguna Anda, jadi bisa membaca kunci apa pun. | Shell yang menyamarkan angka port masih bisa lolos. Penutupnya: aturan "tanya" untuk `bash_exec` dan Turbo mati. |
+| Perintah yang menyebut 8787–8789 untuk hal lain juga ditolak. | HUNTR tidak bisa membedakannya. | Target di port itu hanya bisa diuji lewat alat web, bukan shell. |
 
 ## Perbaikan
 
@@ -71,7 +71,7 @@ Rencana: `docs/superpowers/plans/2026-12-25-haven-website-tahap3-perbaikan-otoma
 
 ## Hal kecil yang ditunda
 
-- HAVEN tidak memeriksa header `Host`, sehingga website jahat dengan trik DNS (DNS rebinding) bisa menjangkau API-nya dari browser Anda. Sudah ada sebelum tahap ini.
+- HUNTR tidak memeriksa header `Host`, sehingga website jahat dengan trik DNS (DNS rebinding) bisa menjangkau API-nya dari browser Anda. Sudah ada sebelum tahap ini.
 - Petunjuk untuk AI tetap berlaku sampai scan selesai, jadi setelah ada petunjuk, AI perencana tidak lagi masuk mode hemat. Sudah ada sebelum tahap ini.
 - Pada percakapan panjang, AI lupa langkah awalnya karena riwayat dipendekkan untuk layanan gratis. Akibat terburuk saat uji ulang: "Tidak pasti".
-- Pembantu browser dari versi lama tetap dipakai bila masih menyala saat HAVEN diperbarui. Hentikan proses `node server.mjs` milik HAVEN saat memperbarui.
+- Pembantu browser dari versi lama tetap dipakai bila masih menyala saat HUNTR diperbarui. Hentikan proses `node server.mjs` milik HUNTR saat memperbarui.

@@ -7,6 +7,7 @@ mod config;
 mod crypto;
 mod db;
 mod egress;
+mod foxguard;
 mod i18n;
 mod llm;
 mod localfs;
@@ -44,12 +45,12 @@ pub const SKILLS_DIR: &str = "skills";
 
 #[derive(Parser)]
 #[command(
-    name = "haven",
+    name = "huntr",
     version,
-    about = "HAVEN — Autonomous multi-agent penetration testing platform written in Rust (ARTEX alternative)"
+    about = "HUNTR — Autonomous multi-agent penetration testing platform written in Rust (ARTEX alternative)"
 )]
 struct Cli {
-    /// Optional path to JSON config file (default: ./haven.json)
+    /// Optional path to JSON config file (default: ./huntr.json)
     #[arg(short, long, global = true)]
     config: Option<PathBuf>,
 
@@ -59,7 +60,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
-    /// Start the HAVEN web API, Angular UI server, recording proxy, and optional OOB listener
+    /// Start the HUNTR web API, Angular UI server, recording proxy, and optional OOB listener
     Serve {
         /// Override HTTP listen address (default 127.0.0.1:8787)
         #[arg(long)]
@@ -74,9 +75,9 @@ enum Commands {
         #[arg(long)]
         ui_dir: Option<PathBuf>,
     },
-    /// Generate a starter haven.json configuration file
+    /// Generate a starter huntr.json configuration file
     InitConfig {
-        #[arg(long, default_value = "haven.json")]
+        #[arg(long, default_value = "huntr.json")]
         output: PathBuf,
     },
     /// Create a new autonomous pentest task from the CLI
@@ -195,12 +196,12 @@ fn bootstrap_runtime(cfg: &AppConfig) -> Result<AppState> {
     })
 }
 
-/// Take the port before opening the database: a second HAVEN must stop here, not
+/// Take the port before opening the database: a second HUNTR must stop here, not
 /// migrate data the running one still uses.
 async fn start_server(cfg: &AppConfig) -> Result<(tokio::net::TcpListener, AppState)> {
     let listener = tokio::net::TcpListener::bind(&cfg.listen_addr)
         .await
-        .with_context(|| tr!("alamat {} sudah dipakai; mungkin HAVEN lain masih berjalan", "address {} is already in use; another HAVEN may be running", cfg.listen_addr))?;
+        .with_context(|| tr!("alamat {} sudah dipakai; mungkin HUNTR lain masih berjalan", "address {} is already in use; another HUNTR may be running", cfg.listen_addr))?;
     Ok((listener, bootstrap_runtime(cfg)?))
 }
 
@@ -208,8 +209,8 @@ async fn start_server(cfg: &AppConfig) -> Result<(tokio::net::TcpListener, AppSt
 fn open_for_command(cfg: &AppConfig) -> Result<AppState> {
     if db::migrate::needs_migration(&cfg.db_path())? && std::net::TcpListener::bind(&cfg.listen_addr).is_err() {
         return Err(anyhow::anyhow!(tr!(
-            "database perlu diperbarui, tetapi HAVEN masih berjalan di {}; hentikan dulu lalu ulangi",
-            "the database needs an update, but HAVEN is still running on {}; stop it first and try again",
+            "database perlu diperbarui, tetapi HUNTR masih berjalan di {}; hentikan dulu lalu ulangi",
+            "the database needs an update, but HUNTR is still running on {}; stop it first and try again",
             cfg.listen_addr
         )));
     }
@@ -369,7 +370,7 @@ async fn main() -> Result<()> {
             });
 
             tracing::info!(
-                "HAVEN ready — Panel/API: http://{} | Proxy: http://{} | Boundary: {} | Noise: {}",
+                "HUNTR ready — Panel/API: http://{} | Proxy: http://{} | Boundary: {} | Noise: {}",
                 cfg.listen_addr,
                 cfg.proxy_addr,
                 cfg.untrusted_boundary,

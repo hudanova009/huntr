@@ -22,7 +22,7 @@ describe('httpErrorInterceptor', () => {
   });
 
   it('explains a server that cannot be reached', () => {
-    expect(fail(new HttpContext(), null, 0)).toEqual(['HAVEN tidak bisa dihubungi. Pastikan masih berjalan.']);
+    expect(fail(new HttpContext(), null, 0)).toEqual(['HUNTR tidak bisa dihubungi. Pastikan masih berjalan.']);
   });
 
   it('stays silent when the page shows the error itself', () => {

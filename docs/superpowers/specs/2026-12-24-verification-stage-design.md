@@ -1,10 +1,10 @@
-# Design — Mandatory Browser Verification Stage (HAVEN)
+# Design — Mandatory Browser Verification Stage (HUNTR)
 
-Tanggal: 2026-12-24 · Branch: `haven` · Pendekatan terpilih: **D (Hybrid)**
+Tanggal: 2026-12-24 · Branch: `huntr` · Pendekatan terpilih: **D (Hybrid)**
 
 ## 1. Maksud & Alasan (why)
 
-Operator ingin HAVEN, **setiap kali selesai scanning**, menjalankan satu
+Operator ingin HUNTR, **setiap kali selesai scanning**, menjalankan satu
 pemeriksaan tambahan yang **wajib**: membuka browser sungguhan (Playwright),
 login memakai kredensial tiap role dari Vault, lalu membuka ulang halaman tiap
 temuan dan mengkonfirmasinya secara visual — "klik-klik sendiri" seperti seorang

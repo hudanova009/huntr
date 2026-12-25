@@ -1,4 +1,4 @@
-import { DiffLine } from '../api/haven-api';
+import { DiffLine } from '../api/huntr-api';
 import { foldUnchanged, toPairs } from './diff-pairs';
 
 const line = (kind: DiffLine['kind'], text: string): DiffLine => ({ kind, text });
