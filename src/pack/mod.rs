@@ -17,6 +17,9 @@ pub mod embed;
 #[cfg(feature = "packaged")]
 pub use embed::{embedded_playbooks, embedded_ui_router};
 
+#[cfg(feature = "packaged")]
+pub mod shell;
+
 /// Whether this binary was built as the shipped single-exe (`--features packaged`).
 pub fn is_packaged() -> bool {
     cfg!(feature = "packaged")

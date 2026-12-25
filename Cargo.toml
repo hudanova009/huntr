@@ -8,7 +8,7 @@ license = "AGPL-3.0-or-later"
 [features]
 # The shipped single-exe build. Off by default: `cargo build` stays the console
 # dev build. Turned on only by buat-exe.bat.
-packaged = ["dep:rust-embed"]
+packaged = ["dep:rust-embed", "dep:open", "dep:rfd", "dep:tray-item", "dep:notify-rust"]
 
 [dependencies]
 tokio = { version = "1", features = ["full"] }
@@ -48,6 +48,11 @@ russh-keys = "0.48"
 russh-sftp = "2.0"
 # Single-exe only: embed the UI bundle and playbooks into the binary.
 rust-embed = { version = "8", optional = true, features = ["mime-guess"] }
+# Single-exe GUI shell: default browser, native dialogs, tray icon, toast.
+open = { version = "5", optional = true }
+rfd = { version = "0.15", optional = true }
+tray-item = { version = "0.10", optional = true }
+notify-rust = { version = "4", optional = true }
 
 [target.'cfg(windows)'.dependencies]
 # Kill-on-close Job Object so the browser-agent (and the browsers it starts) die

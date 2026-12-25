@@ -1,4 +1,8 @@
 #![allow(dead_code)]
+// The shipped single-exe is a windowed app: no console flashes when it is
+// double-clicked. `not(test)` keeps the test harness a console app so
+// `cargo test --features packaged` still prints results.
+#![cfg_attr(all(feature = "packaged", not(test)), windows_subsystem = "windows")]
 
 mod agent;
 mod browser;
@@ -55,8 +59,10 @@ struct Cli {
     #[arg(short, long, global = true)]
     config: Option<PathBuf>,
 
+    // Optional so the packaged exe can launch its GUI shell when double-clicked
+    // (no subcommand). The project build prints help in that case, as a CLI does.
     #[command(subcommand)]
-    command: Commands,
+    command: Option<Commands>,
 }
 
 #[derive(Subcommand)]
@@ -257,16 +263,34 @@ fn open_for_command(cfg: &AppConfig) -> Result<AppState> {
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    let cli = Cli::parse();
+
+    // No subcommand: the packaged single-exe runs its GUI shell (and logs to a
+    // file, since it has no console); the project build prints help.
+    let Some(command) = cli.command else {
+        #[cfg(feature = "packaged")]
+        {
+            return pack::shell::run().await;
+        }
+        #[cfg(not(feature = "packaged"))]
+        {
+            use clap::CommandFactory;
+            Cli::command().print_help()?;
+            println!();
+            return Ok(());
+        }
+    };
+
+    // Console logging for the subcommands; the GUI shell sets up its own.
     tracing_subscriber::fmt()
         .with_env_filter(
             EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
         )
         .init();
 
-    let cli = Cli::parse();
     let mut cfg = AppConfig::load(cli.config.as_deref())?;
 
-    match cli.command {
+    match command {
         Commands::InitConfig { output } => {
             let sample = serde_json::to_string_pretty(&AppConfig::default())?;
             std::fs::write(&output, sample)?;
