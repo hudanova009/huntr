@@ -135,9 +135,17 @@ State lives in an embedded **SQLite database in WAL mode** — tasks, the dual g
 
 ### Control without slowing down
 
-- **Scope lock.** Workers may only touch addresses inside the authorized scope; everything else is denied at the interceptor.
+- **Scope lock.** Workers may only touch hosts and ports inside the authorized scope; everything else is denied at the interceptor.
 - **Approvals + Turbo.** Risky actions pause for approval by default; Turbo auto-approves in-scope *ask* rules while *deny* rules still block.
 - **Budgets + circuit breaker.** Per-task budgets and a multi-LLM circuit breaker keep a run from spiralling in cost or stalling on a dead provider.
+
+### From finding to fix
+
+- **Fixes prepare themselves.** Set a code folder or an SSH server, and HAVEN looks up the code behind every finding while the scan is still running. One fix can close several findings with the same cause.
+- **Only you change the code.** Every fix is a side-by-side red/green diff. Nothing is written until you confirm it, one click undoes it, and a proposal that no longer fits the file is prepared again.
+- **"Closed" needs proof.** *Test again* repeats the attack in the browser. A fix only counts as proven when the attack fails and the page still works; an application that is down or answers with errors gives "not certain".
+- **Scans you can compare.** Scan again and see what is new, what is still there, and what is no longer seen, on screen and in the reports. What you marked as "not a vulnerability" stays that way.
+- **A scan that ends.** It stops when all goals are proven, when nothing is left to test, at the AI limit, or when you finish it, and it says which one it was.
 
 ### Assets and coverage
 
@@ -149,7 +157,6 @@ State lives in an embedded **SQLite database in WAL mode** — tasks, the dual g
 
 - **Single Rust binary.** Axum 0.8 API, Angular 22 UI served from disk, recording proxy, and the browser sidecar — one daemon.
 - **Encrypted secret vault.** API keys and captured credentials are sealed with **AES-256-GCM**; JWT-signed sessions for the panel.
-- **Fixes you confirm.** HAVEN reads the code from a local folder or over SSH and proposes a fix as a side-by-side red/green diff. Nothing is written until you confirm, and an applied fix can be undone.
 - **Indonesian and English.** One setting changes the interface, messages, reports, playbooks, and the language the AI writes findings and fixes in.
 - **HTTP lab.** Raw-HTTP crafting and a race-condition / last-byte-sync harness for logic bugs.
 

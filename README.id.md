@@ -135,9 +135,17 @@ Status tersimpan di **database SQLite mode WAL** tertanam — task, graf ganda, 
 
 ### Kendali tanpa memperlambat
 
-- **Scope lock.** Worker hanya boleh menyentuh alamat di dalam scope yang diizinkan; selebihnya ditolak di interceptor.
+- **Scope lock.** Worker hanya boleh menyentuh host dan port di dalam scope yang diizinkan; selebihnya ditolak di interceptor.
 - **Persetujuan + Turbo.** Aksi berisiko berhenti untuk persetujuan secara bawaan; Turbo menyetujui otomatis aturan *tanya* yang dalam scope, sementara aturan *tolak* tetap memblokir.
 - **Budget + circuit breaker.** Budget per-task dan circuit breaker multi-LLM menjaga sebuah run agar tak membengkak biaya atau macet pada penyedia yang mati.
+
+### Dari temuan ke perbaikan
+
+- **Perbaikan disiapkan sendiri.** Atur folder kode atau server SSH, lalu HAVEN mencari kode penyebab setiap temuan selagi scan masih berjalan. Satu perbaikan bisa menutup beberapa temuan yang sebabnya sama.
+- **Hanya Anda yang mengubah kode.** Setiap perbaikan tampil sebagai diff merah/hijau berdampingan. Tidak ada yang ditulis sebelum Anda konfirmasi, satu klik membatalkannya, dan usulan yang tidak cocok lagi dengan filenya disiapkan ulang.
+- **"Sudah tertutup" harus terbukti.** *Uji ulang* mengulang serangannya di browser. Perbaikan baru dianggap terbukti bila serangannya gagal dan halamannya tetap berfungsi; aplikasi yang mati atau menjawab error menghasilkan "Tidak pasti".
+- **Scan yang bisa dibandingkan.** Scan ulang lalu lihat mana yang baru, masih ada, dan tidak muncul lagi, di layar maupun di laporan. Yang sudah Anda tandai "Bukan celah" tetap begitu.
+- **Scan yang benar-benar selesai.** Scan berhenti saat semua tujuan terbukti, saat tidak ada lagi yang bisa diuji, saat batas pemakaian AI habis, atau saat Anda menyelesaikannya, dan sebabnya ditampilkan.
 
 ### Aset dan cakupan
 
@@ -149,7 +157,6 @@ Status tersimpan di **database SQLite mode WAL** tertanam — task, graf ganda, 
 
 - **Satu binary Rust.** API Axum 0.8, UI Angular 22 yang disajikan dari disk, recording proxy, dan browser sidecar — satu daemon.
 - **Brankas rahasia terenkripsi.** API key dan kredensial tertangkap disegel dengan **AES-256-GCM**; sesi panel ditandatangani JWT.
-- **Perbaikan yang Anda konfirmasi.** HAVEN membaca kode dari folder lokal atau lewat SSH, lalu mengusulkan perbaikan sebagai diff merah/hijau berdampingan. Tidak ada yang ditulis sebelum Anda konfirmasi, dan perbaikan yang sudah diterapkan bisa dibatalkan.
 - **Bahasa Indonesia dan Inggris.** Satu pengaturan mengganti tampilan, pesan, laporan, panduan uji, serta bahasa yang dipakai AI untuk menulis temuan dan perbaikan.
 - **Lab HTTP.** Perakitan raw-HTTP dan harness race-condition / last-byte-sync untuk bug logika.
 
