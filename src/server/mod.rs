@@ -1371,7 +1371,7 @@ async fn generate_finding_patch(
     State(st): State<AppState>,
     AxumPath(id): AxumPath<i64>,
 ) -> Result<Json<Value>, ApiError> {
-    let patch = generate_patch_for_finding(&st.db, &st.llm, id).await?;
+    let patch = generate_patch_for_finding(&st.db, &st.llm, id, false).await?;
     let (_u, lines) = ssh::build_diff(&patch.file_path, &patch.original_code, &patch.patched_code);
     let mut v = serde_json::to_value(&patch).unwrap_or(json!({}));
     if let Some(m) = v.as_object_mut() {

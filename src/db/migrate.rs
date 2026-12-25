@@ -425,6 +425,8 @@ CREATE TABLE finding_patches (
             "lama|baru|applied|a.js.haven.bak"
         );
         conn.execute("UPDATE finding_patches SET status='rejected'", []).unwrap();
+        // The rebuilt table is the one the links point to.
+        conn.execute("INSERT INTO patch_findings(patch_id, finding_id) VALUES (1, 1)", []).unwrap();
     }
 
     #[test]
@@ -578,6 +580,7 @@ CREATE TABLE finding_patches (
                  ALTER TABLE explorations DROP COLUMN end_reason;
                  ALTER TABLE explorations DROP COLUMN fixes_paused;
                  DROP TABLE fix_jobs;
+                 DROP TABLE patch_findings;
                  PRAGMA user_version = 1;",
             )
             .unwrap();

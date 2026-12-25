@@ -17,6 +17,9 @@ const PAGE_CHARS: usize = 10_000;
 const MAX_STEPS: usize = 12;
 /// From this many remaining turns on, the AI is told to stop reading and decide.
 const DECIDE_STEPS: usize = 4;
+/// Fixes of the same scan shown to the AI, and characters of each text in them.
+const SHOWN_FIXES: usize = 12;
+const SHOWN_FIX_CHARS: usize = 400;
 
 pub(super) const REMEDIATION_PROMPT: &str = r#"You are HAVEN's Senior Security Code Remediation Engineer.
 A confirmed vulnerability or functional bug was found in the target application. You have READ-ONLY access to its source code (a local folder or a server over SSH). All paths are relative to the code root.
@@ -31,6 +34,8 @@ Your mission:
    - `root_cause`: clear explanation of why the code is vulnerable and how your fix closes it. Claim only what the replacement really does
    - `search_block`: exact verbatim snippet to replace (2-30 lines, character-for-character, WITHOUT the page header). It must occur exactly once in the file, so include enough surrounding lines.
    - `replace_block`: secure drop-in replacement following the framework's idioms (parameterized queries, ownership/role checks, output escaping, strict MIME/ext validation, etc.). To delete code, keep a neighbouring line in both blocks.
+
+When the task lists fixes that already exist and one of them, exactly as it is, also closes this finding, call `use_existing_fix` instead of proposing the same change again. Read the code first; the same file or the same kind of bug alone is not enough.
 
 Never invent files or line content you did not read with `remote_read_file`. Do not answer with prose; always act through the tools."#;
 
@@ -148,17 +153,20 @@ impl PatchLlm for PoolLlm<'_> {
     }
 }
 
+/// Store a proposal for a finding. With `offer_existing` the AI may answer with a
+/// fix this scan already has.
 pub async fn generate_patch_for_finding(
     db: &Database,
     llm: &LlmPool,
     finding_id: i64,
+    offer_existing: bool,
 ) -> Result<FindingPatchRecord> {
     let finding = db
         .get_finding(finding_id)?
         .ok_or_else(|| anyhow!(tr!("Temuan #{} tidak ditemukan.", "Finding #{} not found.", finding_id)))?;
     let source = resolve_code_source(db, finding.exploration_id)?;
     let llm = PoolLlm { pool: llm, exploration_id: finding.exploration_id };
-    run_patch_loop(db, &llm, &source, &finding).await
+    run_patch_loop(db, &llm, &source, &finding, offer_existing).await
 }
 
 fn patch_tools() -> Vec<ToolDefinition> {
@@ -201,6 +209,40 @@ fn patch_tools() -> Vec<ToolDefinition> {
     ]
 }
 
+fn use_existing_fix_tool() -> ToolDefinition {
+    ToolDefinition {
+        name: "use_existing_fix".into(),
+        description: "Use a fix from the list of existing fixes for this finding too, because it closes the same cause.".into(),
+        input_schema: json!({
+            "type": "object",
+            "properties": {
+                "patch_id": { "type": "integer" },
+                "reason": { "type": "string", "description": "Why that fix also closes this finding, for the programmer who reviews it" }
+            },
+            "required": ["patch_id", "reason"]
+        }),
+    }
+}
+
+/// The fixes this scan already has, as the AI sees them.
+fn existing_fixes(db: &Database, exploration_id: i64) -> Result<String> {
+    let short = |s: &str| {
+        let cut: String = s.chars().take(SHOWN_FIX_CHARS).collect();
+        if cut.len() < s.len() { cut + "…" } else { cut }
+    };
+    Ok(db
+        .list_open_patches(exploration_id, SHOWN_FIXES)?
+        .iter()
+        .map(|p| {
+            let state = if p.status == "proposed" { "waiting for the programmer" } else { "already in the code" };
+            format!(
+                "\n\npatch_id={} ({}) in `{}`\nCause: {}\nReplaces:\n{}\nWith:\n{}",
+                p.id, state, p.file_path, short(&p.root_cause), short(&p.search_block), short(&p.replace_block)
+            )
+        })
+        .collect())
+}
+
 fn message(role: ChatRole, content: String) -> ChatMessage {
     ChatMessage { role, content, tool_calls: vec![], tool_call_id: None, tool_name: None }
 }
@@ -210,12 +252,21 @@ async fn run_patch_loop(
     llm: &dyn PatchLlm,
     source: &CodeSource,
     finding: &FindingRecord,
+    offer_existing: bool,
 ) -> Result<FindingPatchRecord> {
-    let tools = patch_tools();
+    let mut tools = patch_tools();
+    let mut existing = String::new();
+    if offer_existing {
+        existing = existing_fixes(db, finding.exploration_id)?;
+    }
+    if !existing.is_empty() {
+        tools.push(use_existing_fix_tool());
+        existing.insert_str(0, "\n\nFixes that already exist for this application:");
+    }
     let mut messages = vec![message(
         ChatRole::User,
         format!(
-            "Finding #{}: [{}] {}\nClass: {}\nSummary: {}\nPoC:\n{}\nRemediation hint: {}\n\nLocate the responsible file inside the code root `{}` and call `propose_code_patch`.",
+            "Finding #{}: [{}] {}\nClass: {}\nSummary: {}\nPoC:\n{}\nRemediation hint: {}\n\nLocate the responsible file inside the code root `{}` and call `propose_code_patch`.{}",
             finding.id,
             finding.severity,
             finding.name,
@@ -223,7 +274,8 @@ async fn run_patch_loop(
             finding.summary,
             finding.poc,
             finding.remediation,
-            source.root_label()
+            source.root_label(),
+            existing
         ),
     )];
     let mut nudged = false;
@@ -281,7 +333,7 @@ async fn run_patch_loop(
                     Err(e) => format!("Code search error: {}", e),
                 },
                 "remote_read_file" => {
-                    let start = tc.arguments.get("start_line").and_then(json_line_number).unwrap_or(1);
+                    let start = tc.arguments.get("start_line").and_then(json_number).unwrap_or(1);
                     match source
                         .read(arg("file_path"))
                         .await
@@ -299,6 +351,14 @@ async fn run_patch_loop(
                             format!("Patch ditolak, perbaiki lalu usulkan lagi: {}", e)
                         }
                     }
+                }
+                "use_existing_fix" if offer_existing => {
+                    let id = tc.arguments.get("patch_id").and_then(json_number).unwrap_or(0) as i64;
+                    if db.link_patch(id, finding.id)? {
+                        db.set_fix_note(finding.id, &arg("reason").chars().take(500).collect::<String>())?;
+                        return load_linked(db, id);
+                    }
+                    format!("Fix {} cannot be used: it is not an open fix of this scan. Use one from the list, or call `propose_code_patch`.", id)
                 }
                 other => format!("unknown tool {}", other),
             };
@@ -338,8 +398,13 @@ async fn run_patch_loop(
     })
 }
 
-/// Models send line numbers as numbers or as strings.
-fn json_line_number(v: &Value) -> Option<usize> {
+fn load_linked(db: &Database, patch_id: i64) -> Result<FindingPatchRecord> {
+    db.get_finding_patch(patch_id)?
+        .ok_or_else(|| anyhow!(tr!("Perbaikan #{} tidak ditemukan.", "Fix #{} not found.", patch_id)))
+}
+
+/// Models send numbers as numbers or as strings.
+fn json_number(v: &Value) -> Option<usize> {
     v.as_u64()
         .or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))
         .map(|n| n as usize)
@@ -685,7 +750,86 @@ mod tests {
     async fn run(f: &Fixture, llm: &ScriptedLlm) -> Result<FindingPatchRecord> {
         let source = resolve_code_source(&f.db, f.scan).unwrap();
         let finding = f.db.get_finding(f.finding).unwrap().unwrap();
-        run_patch_loop(&f.db, llm, &source, &finding).await
+        run_patch_loop(&f.db, llm, &source, &finding, true).await
+    }
+
+    impl Fixture {
+        /// Another finding of the same scan.
+        fn another(&self) -> FindingRecord {
+            self.db.create_finding(self.scan, None, "SQLi 2", "sqli", "High", "high", "executed-live", "s", "p", "", "").unwrap()
+        }
+        fn fixes(&self, finding: i64) -> Vec<(i64, String, Vec<i64>)> {
+            self.db.list_finding_patches(finding).unwrap().into_iter().map(|p| (p.id, p.status, p.shared_with)).collect()
+        }
+    }
+
+    // ---- one fix for several findings --------------------------------------
+    #[tokio::test]
+    async fn same_cause_links_to_the_existing_fix() {
+        let f = fixture("a = 1\nb = 2\n");
+        let patch = f.propose("a = 1", "a = 10").await;
+        let second = f.another();
+        let source = resolve_code_source(&f.db, f.scan).unwrap();
+        let llm = ScriptedLlm::new(vec![call("use_existing_fix", json!({"patch_id": patch.id, "reason": "same query"}))]);
+        assert_eq!(run_patch_loop(&f.db, &llm, &source, &second, true).await.unwrap().id, patch.id);
+        for part in [format!("patch_id={}", patch.id), "server.js".into(), "a = 10".into()] {
+            assert!(llm.seen().contains(&part), "the AI is told about the fix: {part}");
+        }
+        assert_eq!(f.fixes(f.finding), [(patch.id, "proposed".into(), vec![second.id])]);
+        assert_eq!(f.fixes(second.id), [(patch.id, "proposed".into(), vec![f.finding])]);
+
+        // The owner asked for another fix: the existing ones are not offered.
+        let llm = ScriptedLlm::new(vec![
+            call("use_existing_fix", json!({"patch_id": patch.id, "reason": "same"})),
+            call("propose_code_patch", json!({"file_path": "server.js", "root_cause": "r", "search_block": "a = 1", "replace_block": "a = 11"})),
+        ]);
+        let other = run_patch_loop(&f.db, &llm, &source, &second, false).await.unwrap();
+        assert!(!llm.seen().contains("patch_id="));
+        assert_ne!(other.id, patch.id);
+        assert_eq!(f.fixes(second.id).len(), 2);
+    }
+
+    #[tokio::test]
+    async fn only_open_fixes_of_the_same_scan_can_be_linked() {
+        let f = fixture("a = 1\nb = 2\n");
+        let lock = tokio::sync::Mutex::new(());
+        let rejected = f.propose("a = 1", "a = 10").await;
+        reject_patch(&f.db, &lock, rejected.id).await.unwrap();
+        let site = f.db.website_id_of_task(f.scan).unwrap();
+        let old_scan = f.db.create_website_scan(site, "S", "", "g", "custom", true, false, false).unwrap().id;
+        let old_finding = f.db.create_finding(old_scan, None, "x", "", "Low", "high", "executed-live", "s", "p", "", "").unwrap().id;
+        let old = f.db.create_finding_patch(old_finding, old_scan, "server.js", "r", "", "", "", "a = 1", "a = 2").unwrap();
+        let second = f.another();
+        let source = resolve_code_source(&f.db, f.scan).unwrap();
+        let use_fix = |id: i64| call("use_existing_fix", json!({"patch_id": id, "reason": "same"}));
+        let llm = ScriptedLlm::new(vec![
+            use_fix(rejected.id),
+            use_fix(old.id),
+            use_fix(999),
+            call("propose_code_patch", json!({"file_path": "server.js", "root_cause": "r", "search_block": "b = 2", "replace_block": "b = 20"})),
+        ]);
+        let patch = run_patch_loop(&f.db, &llm, &source, &second, true).await.unwrap();
+        assert_eq!(patch.finding_id, second.id);
+        assert_eq!(llm.seen().matches("cannot be used").count(), 3, "{}", llm.seen());
+        assert!(!llm.seen().contains("patch_id="));
+        assert_eq!(f.fixes(f.finding).len(), 1);
+        assert_eq!(f.db.list_finding_patches(old_finding).unwrap()[0].shared_with, Vec::<i64>::new());
+    }
+
+    #[tokio::test]
+    async fn confirming_counts_for_every_linked_finding() {
+        let f = fixture("a = 1\n");
+        let lock = tokio::sync::Mutex::new(());
+        let patch = f.propose("a = 1", "a = 10").await;
+        let second = f.another();
+        f.db.link_patch(patch.id, second.id).unwrap();
+        f.db.link_patch(patch.id, second.id).unwrap(); // twice is the same
+        let states = || [f.fixes(f.finding)[0].1.clone(), f.fixes(second.id)[0].1.clone()];
+        apply_patch(&f.db, &lock, patch.id).await.unwrap();
+        assert_eq!((f.text().as_str(), states()), ("a = 10\n", ["applied".to_string(), "applied".to_string()]));
+        assert_eq!(f.db.count_applied_patches(f.scan).unwrap(), 1, "one change in the code");
+        undo_patch(&f.db, &lock, patch.id).await.unwrap();
+        assert_eq!((f.text().as_str(), states()), ("a = 1\n", ["rolled_back".to_string(), "rolled_back".to_string()]));
     }
 
     #[tokio::test]
@@ -819,7 +963,7 @@ mod tests {
         for (lang, wanted, error) in [(Lang::Id, "in Bahasa Indonesia", "belum dibuat"), (Lang::En, "in English", "No fix yet")] {
             set_current(lang);
             let llm = ScriptedLlm::new(vec![Err(anyhow!("HTTP 429"))]);
-            let e = run_patch_loop(&f.db, &llm, &source, &finding).await.unwrap_err().to_string();
+            let e = run_patch_loop(&f.db, &llm, &source, &finding, true).await.unwrap_err().to_string();
             assert!(e.contains(error), "{e}");
             let system = llm.system.lock().unwrap().clone();
             assert!(system.contains(wanted) && system.contains("root cause"), "{lang:?}");

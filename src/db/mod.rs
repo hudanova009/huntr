@@ -772,6 +772,9 @@ pub struct FindingPatchRecord {
     pub retest_result: String,
     pub created_at: String,
     pub updated_at: String,
+    /// The other findings this fix counts for.
+    #[serde(default)]
+    pub shared_with: Vec<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -809,6 +812,7 @@ impl Database {
         conn.execute_batch(fixes::FIX_JOBS_SQL)?;
         Self::run_migrations(&conn);
         migrate::migrate(&mut conn)?;
+        conn.execute_batch(fixes::PATCH_FINDINGS_SQL)?;
         // Self-heal any URL scope entries accidentally stored as cidr
         let _ = conn.execute(
             "UPDATE task_scope SET kind='url' WHERE kind='cidr' AND (value LIKE 'http://%' OR value LIKE 'https://%')",
@@ -2538,8 +2542,7 @@ impl Database {
     pub fn get_finding_patch(&self, id: i64) -> Result<Option<FindingPatchRecord>> {
         let conn = self.conn.lock().unwrap();
         conn.query_row(
-            "SELECT id, finding_id, exploration_id, file_path, root_cause, original_code, patched_code, unified_diff, status, backup_path, retest_result, created_at, updated_at, search_block, replace_block
-             FROM finding_patches WHERE id=?1",
+            &format!("SELECT {PATCH_COLS} FROM finding_patches WHERE id=?1"),
             params![id],
             map_patch,
         )
@@ -2547,16 +2550,22 @@ impl Database {
         .map_err(Into::into)
     }
 
+    /// Every fix that counts for a finding, newest first.
     pub fn list_finding_patches(&self, finding_id: i64) -> Result<Vec<FindingPatchRecord>> {
         let conn = self.conn.lock().unwrap();
-        let mut stmt = conn.prepare(
-            "SELECT id, finding_id, exploration_id, file_path, root_cause, original_code, patched_code, unified_diff, status, backup_path, retest_result, created_at, updated_at, search_block, replace_block
-             FROM finding_patches WHERE finding_id=?1 ORDER BY id DESC",
-        )?;
-        let rows = stmt
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {PATCH_COLS} FROM finding_patches
+             WHERE finding_id=?1 OR id IN (SELECT patch_id FROM patch_findings WHERE finding_id=?1) ORDER BY id DESC"
+        ))?;
+        let mut patches = stmt
             .query_map(params![finding_id], map_patch)?
             .collect::<std::result::Result<Vec<_>, _>>()?;
-        Ok(rows)
+        for p in patches.iter_mut().filter(|p| p.finding_id != finding_id) {
+            p.shared_with.push(p.finding_id);
+            p.shared_with.retain(|id| *id != finding_id);
+            p.shared_with.sort_unstable();
+        }
+        Ok(patches)
     }
 
     pub fn update_patch_status(
@@ -2631,6 +2640,9 @@ fn map_task(r: &rusqlite::Row<'_>) -> rusqlite::Result<TaskRecord> {
     })
 }
 
+const PATCH_COLS: &str = "id, finding_id, exploration_id, file_path, root_cause, original_code, patched_code, unified_diff, status, backup_path, retest_result, created_at, updated_at, search_block, replace_block,
+    (SELECT json_group_array(l.finding_id) FROM patch_findings l WHERE l.patch_id=finding_patches.id)";
+
 fn map_patch(r: &rusqlite::Row<'_>) -> rusqlite::Result<FindingPatchRecord> {
     Ok(FindingPatchRecord {
         id: r.get(0)?,
@@ -2648,6 +2660,7 @@ fn map_patch(r: &rusqlite::Row<'_>) -> rusqlite::Result<FindingPatchRecord> {
         updated_at: r.get(12)?,
         search_block: r.get(13)?,
         replace_block: r.get(14)?,
+        shared_with: serde_json::from_str(&r.get::<_, String>(15)?).unwrap_or_default(),
     })
 }
 

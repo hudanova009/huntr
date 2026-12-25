@@ -98,7 +98,7 @@ impl Engine {
 
     async fn prepare_fix(&self, job: &FixJob) -> Result<()> {
         resolve_code_source(&self.db, job.exploration_id)?.check().await?;
-        generate_patch_for_finding(&self.db, &self.llm, job.finding_id).await?;
+        generate_patch_for_finding(&self.db, &self.llm, job.finding_id, !job.fresh).await?;
         Ok(())
     }
 }
@@ -367,5 +367,40 @@ mod tests {
         db.create_finding_patch(has_patch, scan, "server.js", "r", CODE, CODE, "d", "a = 1", "a = 2").unwrap();
         eng.start_task(scan).unwrap();
         assert_eq!(db.list_fix_jobs(scan).unwrap().iter().map(|j| j.finding_id).collect::<Vec<_>>(), [missed]);
+    }
+
+    #[tokio::test]
+    async fn a_shared_fix_answers_the_job_and_says_why() {
+        let (eng, db) = test_engine();
+        let (_dir, _, scan) = site_with_code(&db);
+        let (first, second) = (finding(&db, scan, "x"), finding(&db, scan, "y"));
+        use_ai(&db, |body| {
+            let task = body["messages"][1]["content"].as_str().unwrap();
+            if task.contains("patch_id=1") {
+                tool("use_existing_fix", json!({"patch_id": 1, "reason": "both use line one"}))
+            } else {
+                proposal()
+            }
+        })
+        .await;
+        eng.start_fixer(scan);
+        until("both are ready", || state(&db, scan) == ["ready", "ready"]).await;
+        let job = |id| db.get_fix_job(id).unwrap().unwrap();
+        assert_eq!((job(first).note.as_str(), job(second).note.as_str()), ("", "both use line one"));
+        assert_eq!(db.list_finding_patches(second).unwrap()[0].shared_with, [first]);
+
+        // HAVEN stopped after the link was stored.
+        assert!(db.enqueue_fix(second).unwrap());
+        db.next_fix(scan).unwrap().unwrap();
+        db.requeue_interrupted_fixes(None).unwrap();
+        assert_eq!(job(second).state, "ready");
+        // Unless the owner wants another fix than the shared one: that one is made.
+        assert!(db.ask_for_fix(second).unwrap());
+        db.next_fix(scan).unwrap().unwrap();
+        db.requeue_interrupted_fixes(None).unwrap();
+        assert_eq!(job(second).state, "queued");
+        eng.start_fixer(scan);
+        until("the other fix is ready", || state(&db, scan) == ["ready", "ready"]).await;
+        assert_eq!(db.list_finding_patches(second).unwrap().len(), 2);
     }
 }

@@ -696,6 +696,8 @@ impl Engine {
                     }
                 }
             }
+            // The planner may wait next to idle workers; a permit alone could go to one of them.
+            wake.notify_waiters();
             wake.notify_one();
         }
     }

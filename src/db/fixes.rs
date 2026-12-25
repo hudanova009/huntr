@@ -1,6 +1,6 @@
 //! The queue of fixes to prepare: one job per finding, kept across restarts.
 
-use super::Database;
+use super::{map_patch, Database, FindingPatchRecord, PATCH_COLS};
 use anyhow::Result;
 use chrono::Utc;
 use rusqlite::{params, OptionalExtension, Row};
@@ -21,6 +21,20 @@ CREATE TABLE IF NOT EXISTS fix_jobs (
 );
 CREATE INDEX IF NOT EXISTS idx_fix_jobs_scan ON fix_jobs(exploration_id, state);
 ";
+
+/// Further findings closed by a fix, next to the one it was made for. Created
+/// after the migrations: a table that is rebuilt there takes its references along.
+pub(super) const PATCH_FINDINGS_SQL: &str = "
+CREATE TABLE IF NOT EXISTS patch_findings (
+    patch_id   INTEGER NOT NULL REFERENCES finding_patches(id) ON DELETE CASCADE,
+    finding_id INTEGER NOT NULL REFERENCES findings(id) ON DELETE CASCADE,
+    PRIMARY KEY (patch_id, finding_id)
+);
+CREATE INDEX IF NOT EXISTS idx_patch_findings_finding ON patch_findings(finding_id);
+";
+
+/// Fixes that wait for the owner or are in the code.
+const OPEN_PATCH: &str = "status IN ('proposed','applied','verified_fixed')";
 
 #[derive(Debug, Clone, Serialize)]
 pub struct FixJob {
@@ -94,6 +108,7 @@ impl Database {
                 "SELECT id FROM findings f WHERE exploration_id=?1 AND status IN ('open','confirmed')
                  AND NOT EXISTS (SELECT 1 FROM fix_jobs WHERE finding_id=f.id)
                  AND NOT EXISTS (SELECT 1 FROM finding_patches WHERE finding_id=f.id)
+                 AND NOT EXISTS (SELECT 1 FROM patch_findings WHERE finding_id=f.id)
                  ORDER BY id",
             )?;
             let ids = stmt.query_map(params![exploration_id], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
@@ -149,16 +164,55 @@ impl Database {
     }
 
     /// Put the interrupted job of a scan, or of every scan, back in the queue. A
-    /// job whose proposal was already stored is done.
+    /// job whose result was already stored is done.
     pub fn requeue_interrupted_fixes(&self, exploration_id: Option<i64>) -> Result<()> {
         self.conn.lock().unwrap().execute(
             "UPDATE fix_jobs SET updated_at=?2, state=CASE WHEN EXISTS (
                  SELECT 1 FROM finding_patches p
                  WHERE p.finding_id=fix_jobs.finding_id AND p.status='proposed' AND p.created_at>=fix_jobs.updated_at
-             ) THEN 'ready' ELSE 'queued' END
+             ) OR (fresh=0 AND EXISTS (
+                 SELECT 1 FROM patch_findings l JOIN finding_patches p ON p.id=l.patch_id
+                 WHERE l.finding_id=fix_jobs.finding_id AND p.status='proposed'
+             )) THEN 'ready' ELSE 'queued' END
              WHERE state='working' AND (?1 IS NULL OR exploration_id=?1)",
             params![exploration_id, now()],
         )?;
+        Ok(())
+    }
+
+    /// Let one fix count for another finding of the same scan. False when it was
+    /// declined or undone, or belongs to another scan.
+    pub fn link_patch(&self, patch_id: i64, finding_id: i64) -> Result<bool> {
+        let conn = self.conn.lock().unwrap();
+        let owner: Option<i64> = conn
+            .query_row(
+                &format!(
+                    "SELECT finding_id FROM finding_patches WHERE id=?1 AND {OPEN_PATCH}
+                     AND exploration_id=(SELECT exploration_id FROM findings WHERE id=?2)"
+                ),
+                params![patch_id, finding_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if owner.is_some_and(|id| id != finding_id) {
+            conn.execute("INSERT OR IGNORE INTO patch_findings(patch_id, finding_id) VALUES (?1, ?2)", params![patch_id, finding_id])?;
+        }
+        Ok(owner.is_some())
+    }
+
+    /// The newest fixes of a scan that another finding can be linked to.
+    pub fn list_open_patches(&self, exploration_id: i64, limit: usize) -> Result<Vec<FindingPatchRecord>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {PATCH_COLS} FROM finding_patches WHERE exploration_id=?1 AND {OPEN_PATCH} ORDER BY id DESC LIMIT ?2"
+        ))?;
+        let patches = stmt.query_map(params![exploration_id, limit as i64], map_patch)?.collect::<rusqlite::Result<_>>()?;
+        Ok(patches)
+    }
+
+    /// Tell the owner something about the fix of a finding.
+    pub fn set_fix_note(&self, finding_id: i64, note: &str) -> Result<()> {
+        self.conn.lock().unwrap().execute("UPDATE fix_jobs SET note=?1 WHERE finding_id=?2", params![note, finding_id])?;
         Ok(())
     }
 
