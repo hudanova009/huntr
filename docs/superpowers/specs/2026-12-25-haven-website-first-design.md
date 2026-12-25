@@ -301,7 +301,7 @@ Setiap tahap punya rencana sendiri dan menghasilkan aplikasi yang tetap berfungs
 
 Nama komponen, pembagian file, bentuk ilustrasi, selang pembaruan progres, dan rincian teks kecil.
 
-## 11. Bahasa (ditambahkan 25 Desember 2026 atas permintaan pemilik)
+## 13. Bahasa (ditambahkan 25 Desember 2026 atas permintaan pemilik)
 
 Pengaturan bahasa: Indonesia (awal) dan Inggris. Berlaku untuk seluruh HAVEN, bukan hanya tampilan: pesan server, teks yang ditulis AI (nama temuan, penjelasan, dampak, rekomendasi, alasan perbaikan), laporan, panduan uji bawaan, dan perintah terminal.
 

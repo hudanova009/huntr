@@ -8,7 +8,7 @@
 
 **Tech Stack:** Angular 22.3 (standalone, signals, tanpa pustaka UI tambahan), vitest + jsdom, Rust/Axum 0.8, Playwright sidecar.
 
-**Spec:** `docs/superpowers/specs/2026-12-25-haven-website-first-design.md` (bagian 4, 8, dan 11, tanpa dropdown "Scan aktif"; urutan di bagian 10)
+**Spec:** `docs/superpowers/specs/2026-12-25-haven-website-first-design.md` (bagian 4, 8, dan 13, tanpa dropdown "Scan aktif"; urutan di bagian 10)
 
 ## Global Constraints
 
