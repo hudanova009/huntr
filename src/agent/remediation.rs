@@ -66,9 +66,13 @@ impl CodeSource {
     pub async fn apply(&self, rel_path: &str, patched: &str, finding_id: i64) -> Result<String> {
         match self {
             CodeSource::Ssh(s) => ssh::apply_patch_with_backup(s, rel_path, patched, finding_id).await,
-            CodeSource::Local(l) => {
-                localfs::apply_patch_with_backup(Path::new(&l.app_root_path), rel_path, patched, finding_id)
-            }
+            CodeSource::Local(l) => localfs::apply_patch_with_backup(
+                Path::new(&l.app_root_path),
+                rel_path,
+                patched,
+                finding_id,
+                l.auto_git_branch,
+            ),
         }
     }
 

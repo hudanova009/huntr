@@ -38,7 +38,34 @@ pub fn sanitize_local_path(app_root: &Path, rel_path: &str) -> Result<PathBuf> {
     if !candidate.starts_with(app_root) {
         return Err(anyhow!("resolved path escapes the project root"));
     }
+    // Defeat symlink / Windows junction escapes that the lexical checks above miss:
+    // canonicalize the nearest existing ancestor of the candidate and confirm it
+    // still resolves inside the canonical root. A link inside the root that points
+    // outside resolves to an outside path and is rejected here.
+    if let Ok(canon_root) = app_root.canonicalize() {
+        if let Some(existing) = nearest_existing(&candidate) {
+            if let Ok(canon) = existing.canonicalize() {
+                if !canon.starts_with(&canon_root) {
+                    return Err(anyhow!(
+                        "resolved path escapes the project root via symlink/junction"
+                    ));
+                }
+            }
+        }
+    }
     Ok(candidate)
+}
+
+/// Deepest ancestor of `p` (including `p`) that exists on disk, for canonicalization.
+fn nearest_existing(p: &Path) -> Option<PathBuf> {
+    let mut cur: Option<&Path> = Some(p);
+    while let Some(c) = cur {
+        if c.exists() {
+            return Some(c.to_path_buf());
+        }
+        cur = c.parent();
+    }
+    None
 }
 
 /// Ensure `app_root` exists and is a directory; returns the canonical-ish path.
@@ -137,15 +164,27 @@ pub fn search_code(root: &Path, query: &str) -> Result<String> {
 }
 
 /// Apply a patch, writing a one-time `<rel>.haven.bak` backup of the original.
+/// When `auto_git_branch` is set and `root` is a git repo, first switch to a
+/// safety branch `haven-fix/finding-<id>` so the change is isolated and revertible.
 pub fn apply_patch_with_backup(
     root: &Path,
     rel_path: &str,
     patched: &str,
-    _finding_id: i64,
+    finding_id: i64,
+    auto_git_branch: bool,
 ) -> Result<String> {
     let abs = sanitize_local_path(root, rel_path)?;
     let backup_rel = format!("{}.haven.bak", rel_path.trim().replace('\\', "/").trim_start_matches('/'));
     let backup_abs = sanitize_local_path(root, &backup_rel)?;
+
+    if auto_git_branch && root.join(".git").exists() {
+        let branch = format!("haven-fix/finding-{}", finding_id);
+        // Best-effort: never block the patch if git is unavailable.
+        let _ = std::process::Command::new("git")
+            .current_dir(root)
+            .args(["checkout", "-B", &branch])
+            .output();
+    }
 
     if !backup_abs.exists() {
         let original = fs::read(&abs)
@@ -180,10 +219,42 @@ mod tests {
     }
 
     #[test]
+    fn jail_blocks_symlink_escape() {
+        let root = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::write(outside.path().join("s.txt"), "secret").unwrap();
+        let link = root.path().join("link");
+
+        #[cfg(windows)]
+        {
+            let status = std::process::Command::new("cmd")
+                .args(["/C", "mklink", "/J"])
+                .arg(&link)
+                .arg(outside.path())
+                .status()
+                .unwrap();
+            assert!(status.success(), "could not create junction for test");
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(outside.path(), &link).unwrap();
+        }
+
+        // "link/s.txt" is lexically clean (no ..) but resolves OUTSIDE the root.
+        assert!(
+            sanitize_local_path(root.path(), "link/s.txt").is_err(),
+            "symlink/junction escape must be blocked"
+        );
+        // A genuine in-root file still resolves fine.
+        std::fs::write(root.path().join("ok.txt"), "x").unwrap();
+        assert!(sanitize_local_path(root.path(), "ok.txt").is_ok());
+    }
+
+    #[test]
     fn apply_creates_backup_then_rollback_restores() {
         let d = tempfile::tempdir().unwrap();
         std::fs::write(d.path().join("f.js"), "ORIG\n").unwrap();
-        let bak = apply_patch_with_backup(d.path(), "f.js", "FIXED\n", 7).unwrap();
+        let bak = apply_patch_with_backup(d.path(), "f.js", "FIXED\n", 7, false).unwrap();
         assert_eq!(
             std::fs::read_to_string(d.path().join("f.js")).unwrap(),
             "FIXED\n"
@@ -194,6 +265,39 @@ mod tests {
             std::fs::read_to_string(d.path().join("f.js")).unwrap(),
             "ORIG\n"
         );
+    }
+
+    #[test]
+    fn apply_creates_git_branch_when_enabled() {
+        let d = tempfile::tempdir().unwrap();
+        let git = |args: &[&str]| {
+            std::process::Command::new("git")
+                .current_dir(d.path())
+                .args(args)
+                .output()
+                .unwrap()
+        };
+        git(&["init", "-q"]);
+        git(&["config", "user.email", "t@t.local"]);
+        git(&["config", "user.name", "t"]);
+        std::fs::write(d.path().join("f.js"), "ORIG\n").unwrap();
+        git(&["add", "-A"]);
+        git(&["commit", "-q", "-m", "init"]);
+
+        apply_patch_with_backup(d.path(), "f.js", "FIXED\n", 42, true).unwrap();
+
+        let out = git(&["rev-parse", "--abbrev-ref", "HEAD"]);
+        let branch = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(branch.trim(), "haven-fix/finding-42", "git branch not created");
+    }
+
+    #[test]
+    fn apply_without_git_flag_does_not_require_repo() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::write(d.path().join("f.js"), "ORIG\n").unwrap();
+        // auto_git_branch = false, not a git repo — must still succeed.
+        apply_patch_with_backup(d.path(), "f.js", "FIXED\n", 1, false).unwrap();
+        assert_eq!(std::fs::read_to_string(d.path().join("f.js")).unwrap(), "FIXED\n");
     }
 
     #[test]
