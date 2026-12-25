@@ -1,6 +1,8 @@
-use crate::db::{Database, FindingPatchRecord};
+use crate::db::{Database, FindingPatchRecord, LocalCodeTarget, SshTargetRecord};
 use crate::llm::{ChatMessage, ChatRole, LlmPool, ToolDefinition};
+use crate::localfs;
 use crate::ssh;
+use std::path::Path;
 use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
 
@@ -18,6 +20,68 @@ Your mission (complete in 2-5 turns):
 
 Never invent files or line content you did not read with `remote_read_file`."#;
 
+/// Where HAVEN reads and patches code for a finding: a remote dev server over
+/// SSH, or a local project folder. Local is preferred when both are set.
+pub enum CodeSource {
+    Ssh(SshTargetRecord),
+    Local(LocalCodeTarget),
+}
+
+/// Resolve the code source for a task: local folder first, then SSH, else error.
+pub fn resolve_code_source(db: &Database, exploration_id: i64) -> Result<CodeSource> {
+    if let Some(local) = db.get_local_code_target(exploration_id)? {
+        return Ok(CodeSource::Local(local));
+    }
+    if let Some(ssh_cfg) = db.get_ssh_target(exploration_id)? {
+        return Ok(CodeSource::Ssh(ssh_cfg));
+    }
+    Err(anyhow!(
+        "Belum ada sumber kode untuk Task #{}. Atur 'Kode Lokal' atau 'Dev Server SSH' di halaman Scans terlebih dahulu.",
+        exploration_id
+    ))
+}
+
+impl CodeSource {
+    pub fn root_label(&self) -> String {
+        match self {
+            CodeSource::Ssh(s) => s.app_root_path.clone(),
+            CodeSource::Local(l) => l.app_root_path.clone(),
+        }
+    }
+
+    pub async fn search(&self, query: &str) -> Result<String> {
+        match self {
+            CodeSource::Ssh(s) => ssh::search_code(s, query).await,
+            CodeSource::Local(l) => localfs::search_code(Path::new(&l.app_root_path), query),
+        }
+    }
+
+    pub async fn read(&self, rel_path: &str) -> Result<String> {
+        match self {
+            CodeSource::Ssh(s) => ssh::read_file(s, rel_path).await,
+            CodeSource::Local(l) => localfs::read_file(Path::new(&l.app_root_path), rel_path),
+        }
+    }
+
+    pub async fn apply(&self, rel_path: &str, patched: &str, finding_id: i64) -> Result<String> {
+        match self {
+            CodeSource::Ssh(s) => ssh::apply_patch_with_backup(s, rel_path, patched, finding_id).await,
+            CodeSource::Local(l) => {
+                localfs::apply_patch_with_backup(Path::new(&l.app_root_path), rel_path, patched, finding_id)
+            }
+        }
+    }
+
+    pub async fn rollback(&self, rel_path: &str, backup_rel: &str) -> Result<()> {
+        match self {
+            CodeSource::Ssh(s) => ssh::rollback_patch(s, rel_path, backup_rel).await,
+            CodeSource::Local(l) => {
+                localfs::rollback_patch(Path::new(&l.app_root_path), rel_path, backup_rel)
+            }
+        }
+    }
+}
+
 pub async fn generate_patch_for_finding(
     db: &Database,
     llm: &LlmPool,
@@ -26,14 +90,7 @@ pub async fn generate_patch_for_finding(
     let finding = db
         .get_finding(finding_id)?
         .ok_or_else(|| anyhow!("finding #{} not found", finding_id))?;
-    let ssh_cfg = db
-        .get_ssh_target(finding.exploration_id)?
-        .ok_or_else(|| {
-            anyhow!(
-                "Dev Server SSH belum dikonfigurasi untuk Task #{}. Atur SSH di tab 'Dev Server SSH' pada halaman Scans terlebih dahulu.",
-                finding.exploration_id
-            )
-        })?;
+    let source = resolve_code_source(db, finding.exploration_id)?;
 
     let tools = vec![
         ToolDefinition {
@@ -79,7 +136,7 @@ pub async fn generate_patch_for_finding(
         finding.summary,
         finding.poc,
         finding.remediation,
-        ssh_cfg.app_root_path
+        source.root_label()
     );
 
     let mut messages = vec![ChatMessage {
@@ -118,9 +175,9 @@ pub async fn generate_patch_for_finding(
             let output = match tc.name.as_str() {
                 "remote_search_code" => {
                     let q = tc.arguments.get("query").and_then(|v| v.as_str()).unwrap_or("");
-                    match ssh::search_code(&ssh_cfg, q).await {
+                    match source.search(q).await {
                         Ok(s) => s,
-                        Err(e) => format!("SSH search error: {}", e),
+                        Err(e) => format!("Code search error: {}", e),
                     }
                 }
                 "remote_read_file" => {
@@ -129,13 +186,13 @@ pub async fn generate_patch_for_finding(
                         .get("file_path")
                         .and_then(|v| v.as_str())
                         .unwrap_or("");
-                    match ssh::read_file(&ssh_cfg, p).await {
+                    match source.read(p).await {
                         Ok(content) => content.chars().take(10_000).collect(),
-                        Err(e) => format!("SFTP read error: {}", e),
+                        Err(e) => format!("File read error: {}", e),
                     }
                 }
                 "propose_code_patch" => {
-                    match build_and_store_patch(db, &ssh_cfg, finding.id, finding.exploration_id, &tc.arguments).await {
+                    match build_and_store_patch(db, &source, finding.id, finding.exploration_id, &tc.arguments).await {
                         Ok(patch) => return Ok(patch),
                         Err(e) => format!("Patch validation error (fix and retry): {}", e),
                     }
@@ -154,13 +211,13 @@ pub async fn generate_patch_for_finding(
     }
 
     Err(anyhow!(
-        "Remediation agent selesai tanpa menghasilkan patch yang valid — pastikan SSH dan app_root_path benar."
+        "Remediation agent selesai tanpa menghasilkan patch yang valid — pastikan sumber kode (SSH/folder lokal) dan path benar."
     ))
 }
 
 async fn build_and_store_patch(
     db: &Database,
-    ssh_cfg: &crate::db::SshTargetRecord,
+    source: &CodeSource,
     finding_id: i64,
     exploration_id: i64,
     args: &Value,
@@ -186,7 +243,7 @@ async fn build_and_store_patch(
         .and_then(|v| v.as_str())
         .ok_or_else(|| anyhow!("missing replace_block"))?;
 
-    let original_code = ssh::read_file(ssh_cfg, &file_path).await?;
+    let original_code = source.read(&file_path).await?;
     if !original_code.contains(search_block) {
         return Err(anyhow!(
             "search_block not found verbatim in '{}'; read the file again and copy exact lines",
@@ -205,4 +262,39 @@ async fn build_and_store_patch(
         &patched_code,
         &unified_diff,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::crypto::SecretBox;
+
+    #[test]
+    fn resolve_prefers_local_then_ssh_then_errors() {
+        let db = Database::open_in_memory(SecretBox::from_bytes([9u8; 32])).unwrap();
+        let task = db
+            .create_task(
+                "App",
+                "scope",
+                "goal",
+                &[("domain".into(), "example.com".into())],
+                true,
+                false,
+                false,
+            )
+            .unwrap();
+        let exp = task.id;
+        assert!(resolve_code_source(&db, exp).is_err());
+        db.upsert_ssh_target(exp, "h", 22, "u", "password", "s", "/var/www/app", true)
+            .unwrap();
+        assert!(matches!(
+            resolve_code_source(&db, exp).unwrap(),
+            CodeSource::Ssh(_)
+        ));
+        db.upsert_local_code_target(exp, "D:/x", false).unwrap();
+        assert!(matches!(
+            resolve_code_source(&db, exp).unwrap(),
+            CodeSource::Local(_)
+        ));
+    }
 }

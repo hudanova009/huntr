@@ -1,5 +1,5 @@
 use crate::agent::engine::Engine;
-use crate::agent::remediation::generate_patch_for_finding;
+use crate::agent::remediation::{generate_patch_for_finding, resolve_code_source};
 use crate::agent::tools::run_identity_diff_for_task;
 use crate::browser::BrowserClient;
 use crate::config::AppConfig;
@@ -107,6 +107,8 @@ pub fn build_router(state: AppState, static_dir: Option<PathBuf>) -> Router {
         // Remote Dev Server SSH & GitLab-Style Code Remediation Patches
         .route("/tasks/{id}/ssh", get(get_task_ssh).put(upsert_task_ssh).delete(delete_task_ssh))
         .route("/tasks/{id}/ssh/test", post(test_task_ssh))
+        .route("/tasks/{id}/local-code", get(get_task_local_code).put(upsert_task_local_code).delete(delete_task_local_code))
+        .route("/tasks/{id}/local-code/validate", post(validate_task_local_code))
         .route("/findings/{id}/patches", get(list_finding_patches))
         .route("/findings/{id}/generate-patch", post(generate_finding_patch))
         .route("/patches/{id}/apply", post(apply_finding_patch))
@@ -1128,6 +1130,57 @@ async fn test_task_ssh(
     Ok(Json(json!({ "ok": true, "message": info })))
 }
 
+async fn get_task_local_code(
+    State(st): State<AppState>,
+    AxumPath(id): AxumPath<i64>,
+) -> Result<Json<Value>, ApiError> {
+    let cfg = st.db.get_local_code_target(id)?;
+    Ok(Json(json!({ "local_code": cfg })))
+}
+
+#[derive(Deserialize)]
+struct UpsertLocalCodeReq {
+    app_root_path: String,
+    #[serde(default)]
+    auto_git_branch: bool,
+}
+
+async fn upsert_task_local_code(
+    State(st): State<AppState>,
+    AxumPath(id): AxumPath<i64>,
+    Json(req): Json<UpsertLocalCodeReq>,
+) -> Result<Json<Value>, ApiError> {
+    crate::localfs::validate_root(&req.app_root_path)?;
+    let cfg = st
+        .db
+        .upsert_local_code_target(id, &req.app_root_path, req.auto_git_branch)?;
+    Ok(Json(json!({ "local_code": cfg })))
+}
+
+async fn delete_task_local_code(
+    State(st): State<AppState>,
+    AxumPath(id): AxumPath<i64>,
+) -> Result<Json<Value>, ApiError> {
+    let _ = st.db.delete_local_code_target(id)?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+async fn validate_task_local_code(
+    State(_st): State<AppState>,
+    AxumPath(_id): AxumPath<i64>,
+    Json(req): Json<UpsertLocalCodeReq>,
+) -> Result<Json<Value>, ApiError> {
+    let root = crate::localfs::validate_root(&req.app_root_path)?;
+    let mut entries: Vec<String> = Vec::new();
+    if let Ok(rd) = std::fs::read_dir(&root) {
+        for e in rd.flatten().take(25) {
+            entries.push(e.file_name().to_string_lossy().to_string());
+        }
+    }
+    entries.sort();
+    Ok(Json(json!({ "ok": true, "root": root.to_string_lossy(), "entries": entries })))
+}
+
 async fn list_finding_patches(
     State(st): State<AppState>,
     AxumPath(id): AxumPath<i64>,
@@ -1168,17 +1221,10 @@ async fn apply_finding_patch(
         .db
         .get_finding_patch(id)?
         .ok_or_else(|| ApiError::not_found("patch not found"))?;
-    let ssh_cfg = st
-        .db
-        .get_ssh_target(patch.exploration_id)?
-        .ok_or_else(|| ApiError::not_found("SSH config not set for this task"))?;
-    let backup = ssh::apply_patch_with_backup(
-        &ssh_cfg,
-        &patch.file_path,
-        &patch.patched_code,
-        patch.finding_id,
-    )
-    .await?;
+    let source = resolve_code_source(&st.db, patch.exploration_id)?;
+    let backup = source
+        .apply(&patch.file_path, &patch.patched_code, patch.finding_id)
+        .await?;
     st.db
         .update_patch_status(patch.id, "applied", Some(&backup), None)?;
     Ok(Json(json!({ "ok": true, "status": "applied", "backup_path": backup })))
@@ -1236,11 +1282,8 @@ async fn rollback_finding_patch(
     if patch.backup_path.is_empty() {
         return Err(ApiError::not_found("no backup_path recorded for rollback"));
     }
-    let ssh_cfg = st
-        .db
-        .get_ssh_target(patch.exploration_id)?
-        .ok_or_else(|| ApiError::not_found("SSH config not set for this task"))?;
-    ssh::rollback_patch(&ssh_cfg, &patch.file_path, &patch.backup_path).await?;
+    let source = resolve_code_source(&st.db, patch.exploration_id)?;
+    source.rollback(&patch.file_path, &patch.backup_path).await?;
     st.db
         .update_patch_status(patch.id, "rolled_back", None, Some("Rolled back from backup"))?;
     Ok(Json(json!({ "ok": true, "status": "rolled_back" })))
