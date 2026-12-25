@@ -36,6 +36,7 @@ use std::path::PathBuf;
 use tokio::net::TcpListener;
 use tokio_stream::wrappers::BroadcastStream;
 use tokio_stream::StreamExt;
+use tower::ServiceExt;
 use tower_http::cors::{AllowOrigin, Any, CorsLayer};
 use tower_http::services::{ServeDir, ServeFile};
 
@@ -154,7 +155,8 @@ pub fn build_router(state: AppState, static_dir: Option<PathBuf>) -> Router {
         .route("/patches/{id}/rollback", post(rollback_finding_patch))
         .merge(websites::routes())
         // Live SSE Stream
-        .route("/events", get(sse_events));
+        .route("/events", get(sse_events))
+        .fallback(unknown_api);
 
     let cors = CorsLayer::new()
         .allow_origin(AllowOrigin::list(DEV_ORIGINS.map(HeaderValue::from_static)))
@@ -171,12 +173,40 @@ pub fn build_router(state: AppState, static_dir: Option<PathBuf>) -> Router {
         if dir.exists() {
             let index = dir.join("index.html");
             tracing::info!("Serving Angular UI static bundle from {}", dir.display());
-            let service = ServeDir::new(dir).not_found_service(ServeFile::new(index));
-            router = router.fallback_service(service);
+            router = router.fallback_service(ui_service(dir, index));
         }
     }
 
     router
+}
+
+async fn unknown_api() -> ApiError {
+    ApiError::not_found("alamat API tidak dikenal")
+}
+
+/// The Angular bundle. Page addresses such as /website/3/scan/5/temuan open the app;
+/// a missing file (its name has a dot) stays 404, so an old page notices an update.
+fn ui_service(dir: PathBuf, index: PathBuf) -> Router {
+    let page = move |req: Request| {
+        let index = index.clone();
+        async move {
+            let last = req.uri().path().rsplit('/').next().unwrap_or("");
+            if last.contains('.') {
+                return StatusCode::NOT_FOUND.into_response();
+            }
+            ServeFile::new(index).oneshot(req).await.into_response()
+        }
+    };
+    let files = ServeDir::new(dir).fallback(axum::handler::HandlerWithoutStateExt::into_service(page));
+    Router::new()
+        .fallback_service(files)
+        .layer(middleware::map_response(|mut res: Response| async move {
+            let html = res.headers().get(header::CONTENT_TYPE).is_some_and(|v| v.as_bytes().starts_with(b"text/html"));
+            if html {
+                res.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+            }
+            res
+        }))
 }
 
 pub async fn serve(listener: TcpListener, state: AppState, static_dir: Option<PathBuf>) -> Result<()> {
@@ -193,7 +223,7 @@ async fn health(State(st): State<AppState>) -> Json<Value> {
     let tasks = st.db.list_tasks().map(|v| v.len()).unwrap_or(0);
     let findings = st.db.list_findings(None).map(|v| v.len()).unwrap_or(0);
     let assets = st.db.list_assets(None, 5000).map(|v| v.len()).unwrap_or(0);
-    let pending = st.db.list_pending_approvals(true).map(|v| v.len()).unwrap_or(0);
+    let pending = st.db.list_pending_approvals(None, true).map(|v| v.len()).unwrap_or(0);
     Json(json!({
         "status": "ok",
         "name": "HAVEN",
@@ -644,6 +674,7 @@ async fn create_intercept_rule(
 
 #[derive(Deserialize)]
 struct PendingQuery {
+    task_id: Option<i64>,
     all: Option<bool>,
 }
 
@@ -651,7 +682,7 @@ async fn list_pending(
     State(st): State<AppState>,
     Query(q): Query<PendingQuery>,
 ) -> Result<Json<Value>, ApiError> {
-    let items = st.db.list_pending_approvals(!q.all.unwrap_or(false))?;
+    let items = st.db.list_pending_approvals(q.task_id, !q.all.unwrap_or(false))?;
     Ok(Json(json!({ "pending": items })))
 }
 

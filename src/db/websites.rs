@@ -461,6 +461,27 @@ impl Database {
     // Remote Dev Server SSH Targets (AES-256-GCM Encrypted)
     // -------------------------------------------------------------------------
     #[allow(clippy::too_many_arguments)]
+    /// The stored secret when it belongs to exactly this login; empty when none is
+    /// stored. A secret is never reused for another server or user.
+    pub fn saved_ssh_secret(
+        &self,
+        website_id: i64,
+        host: &str,
+        port: i32,
+        username: &str,
+        auth_type: &str,
+    ) -> Result<String> {
+        match self.get_website_ssh(website_id)?.filter(|s| s.has_secret) {
+            None => Ok(String::new()),
+            Some(s) if (s.host.as_str(), s.port, s.username.as_str(), s.auth_type.as_str())
+                == (host.trim(), port, username.trim(), auth_type) =>
+            {
+                Ok(s.secret)
+            }
+            Some(_) => Err(anyhow!("Isi ulang sandi atau kunci SSH karena data servernya berubah.")),
+        }
+    }
+
     pub fn upsert_website_ssh(
         &self,
         website_id: i64,
@@ -473,6 +494,9 @@ impl Database {
         auto_git_branch: bool,
     ) -> Result<SshTargetRecord> {
         let now = Utc::now().to_rfc3339();
+        if secret.is_empty() {
+            self.saved_ssh_secret(website_id, host, port, username, auth_type)?;
+        }
         let enc_secret = self.secrets.seal("task_ssh_targets.secret", secret)?;
         let conn = self.conn.lock().unwrap();
         conn.execute(

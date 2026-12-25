@@ -455,7 +455,7 @@ pub struct AssetRecord {
     pub last_seen: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct NewAsset {
     pub asset_type: String,
     pub company_id: Option<i64>,
@@ -587,7 +587,7 @@ pub struct InterceptPendingRecord {
     pub created_at: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct TrafficExchangeRecord {
     pub id: String,
     pub task_id: Option<i64>,
@@ -1289,8 +1289,28 @@ impl Database {
         Ok(out)
     }
 
+    /// Assets found by any scan of the website this scan belongs to.
+    pub fn list_website_assets(&self, task_id: i64, asset_type: Option<&str>, limit: usize) -> Result<Vec<AssetRecord>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT id, type, company_id, dedup_key, domain, root_domain, ip, port, url, method, service_name, status_code, page_title, technologies, extra, last_seen
+             FROM assets
+             WHERE (?2 IS NULL OR type=?2) AND id IN (
+               SELECT ea.asset_id FROM exploration_anchors ea
+               JOIN exploration_nodes n ON n.id = ea.node_id
+               JOIN explorations e ON e.id = n.exploration_id
+               WHERE e.website_id = (SELECT website_id FROM explorations WHERE id=?1))
+             ORDER BY last_seen DESC LIMIT ?3",
+        )?;
+        let rows = stmt
+            .query_map(params![task_id, asset_type, limit as i64], map_asset)?
+            .collect::<std::result::Result<_, _>>()?;
+        Ok(rows)
+    }
+
+    /// Assets known for the website, and which of them this scan has touched.
     pub fn coverage_summary(&self, exploration_id: i64) -> Result<CoverageSummary> {
-        let assets = self.list_assets(None, 2000)?;
+        let assets = self.list_website_assets(exploration_id, None, 2000)?;
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
             "SELECT DISTINCT ea.asset_id FROM exploration_anchors ea
@@ -1734,37 +1754,16 @@ impl Database {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
             "SELECT id, task_id, method, url, host, status_code, content_type, req_head, resp_head, req_hash, resp_hash, req_len, resp_len, duration_ms, captured_at
-             FROM traffic_exchanges ORDER BY captured_at DESC LIMIT 500",
+             FROM traffic_exchanges
+             WHERE (?1 IS NULL OR task_id=?1)
+               AND (?2 IS NULL OR instr(lower(host), lower(?2)) > 0)
+               AND (?3 IS NULL OR instr(lower(method || ' ' || url || ' ' || req_head || ' ' || resp_head), lower(?3)) > 0)
+             ORDER BY captured_at DESC LIMIT ?4",
         )?;
         let rows = stmt
-            .query_map([], map_traffic)?
-            .collect::<std::result::Result<Vec<_>, _>>()?;
-        let q = query.map(|s| s.to_ascii_lowercase());
-        let h = host_filter.map(|s| s.to_ascii_lowercase());
-        let filtered = rows
-            .into_iter()
-            .filter(|r| {
-                if let Some(tid) = task_id {
-                    if r.task_id != Some(tid) {
-                        return false;
-                    }
-                }
-                if let Some(ref hf) = h {
-                    if !r.host.to_ascii_lowercase().contains(hf) {
-                        return false;
-                    }
-                }
-                if let Some(ref qq) = q {
-                    let hay = format!("{} {} {} {}", r.method, r.url, r.req_head, r.resp_head).to_ascii_lowercase();
-                    if !hay.contains(qq) {
-                        return false;
-                    }
-                }
-                true
-            })
-            .take(limit)
-            .collect();
-        Ok(filtered)
+            .query_map(params![task_id, host_filter, query, limit as i64], map_traffic)?
+            .collect::<std::result::Result<_, _>>()?;
+        Ok(rows)
     }
 
     // -------------------------------------------------------------------------
@@ -2078,18 +2077,16 @@ impl Database {
         Ok(())
     }
 
-    pub fn list_pending_approvals(&self, only_pending: bool) -> Result<Vec<InterceptPendingRecord>> {
+    pub fn list_pending_approvals(&self, task_id: Option<i64>, only_pending: bool) -> Result<Vec<InterceptPendingRecord>> {
         let conn = self.conn.lock().unwrap();
-        let sql = if only_pending {
+        let mut stmt = conn.prepare(
             "SELECT id, exploration_id, agent_name, tool_name, input_json, reason, status, decided_by, decision_note, created_at
-             FROM intercept_pending WHERE status='pending' ORDER BY id DESC"
-        } else {
-            "SELECT id, exploration_id, agent_name, tool_name, input_json, reason, status, decided_by, decision_note, created_at
-             FROM intercept_pending ORDER BY id DESC LIMIT 100"
-        };
-        let mut stmt = conn.prepare(sql)?;
+             FROM intercept_pending
+             WHERE (?1 IS NULL OR exploration_id=?1) AND (status='pending' OR NOT ?2)
+             ORDER BY id DESC LIMIT CASE WHEN ?2 THEN -1 ELSE 100 END",
+        )?;
         let rows = stmt
-            .query_map([], |r| {
+            .query_map(params![task_id, only_pending], |r| {
                 Ok(InterceptPendingRecord {
                     id: r.get(0)?,
                     exploration_id: r.get(1)?,
@@ -2110,6 +2107,16 @@ impl Database {
     // -------------------------------------------------------------------------
     // Graph Overview (compact projection fed to the Planner each round)
     // -------------------------------------------------------------------------
+    /// Fixes of this scan that are in the project's code now.
+    pub fn count_applied_patches(&self, task_id: i64) -> Result<i64> {
+        let conn = self.conn.lock().unwrap();
+        Ok(conn.query_row(
+            "SELECT COUNT(*) FROM finding_patches WHERE exploration_id=?1 AND status IN ('applied','verified_fixed')",
+            params![task_id],
+            |r| r.get(0),
+        )?)
+    }
+
     pub fn build_graph_overview(&self, exploration_id: i64) -> Result<Value> {
         let nodes = self.list_nodes(exploration_id, None)?;
         let edges = self.list_edges(exploration_id)?;
@@ -2177,7 +2184,7 @@ impl Database {
         let task = self.get_task(exploration_id)?;
         let nodes = self.list_nodes(exploration_id, None)?;
         let findings = self.list_findings(Some(exploration_id))?;
-        let traffic = self.search_traffic(Some(exploration_id), None, None, 200)?;
+        let traffic = self.search_traffic(Some(exploration_id), None, None, 1)?;
         let coverage = self.coverage_summary(exploration_id)?;
 
         let total_goals = nodes.iter().filter(|n| n.kind == "goal").count();
@@ -2196,17 +2203,16 @@ impl Database {
             .count();
         let facts_count = nodes.iter().filter(|n| n.kind == "fact").count();
         let findings_count = findings.len();
-        let assets_count = coverage.total_assets;
+        let assets_count = coverage.tested_assets;
 
-        let is_achieved = task.as_ref().map(|t| t.status == "achieved").unwrap_or(false);
-        let is_verifying = task
-            .as_ref()
-            .map(|t| t.verification_status == "running")
-            .unwrap_or(false);
-        let (percent, phase) = if is_achieved {
-            (100u8, "Selesai — Semua Goal Terbukti".to_string())
-        } else if is_verifying {
-            (99u8, "Verifikasi Tambahan via Browser".to_string())
+        let status = task.as_ref().map_or("", |t| t.status.as_str());
+        let verification = task.as_ref().map_or("", |t| t.verification_status.as_str());
+        // A finished scan still has to prove its findings in a browser.
+        let is_verifying = verification == "running" || (status == "achieved" && verification == "pending");
+        let (percent, phase) = if is_verifying {
+            (99u8, "Memverifikasi temuan lewat browser".to_string())
+        } else if status == "achieved" {
+            (100u8, "Selesai".to_string())
         } else {
             let mut p: f64 = 0.0;
             // Stage 1: Goal decomposition (15%)
@@ -2227,18 +2233,18 @@ impl Database {
                 p += (met_goals as f64 / total_goals as f64) * 30.0;
             }
             let pct = (p.round() as u8).min(98);
-            let label = if total_goals == 0 {
-                "Memecah Tujuan (Goal Decomposition)".to_string()
+            let label = if status == "open" && total_goals == 0 {
+                "Siap dijalankan".to_string()
+            } else if total_goals == 0 {
+                "Menyusun tujuan".to_string()
             } else if assets_count == 0 && traffic.is_empty() {
-                "Pemetaan Permukaan & Aset Awal".to_string()
+                "Memetakan halaman".to_string()
             } else if running_intents > 0 {
-                format!("Eksplorasi Aktif ({}/{} intent selesai)", done_intents, total_intents)
+                format!("Menguji ({}/{} tugas)", done_intents, total_intents)
             } else if met_goals > 0 {
-                format!("Verifikasi & Pembuktian ({}/{} goal)", met_goals, total_goals)
-            } else if total_intents > 0 {
-                format!("Perencanaan Ronde Berikutnya ({}/{} intent)", done_intents, total_intents)
+                format!("Membuktikan temuan ({}/{} tujuan)", met_goals, total_goals)
             } else {
-                "Siap Dijalankan".to_string()
+                format!("Merencanakan ronde berikutnya ({}/{} tugas)", done_intents, total_intents)
             };
             (pct, label)
         };
@@ -2831,7 +2837,7 @@ mod tests {
             .unwrap();
         db.set_task_verification(task.id, "running", None).unwrap();
         let p = db.compute_task_progress(task.id).unwrap();
-        assert!(p.phase.contains("Verifikasi"), "phase was {}", p.phase);
+        assert_eq!(p.phase, "Memverifikasi temuan lewat browser");
         assert!(p.percent < 100);
     }
 
@@ -2844,5 +2850,87 @@ mod tests {
         assert!(skills
             .iter()
             .any(|s| s.slug.contains("11") || s.name.to_lowercase().contains("verifikasi")));
+    }
+
+    fn mem_db() -> Database {
+        Database::open_in_memory(SecretBox::from_bytes([6u8; 32])).unwrap()
+    }
+
+    fn scan_on(db: &Database, website: i64) -> i64 {
+        db.create_website_scan(website, "S", "", "g", "custom", true, false, false).unwrap().id
+    }
+
+    fn found_asset(db: &Database, scan: i64, url: &str) {
+        let intent = db.add_node(scan, "intent", json!({"summary": url}), 1, "open", None).unwrap();
+        let asset = NewAsset { asset_type: "endpoint".into(), url: Some(url.into()), ..Default::default() };
+        db.upsert_asset(&asset, Some(intent.id)).unwrap();
+    }
+
+    #[test]
+    fn old_scan_traffic_survives_newer_scans() {
+        let db = mem_db();
+        let site = db.create_website("A", "http://a.id", &[]).unwrap().id;
+        let (old, new) = (scan_on(&db, site), scan_on(&db, site));
+        let save = |scan: i64, n: usize, url: &str| {
+            db.save_traffic_exchange(&TrafficExchangeRecord {
+                id: format!("{scan}-{n}"),
+                task_id: Some(scan),
+                method: "GET".into(),
+                url: url.into(),
+                host: "a.id".into(),
+                captured_at: format!("2026-01-01T00:00:00.{n:04}Z"),
+                ..Default::default()
+            })
+            .unwrap()
+        };
+        save(old, 0, "http://a.id/diskon_50%");
+        (1..=600).for_each(|n| save(new, n, "http://a.id/x"));
+
+        assert_eq!(db.search_traffic(Some(old), None, None, 100).unwrap().len(), 1);
+        assert_eq!(db.search_traffic(None, Some("A.ID"), Some("DISKON_50%"), 100).unwrap().len(), 1);
+        assert_eq!(db.search_traffic(None, None, Some("diskonx50"), 100).unwrap().len(), 0);
+        assert_eq!(db.search_traffic(Some(new), None, None, 100).unwrap()[0].id, format!("{new}-600"));
+    }
+
+    #[test]
+    fn assets_are_counted_per_scan() {
+        let db = mem_db();
+        let site = db.create_website("A", "http://a.id", &[]).unwrap().id;
+        let (a, b) = (scan_on(&db, site), scan_on(&db, site));
+        found_asset(&db, a, "http://a.id/satu");
+        found_asset(&db, b, "http://a.id/dua");
+        assert_eq!(db.compute_task_progress(a).unwrap().assets_count, 1);
+        let coverage = db.coverage_summary(a).unwrap();
+        assert_eq!((coverage.tested_assets, coverage.total_assets), (1, 2));
+    }
+
+    #[test]
+    fn ai_sees_only_assets_of_its_website() {
+        let db = mem_db();
+        let a = db.create_website("A", "http://a.id", &[]).unwrap().id;
+        let b = db.create_website("B", "http://b.id", &[]).unwrap().id;
+        let (a1, a2, other) = (scan_on(&db, a), scan_on(&db, a), scan_on(&db, b));
+        found_asset(&db, a1, "http://a.id/satu");
+        found_asset(&db, a2, "http://a.id/dua");
+        found_asset(&db, other, "http://b.id/lain");
+        let found = db.list_website_assets(a2, None, 50).unwrap();
+        let mut urls: Vec<_> = found.into_iter().map(|x| x.url.unwrap()).collect();
+        urls.sort();
+        assert_eq!(urls, ["http://a.id/dua", "http://a.id/satu"]);
+        assert!(db.list_website_assets(a2, Some("domain"), 50).unwrap().is_empty());
+        assert_eq!(db.coverage_summary(a2).unwrap().total_assets, 2);
+    }
+
+    #[test]
+    fn finished_scan_is_not_done_until_verified() {
+        let db = mem_db();
+        let site = db.create_website("A", "http://a.id", &[]).unwrap().id;
+        let scan = scan_on(&db, site);
+        db.update_task_status(scan, "achieved").unwrap();
+        let p = db.compute_task_progress(scan).unwrap();
+        assert_eq!((p.percent, p.phase.as_str()), (99, "Memverifikasi temuan lewat browser"));
+        db.set_task_verification(scan, "done", None).unwrap();
+        let p = db.compute_task_progress(scan).unwrap();
+        assert_eq!((p.percent, p.phase.as_str()), (100, "Selesai"));
     }
 }

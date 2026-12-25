@@ -275,7 +275,7 @@ pub async fn execute_tool(ctx: &ToolContext, name: &str, args: &Value) -> Result
         "list_assets" => {
             let asset_type = args.get("type").and_then(|v| v.as_str());
             let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(50) as usize;
-            let list = ctx.db.list_assets(asset_type, limit)?;
+            let list = ctx.db.list_website_assets(ctx.exploration_id, asset_type, limit)?;
             Ok(serde_json::to_string_pretty(&list)?)
         }
         "record_fact" => {

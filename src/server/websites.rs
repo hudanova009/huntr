@@ -103,6 +103,8 @@ fn save_credential(st: &AppState, id: i64, req: &CreateCredReq) -> anyhow::Resul
 fn scan_json(st: &AppState, scan: &TaskRecord) -> Result<Value, ApiError> {
     let mut value = json!(scan);
     value["progress"] = json!(st.db.compute_task_progress(scan.id)?);
+    value["applied_patches"] = json!(st.db.count_applied_patches(scan.id)?);
+    value["pending_approvals"] = json!(st.db.list_pending_approvals(Some(scan.id), true)?.len());
     Ok(value)
 }
 
@@ -293,7 +295,7 @@ async fn put_ssh(
 ) -> Result<Json<Value>, ApiError> {
     load(&st, id)?;
     check_ssh(&req)?;
-    Ok(Json(json!({ "ssh": save_ssh(&st, id, &req)? })))
+    Ok(Json(json!({ "ssh": save_ssh(&st, id, &req).map_err(bad_request)? })))
 }
 
 async fn delete_ssh(State(st): State<AppState>, AxumPath(id): AxumPath<i64>) -> Result<Json<Value>, ApiError> {
@@ -344,25 +346,35 @@ async fn add_credential(
 
 #[derive(Deserialize)]
 struct CheckReq {
+    /// Lets an empty SSH secret mean "the one already saved for this website".
+    website_id: Option<i64>,
     local_code: Option<UpsertLocalCodeReq>,
     ssh: Option<UpsertSshReq>,
 }
 
 /// Try a code source from the form without saving it. A source that cannot be
 /// reached is a normal answer (`ok: false`), not a server error.
-async fn check_code_source(Json(req): Json<CheckReq>) -> Result<Json<Value>, ApiError> {
+async fn check_code_source(State(st): State<AppState>, Json(req): Json<CheckReq>) -> Result<Json<Value>, ApiError> {
     let result = match (req.local_code, req.ssh) {
         (Some(local), _) => local_entries(&local.app_root_path),
         (None, Some(remote)) => {
             check_ssh(&remote)?;
+            let secret = match req.website_id.filter(|_| remote.secret.is_empty()) {
+                Some(id) => st.db.saved_ssh_secret(id, &remote.host, remote.port, &remote.username, &remote.auth_type),
+                None => Ok(remote.secret),
+            };
+            let secret = match secret {
+                Ok(secret) => secret,
+                Err(e) => return Ok(Json(json!({ "ok": false, "message": e.to_string(), "entries": [] }))),
+            };
             let target = SshTargetRecord {
                 website_id: 0,
                 host: remote.host.trim().to_string(),
                 port: remote.port,
                 username: remote.username.trim().to_string(),
                 auth_type: remote.auth_type,
-                has_secret: !remote.secret.is_empty(),
-                secret: remote.secret,
+                has_secret: !secret.is_empty(),
+                secret,
                 app_root_path: remote.app_root_path,
                 auto_git_branch: remote.auto_git_branch,
                 updated_at: String::new(),
@@ -644,5 +656,90 @@ mod tests {
         a.state.db.set_patch_retest_result(patch, "hasil").unwrap();
         let p = a.state.db.get_finding_patch(patch).unwrap().unwrap();
         assert_eq!((p.status.as_str(), p.retest_result.as_str()), ("rolled_back", "hasil"));
+    }
+
+    #[tokio::test]
+    async fn pending_approvals_are_per_scan() {
+        let a = app();
+        let mut scans = vec![];
+        for url in ["http://a.id", "http://b.id"] {
+            let site = a.add(json!({"name": url, "url": url})).await;
+            let scan = a.state.db.create_website_scan(site, "S", "", "g", "custom", true, false, false).unwrap().id;
+            a.state.db.create_pending_approval(Some(scan), "worker-1", "bash_exec", "{}", "r").unwrap();
+            scans.push((site, scan));
+        }
+        let (site, scan) = scans[0];
+        let own = a.get(&format!("/intercept/pending?task_id={scan}")).await["pending"].clone();
+        assert_eq!((own.as_array().unwrap().len(), &own[0]["exploration_id"]), (1, &json!(scan)));
+        assert_eq!(a.get("/intercept/pending").await["pending"].as_array().unwrap().len(), 2);
+        assert_eq!(a.get(&format!("/websites/{site}")).await["website"]["last_scan"]["pending_approvals"], 1);
+
+        a.state.db.decide_pending_approval(own[0]["id"].as_i64().unwrap(), true, "operator", None).unwrap();
+        assert_eq!(a.get(&format!("/intercept/pending?task_id={scan}")).await["pending"], json!([]));
+        let history = a.get(&format!("/intercept/pending?task_id={scan}&all=true")).await;
+        assert_eq!(history["pending"].as_array().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn scan_reports_applied_patches() {
+        let a = app();
+        let applied = proposed_patch(&a).await;
+        let p = a.state.db.get_finding_patch(applied).unwrap().unwrap();
+        a.state.db
+            .create_finding_patch(p.finding_id, p.exploration_id, "x.js", "r", "a", "b", "d", "a", "b")
+            .unwrap();
+        a.state.db.update_patch_status(applied, "applied", None, None).unwrap();
+        let scan = a.get("/websites").await["websites"][0]["last_scan"].clone();
+        assert_eq!(scan["applied_patches"], 1);
+    }
+
+    #[tokio::test]
+    async fn deep_links_open_the_app() {
+        let a = app();
+        let ui = a.dir.path().join("ui");
+        std::fs::create_dir(&ui).unwrap();
+        std::fs::write(ui.join("index.html"), "<app-root>").unwrap();
+        std::fs::write(ui.join("main.js"), "x").unwrap();
+        let router = build_router(a.state.clone(), Some(ui));
+        let get = |path: &'static str| router.clone().oneshot(Request::get(path).body(Body::empty()).unwrap());
+
+        for path in ["/", "/website/3/scan/5/temuan", "/pengaturan?tab=ai"] {
+            let res = get(path).await.unwrap();
+            assert_eq!(res.status(), StatusCode::OK, "{path}");
+            assert!(res.headers()["content-type"].to_str().unwrap().starts_with("text/html"), "{path}");
+            assert_eq!(res.headers()["cache-control"], "no-cache", "{path}");
+            assert_eq!(res.into_body().collect().await.unwrap().to_bytes(), "<app-root>");
+        }
+        let script = get("/main.js").await.unwrap();
+        assert_eq!(script.status(), StatusCode::OK);
+        assert!(script.headers().get("cache-control").is_none());
+        assert_eq!(get("/main-lama.js").await.unwrap().status(), StatusCode::NOT_FOUND);
+
+        let (status, body) = a.call("GET", "/tidak-ada", Value::Null).await;
+        assert_eq!((status, &body["error"]), (StatusCode::NOT_FOUND, &json!("alamat API tidak dikenal")));
+        assert_eq!(get("/api/tidak-ada").await.unwrap().status(), StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn saved_ssh_secret_only_for_same_server() {
+        let a = app();
+        let ssh = |host: &str, secret: &str| {
+            json!({"host": host, "port": 1, "username": "u", "secret": secret, "app_root_path": "/srv"})
+        };
+        let id = a.add(json!({"name": "A", "url": "http://a.id", "ssh": ssh("127.0.0.1", "RAHASIA")})).await;
+        let check = |host: &str| json!({"website_id": id, "ssh": ssh(host, "")});
+        let (_, other) = a.call("POST", "/code-source/check", check("127.0.0.2")).await;
+        assert_eq!(other["ok"], false);
+        assert!(other["message"].as_str().unwrap().contains("Isi ulang sandi"), "{other}");
+        let (_, same) = a.call("POST", "/code-source/check", check("127.0.0.1")).await;
+        assert!(!same["message"].as_str().unwrap().contains("sandi"), "{same}");
+
+        // Saving follows the same rule: the old secret never goes to another server.
+        let path = format!("/websites/{id}/ssh");
+        let (status, body) = a.call("PUT", &path, ssh("127.0.0.2", "")).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(a.state.db.get_website_ssh(id).unwrap().unwrap().host, "127.0.0.1");
+        assert_eq!(a.call("PUT", &path, ssh("127.0.0.1", "")).await.0, StatusCode::OK);
+        assert_eq!(a.state.db.get_website_ssh(id).unwrap().unwrap().secret, "RAHASIA");
     }
 }
