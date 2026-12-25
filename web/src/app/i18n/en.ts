@@ -161,6 +161,7 @@ export const en: Dict = {
     gate: 'Lock the test scope: only addresses of this website may be tested',
     turbo: 'Approve commands inside the scope automatically (Turbo)',
     rotate: 'Take turns between several AIs',
+    aiMissing: 'No AI is set up, so a scan cannot run yet.',
   },
   overview: {
     result: 'Result',
@@ -351,6 +352,15 @@ export const en: Dict = {
     type: 'Type',
     actions: 'What was done',
     noActions: 'Nothing yet.',
+    did: {
+      human_click: 'You clicked',
+      human_type: 'You typed',
+      human_key: 'You pressed',
+      human_nav: 'You opened:',
+      navigate: 'AI opened',
+      click: 'AI clicked',
+      fill: 'AI filled in',
+    },
     requests: 'API requests',
     noRequests: 'APIs called by the page appear here.',
   },

@@ -152,4 +152,14 @@ export class Browser {
       },
     });
   }
+
+  /** Who did what; an action this page does not know keeps its own name. */
+  protected did(action: string): string {
+    return this.t().browser.did[action as 'click'] ?? action;
+  }
+
+  protected detail({ action, detail }: BrowserState['actions'][number]): string {
+    const { back, forward, reload } = this.t().browser;
+    return (action === 'human_nav' && { Back: back, Forward: forward, Reload: reload }[detail]) || detail;
+  }
 }

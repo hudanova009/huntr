@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input, output, signal } from '@angular/core';
-import { Router } from '@angular/router';
+import { Router, RouterLink } from '@angular/router';
 import { HavenApi, WebsiteSummary } from '../../api/haven-api';
+import { AppStatus } from '../../core/app-status.service';
 import { GOAL_TEMPLATES, ScanTypeId } from '../../core/goal-templates';
 import { errorText } from '../../core/http-error.interceptor';
 import { LanguageService } from '../../core/language.service';
@@ -11,7 +12,7 @@ import { Icon } from '../../ui/icon';
 
 @Component({
   selector: 'app-start-scan',
-  imports: [Dialog, Icon],
+  imports: [RouterLink, Dialog, Icon],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <app-dialog [wide]="true" [title]="t().start.title(website().name)" (closed)="closed.emit()">
@@ -43,12 +44,18 @@ import { Icon } from '../../ui/icon';
           <label class="check"><input name="turbo" type="checkbox" [checked]="turbo()" (change)="turbo.set(checked($event))" /> {{ t().start.turbo }}</label>
           <label class="check"><input name="rotate" type="checkbox" [checked]="rotate()" (change)="rotate.set(checked($event))" /> {{ t().start.rotate }}</label>
         </details>
+        @if (aiMissing()) {
+          <div class="notice warn">
+            <app-icon name="alert" />
+            <span>{{ t().start.aiMissing }} <a routerLink="/pengaturan" [queryParams]="{ tab: 'ai' }">{{ t().config.ai.add }}</a></span>
+          </div>
+        }
         @if (error()) {
           <div class="notice bad" role="alert"><app-icon name="alert" /> {{ error() }}</div>
         }
         <div class="row end">
           <button type="button" class="secondary" (click)="closed.emit()">{{ t().common.cancel }}</button>
-          <button type="submit" [disabled]="sending()">
+          <button type="submit" [disabled]="sending() || aiMissing()">
             @if (sending()) {
               <span class="spinner"></span>
             } @else {
@@ -90,6 +97,7 @@ export class StartScan {
   private readonly api = inject(HavenApi);
   private readonly store = inject(WebsiteStore);
   private readonly router = inject(Router);
+  private readonly status = inject(AppStatus);
   protected readonly t = inject(LanguageService).t;
 
   readonly website = input.required<WebsiteSummary>();
@@ -108,11 +116,13 @@ export class StartScan {
   protected readonly gate = signal(true);
   protected readonly turbo = signal(false);
   protected readonly rotate = signal(false);
+  /** Without an AI the scan would only wait. */
+  protected readonly aiMissing = computed(() => this.status.health()?.llm_configured === false);
   protected readonly sending = signal(false);
   protected readonly error = signal('');
 
   protected start(): void {
-    if (this.sending()) return;
+    if (this.sending() || this.aiMissing()) return;
     const goal = this.goal()?.trim() || this.preset().goal;
     this.error.set('');
     this.sending.set(true);

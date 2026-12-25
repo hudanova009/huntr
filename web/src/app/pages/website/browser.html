@@ -61,11 +61,11 @@
   </div>
 
   <div>
-    <section class="card">
+    <section class="card did">
       <h2>{{ t().browser.actions }}</h2>
       <ul>
         @for (a of state()?.actions ?? []; track $index) {
-          <li><b>{{ a.action }}</b> {{ a.detail }}</li>
+          <li><b>{{ did(a.action) }}</b> {{ detail(a) }}</li>
         } @empty {
           <li class="muted">{{ t().browser.noActions }}</li>
         }

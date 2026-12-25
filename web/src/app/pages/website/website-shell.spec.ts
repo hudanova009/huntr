@@ -3,7 +3,8 @@ import { TestBed } from '@angular/core/testing';
 import { Router, provideRouter, withRouterConfig } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
 import { NEVER, Observable, Subject, of, throwError } from 'rxjs';
-import { HavenApi } from '../../api/haven-api';
+import { HavenApi, HealthResponse } from '../../api/haven-api';
+import { AppStatus } from '../../core/app-status.service';
 import { routes } from '../../app.routes';
 import { press, scan, site, textOf, type } from '../../testing';
 
@@ -146,6 +147,16 @@ describe('website pages', () => {
       press(harness.fixture, 'Mulai Scan', box());
       const sent = createWebsiteScan.mock.calls[0][1];
       expect([sent.scan_type, sent.goal]).toEqual(['custom', 'Periksa ekspor laporan saja']);
+    });
+
+    it('asks for an AI service before a scan that could only wait', async () => {
+      const { harness, box } = await dialog();
+      TestBed.inject(AppStatus).health.set({ llm_configured: false } as HealthResponse);
+      harness.detectChanges();
+      expect(textOf(box()!)).toContain('AI belum diatur');
+      expect(box()!.querySelector('a')!.getAttribute('href')).toBe('/pengaturan?tab=ai');
+      press(harness.fixture, 'Mulai Scan', box());
+      expect(createWebsiteScan).not.toHaveBeenCalled();
     });
 
     it('shows why it could not start', async () => {

@@ -69,8 +69,11 @@ const rank = (f: FindingRecord) => {
     }
   `,
   styles: `
+    .head {
+      margin-bottom: 1.3rem;
+    }
     .head p {
-      margin: 0 0 1.3rem;
+      margin: 0;
     }
     .filters {
       margin-bottom: 1rem;

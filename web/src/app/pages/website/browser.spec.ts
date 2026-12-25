@@ -54,6 +54,19 @@ describe('Browser', () => {
     expect(api['browserInteract'].mock.calls).toEqual([[3, { kind: 'click', x: 640, y: 400 }]]);
   });
 
+  it('says in plain words who did what', () => {
+    const at = '2026-12-25T00:00:00Z';
+    const actions = [
+      { action: 'human_click', detail: '(10, 20)', at },
+      { action: 'human_nav', detail: 'Back', at },
+      { action: 'fill', detail: 'e4 = budi', at },
+      { action: 'baru', detail: 'x', at },
+    ];
+    api['getBrowserState'].mockReturnValue(of(state({ actions })));
+    const { el } = open();
+    expect([...el.querySelectorAll('.did li')].map(textOf)).toEqual(['Anda mengeklik (10, 20)', 'Anda membuka: Mundur', 'AI mengisi e4 = budi', 'baru x']);
+  });
+
   it('never shows the picture of a scan that was left', () => {
     const slow = new Subject<BrowserState>();
     api['browserInteract'].mockReturnValue(slow);

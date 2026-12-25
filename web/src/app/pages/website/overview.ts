@@ -67,8 +67,11 @@ import { SeverityCounts } from '../../ui/severity-counts';
     }
   `,
   styles: `
+    .head {
+      margin-bottom: 1.3rem;
+    }
     .head p {
-      margin: 0 0 1.3rem;
+      margin: 0;
     }
     .columns {
       display: grid;

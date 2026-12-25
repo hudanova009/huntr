@@ -158,6 +158,7 @@ export const id = {
     gate: 'Kunci lingkup pengujian: hanya alamat website ini yang boleh diuji',
     turbo: 'Setujui otomatis perintah di dalam lingkup (Turbo)',
     rotate: 'Gilir beberapa AI',
+    aiMissing: 'AI belum diatur, jadi scan belum bisa berjalan.',
   },
   overview: {
     result: 'Hasil',
@@ -348,6 +349,15 @@ export const id = {
     type: 'Ketik',
     actions: 'Yang dilakukan',
     noActions: 'Belum ada.',
+    did: {
+      human_click: 'Anda mengeklik',
+      human_type: 'Anda mengetik',
+      human_key: 'Anda menekan',
+      human_nav: 'Anda membuka:',
+      navigate: 'AI membuka',
+      click: 'AI mengeklik',
+      fill: 'AI mengisi',
+    },
     requests: 'Permintaan API',
     noRequests: 'API yang dipanggil halaman muncul di sini.',
   },
