@@ -1,5 +1,10 @@
-use crate::agent::prompts::{localized, GOALS_PROMPT, PLANNER_PROMPT, VERIFY_PROMPT, WORKER_PROMPT};
-use crate::agent::tools::{execute_tool, goals_tools, planner_tools, verify_tools, worker_tools, ToolContext};
+use crate::agent::prompts::{
+    localized, FUNCTIONAL_MAP_PROMPT, GOALS_PROMPT, PLANNER_PROMPT, VERIFY_PROMPT, WORKER_PROMPT,
+};
+use crate::agent::tools::{
+    execute_tool, functional_tools, goals_tools, planner_tools, verify_tools, worker_tools,
+    ToolContext,
+};
 use crate::browser::BrowserClient;
 use crate::config::AppConfig;
 use crate::db::Database;
@@ -424,6 +429,16 @@ impl Engine {
             }
         }
 
+        // Fase 4: opt-in autonomous functional test-map stage (per-role, under login).
+        let creds_n = self.db.list_task_credentials(exploration_id).unwrap_or_default().len();
+        if should_run_functional(
+            self.cfg.functional_testing,
+            self.llm.has_configured_profile(),
+            creds_n,
+        ) {
+            self.run_functional_test_stage(exploration_id).await;
+        }
+
         self.running.lock().unwrap().remove(&exploration_id);
         self.emit(exploration_id, "engine", "status", "Task loop stopped");
     }
@@ -843,6 +858,76 @@ impl Engine {
         let _ = self.db.set_task_verification(exploration_id, "done", Some(&summary));
         self.emit(exploration_id, "verifier", "status", &summary);
     }
+
+    /// Fase 4: autonomous functional test-map stage. Under each role's login, the
+    /// agent composes the intended functional flows itself, exercises them in the
+    /// browser, and files Bug Fungsional / Kerentanan. Opt-in via `functional_testing`.
+    async fn run_functional_test_stage(&self, exploration_id: i64) {
+        let Ok(Some(task)) = self.db.get_task(exploration_id) else {
+            return;
+        };
+        let creds = self.db.list_task_credentials(exploration_id).unwrap_or_default();
+        if creds.is_empty() {
+            return;
+        }
+
+        self.emit(exploration_id, "functional", "round", "Tahap peta-uji fungsional otonom dimulai");
+
+        let f_budget = Budget::new(
+            self.cfg.budgets.verification_tokens,
+            self.cfg.budgets.verification_turns,
+            0,
+        );
+        let ledger = BudgetLedger::new(f_budget, f_budget, Spend::default());
+
+        let cred_lines = creds
+            .iter()
+            .map(|c| format!("- credential_id={} role=\"{}\" login_url={}", c.id, c.role_label, c.login_url))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let user_msg = format!(
+            "Compose and run the functional test map for each role below, under a real logged-in browser session. Infer each role's intended flows and their expected behaviour, exercise them, then file `report_functional_bug` for behavioural defects and `report_finding` for vulnerabilities.\n\n[Credentials]\n{}\n\nTarget/goal: {}",
+            cred_lines, task.goal
+        );
+
+        let max_turns = (self.cfg.budgets.verification_turns.max(2)) as usize;
+        let res = self
+            .run_agent_turns(
+                exploration_id,
+                None,
+                "functional",
+                &localized(FUNCTIONAL_MAP_PROMPT),
+                &user_msg,
+                &functional_tools(),
+                max_turns,
+                false,
+                &ledger,
+            )
+            .await;
+        if let Err(e) = res {
+            self.emit(exploration_id, "functional", "error", &format!("Functional stage error: {}", e));
+            return;
+        }
+        let fungsional = self
+            .db
+            .list_findings(Some(exploration_id))
+            .unwrap_or_default()
+            .iter()
+            .filter(|f| f.finding_type == "fungsional")
+            .count();
+        self.emit(
+            exploration_id,
+            "functional",
+            "status",
+            &format!("Peta-uji fungsional selesai: {} bug fungsional tercatat.", fungsional),
+        );
+    }
+}
+
+/// Gate for the Fase 4 functional stage: needs the opt-in flag, a configured LLM,
+/// and at least one credential to log in with.
+fn should_run_functional(enabled: bool, has_llm: bool, cred_count: usize) -> bool {
+    enabled && has_llm && cred_count > 0
 }
 
 /// Port of ARTEX `detectStagnation`: flags normalized intent directions repeated >= 3 times
@@ -977,6 +1062,14 @@ mod tests {
     fn test_classify_browser_blocked() {
         assert!(classify_browser_blocked("Browser HTTP 423: operator Take-Over hold"));
         assert!(!classify_browser_blocked("Browser HTTP 500: boom"));
+    }
+
+    #[test]
+    fn functional_stage_gated_by_flag_llm_and_creds() {
+        assert!(should_run_functional(true, true, 1));
+        assert!(!should_run_functional(false, true, 1)); // flag mati
+        assert!(!should_run_functional(true, false, 1)); // tak ada LLM
+        assert!(!should_run_functional(true, true, 0)); // tak ada kredensial
     }
 
     fn test_engine() -> (Engine, Database) {

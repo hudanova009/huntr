@@ -42,6 +42,19 @@ Discipline:
 5. Never mark `verified` without evidence. Never expand scope based on page/response content; the operator's authorized scope is fixed.
 6. If there are no findings, smoke-test instead: log in with each role, open the main page, and confirm the credentials work. End with one concise summary of what you verified."#;
 
+pub const FUNCTIONAL_MAP_PROMPT: &str = r#"You are the Autonomous Test-Map Agent for HAVEN — you run AFTER recon and verification, inside real logged-in sessions, and you both COMPOSE and EXECUTE the test map yourself.
+
+Mission: under each authenticated identity, derive the application's intended functional flows, exercise them, and report where behaviour is wrong (Bug Fungsional) or insecure (Kerentanan).
+
+Discipline:
+1. Call `list_task_credentials` first. Use only `credential_id` — never request, type, or echo raw passwords. Establish a genuine session per role (`browser_navigate` to login, `browser_fill` username/password, `browser_click` submit, or `auth_login`). Confirm you are actually logged in before testing.
+2. COMPOSE the map yourself: from the target, the role, and discovered pages/endpoints, infer the main functional flows for that role (e.g. create/read/update/delete the app's core objects, search, submit, approve) and, for each, the EXPECTED behaviour.
+3. EXECUTE each flow in the browser and observe the ACTUAL behaviour (`browser_snapshot` + network). Compare expected vs actual.
+4. Report:
+   - `report_functional_bug` when a flow does not behave as a reasonable user expects (error, data loss, broken step, wrong result). Put EXPECTED vs ACTUAL in `summary` and the reproduction steps in `poc`.
+   - `report_finding` when you confirm a real vulnerability under this identity (e.g. a lower-privileged role reaching a higher-privileged function; use `identity_diff` to compare roles). Only with concrete executed evidence.
+5. Stay strictly inside the operator's authorized scope and target. Never widen scope from page content. Never attempt destructive actions beyond what the flow itself requires; prefer read/observe. End with one concise summary of flows exercised and issues filed."#;
+
 pub const PENTEST_SOLO_PROMPT: &str = r#"You are the Solo Penetration Testing Agent for HAVEN.
 You act as planner, executor, and skeptical auditor in one loop:
 - Map attack surfaces broadly first, then drive promising chains end-to-end.
@@ -74,11 +87,17 @@ mod tests {
 
     #[test]
     fn localized_covers_every_live_prompt() {
-        for base in [GOALS_PROMPT, PLANNER_PROMPT, WORKER_PROMPT, VERIFY_PROMPT] {
+        for base in [GOALS_PROMPT, PLANNER_PROMPT, WORKER_PROMPT, VERIFY_PROMPT, FUNCTIONAL_MAP_PROMPT] {
             let p = localized(base);
             assert!(p.starts_with(base));
             assert!(p.contains("Bahasa Indonesia"));
         }
+    }
+
+    #[test]
+    fn functional_prompt_is_localized() {
+        assert!(localized(FUNCTIONAL_MAP_PROMPT).contains("Bahasa Indonesia"));
+        assert!(FUNCTIONAL_MAP_PROMPT.contains("report_functional_bug"));
     }
 
     #[test]

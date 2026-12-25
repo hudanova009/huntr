@@ -23,6 +23,10 @@ pub struct AppConfig {
     pub noise_profile: String,
     #[serde(default = "default_true")]
     pub untrusted_boundary: bool,
+    /// Opt-in Fase 4: jalankan tahap peta-uji fungsional otonom (per-role, login)
+    /// setelah verifikasi. Default mati — perilaku scan lama tak berubah.
+    #[serde(default)]
+    pub functional_testing: bool,
     #[serde(default)]
     pub oob_addr: Option<String>,
     #[serde(default)]
@@ -111,6 +115,7 @@ impl Default for AppConfig {
             worker_concurrency: default_worker_concurrency(),
             noise_profile: default_noise_profile(),
             untrusted_boundary: true,
+            functional_testing: false,
             oob_addr: None,
             oob_public_url: None,
             target_user_agent: None,
@@ -266,6 +271,9 @@ impl AppConfig {
             if let Ok(n) = v.parse() {
                 cfg.budgets.verification_turns = n;
             }
+        }
+        if let Some(v) = env_any(&["HAVEN_FUNCTIONAL_TESTING", "ARTEX_FUNCTIONAL_TESTING"]) {
+            cfg.functional_testing = matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on");
         }
 
         Ok(cfg)
