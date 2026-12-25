@@ -39,18 +39,18 @@ HAVEN adalah platform uji penetrasi berbasis LLM yang self-hosted. Ini **bukan s
 
 |  |  |
 | :---: | :---: |
-| **Dasbor operator** | **Mulai sebuah scan** |
-| ![Dasbor operator](screenshots/dashboard.jpg) | ![Mulai scan](screenshots/scans.jpg) |
-| **Tahap verifikasi wajib** | **Mesin AI netral-model** |
-| ![Verifikasi](screenshots/verification.jpg) | ![Mesin AI](screenshots/ai-engine.jpg) |
+| **Website Anda** | **Mulai scan** |
+| ![Website Anda](screenshots/id/home.jpg) | ![Mulai scan](screenshots/id/start-scan.jpg) |
+| **Progres langsung dengan bahasa sederhana** | **Perbaikan berdampingan, diterapkan hanya setelah dikonfirmasi** |
+| ![Progres](screenshots/id/progress.jpg) | ![Perbaikan](screenshots/id/finding-fix.jpg) |
 
 <details>
-<summary>Tangkapan layar lain (modul skill OWASP)</summary>
+<summary>Tangkapan layar lain (layanan AI, panduan uji)</summary>
 
-|  |
-| :---: |
-| **11 modul skill OWASP WSTG, bisa diaktif/nonaktifkan** |
-| ![Skill](screenshots/skills.jpg) |
+|  |  |
+| :---: | :---: |
+| **Layanan AI bebas pilih model** | **11 panduan uji OWASP WSTG, bisa dinonaktifkan** |
+| ![Layanan AI](screenshots/id/ai-services.jpg) | ![Panduan uji](screenshots/id/playbooks.jpg) |
 
 </details>
 
@@ -75,7 +75,7 @@ cd browser-agent && npm install && cd ..
 ./target/release/haven serve
 ```
 
-Buka **http://127.0.0.1:8787**, tambahkan penyedia AI di **Pengaturan → AI Engine** (key gratis Groq atau Gemini sudah cukup), lalu mulai scan pertama Anda.
+Buka **http://127.0.0.1:8787**, tambahkan layanan AI di **Pengaturan → Layanan AI** (key gratis Groq atau Gemini sudah cukup), lalu tambahkan website Anda dan mulai scan pertamanya. Bahasa diganti di **Pengaturan → Bahasa / Language**.
 
 > **Izin dulu.** Arahkan HAVEN hanya ke sistem yang Anda miliki atau yang secara eksplisit Anda diizinkan untuk menguji. Lihat [Keamanan & penafian](#keamanan--penafian).
 
@@ -128,9 +128,10 @@ Status tersimpan di **database SQLite mode WAL** tertanam — task, graf ganda, 
 
 ### Bukti, bukan log obrolan
 
+- **Satu website, banyak scan.** Setiap website menyimpan scan, temuan, lalu lintas, akun uji, dan folder kodenya sendiri; scan ulang kapan saja dan pindah di antara hasilnya.
 - **Temuan terikat trafik.** Tiap temuan merujuk request dan response persis yang ditangkap recording proxy atau tool raw-HTTP.
 - **Browser langsung, terekam.** Sidecar Playwright mengendalikan Chrome/Edge sungguhan; operator bisa menonton langsung, mengambil alih sesi, atau membiarkan agen berjalan.
-- **Laporan tiga format.** Ekspor task apa pun sebagai Markdown, CSV, atau JSON — langsung dari UI atau `haven report`.
+- **Laporan tiga format.** Ekspor scan apa pun sebagai Markdown, CSV, atau JSON — langsung dari UI atau `haven report`.
 
 ### Kendali tanpa memperlambat
 
@@ -148,8 +149,9 @@ Status tersimpan di **database SQLite mode WAL** tertanam — task, graf ganda, 
 
 - **Satu binary Rust.** API Axum 0.8, UI Angular 22 yang disajikan dari disk, recording proxy, dan browser sidecar — satu daemon.
 - **Brankas rahasia terenkripsi.** API key dan kredensial tertangkap disegel dengan **AES-256-GCM**; sesi panel ditandatangani JWT.
-- **Remediasi via SSH.** Tambal dev server melalui SSH dan tinjau perubahan sebagai diff merah/hijau ala GitLab sebelum diterapkan.
-- **Pro Lab.** Perakitan raw-HTTP dan harness race-condition / last-byte-sync untuk bug logika.
+- **Perbaikan yang Anda konfirmasi.** HAVEN membaca kode dari folder lokal atau lewat SSH, lalu mengusulkan perbaikan sebagai diff merah/hijau berdampingan. Tidak ada yang ditulis sebelum Anda konfirmasi, dan perbaikan yang sudah diterapkan bisa dibatalkan.
+- **Bahasa Indonesia dan Inggris.** Satu pengaturan mengganti tampilan, pesan, laporan, panduan uji, serta bahasa yang dipakai AI untuk menulis temuan dan perbaikan.
+- **Lab HTTP.** Perakitan raw-HTTP dan harness race-condition / last-byte-sync untuk bug logika.
 
 ---
 
@@ -196,7 +198,7 @@ cd browser-agent && npm install && cd ..
 
 **Port.** Daemon mengikat tiga port loopback secara bawaan: `8787` (panel + API, menyajikan UI Angular), `8788` (recording HTTP proxy), dan `8789` (browser sidecar Playwright). Ganti dua yang pertama dengan `--addr` / `--proxy-addr`, atau matikan proxy dengan `--no-proxy`.
 
-**Penyedia LLM.** Tambahkan penyedia di UI (**Pengaturan → AI Engine**) atau dari CLI. Format yang didukung: `openai` (kompatibel OpenAI, mis. Groq / OpenRouter), `anthropic`, `openai-responses`, dan `ollama` (lokal, tanpa key). Tambahkan dua profil atau lebih untuk **failover** otomatis — jika satu penyedia error, kolam berotasi ke berikutnya menurut prioritas.
+**Penyedia LLM.** Tambahkan penyedia di UI (**Pengaturan → Layanan AI**) atau dari CLI. Format yang didukung: `openai` (kompatibel OpenAI, mis. Groq / OpenRouter), `anthropic`, `openai-responses`, dan `ollama` (lokal, tanpa key). Tambahkan dua profil atau lebih untuk **failover** otomatis — jika satu penyedia error, kolam berotasi ke berikutnya menurut prioritas.
 
 ```bash
 # Contoh: profil Groq sebagai mesin default
@@ -211,7 +213,7 @@ cd browser-agent && npm install && cd ..
 
 **Database.** Berkas SQLite tertanam (mode WAL) dibuat saat pertama dijalankan; path diatur di `haven.json`. Rahasia dienkripsi saat disimpan dengan kunci yang dibuat ke direktori key yang dikonfigurasi.
 
-**Skill.** 11 playbook OWASP WSTG di-seed dari direktori `skills/` saat boot dan dapat diedit, dinonaktifkan, atau diperluas dari UI.
+**Skill.** 11 playbook OWASP WSTG di-seed dari `skills/id` atau `skills/en` (mengikuti pengaturan bahasa) saat boot dan dapat diedit, dinonaktifkan, atau diperluas dari UI.
 
 ---
 
