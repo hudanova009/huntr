@@ -17,6 +17,19 @@ use std::path::Path;
 const SECRET_PREFIX: &str = "enc:v1:";
 type HmacSha256 = Hmac<Sha256>;
 
+/// Whether a secret key is available without minting a new one: the
+/// `HUNTR_SECRET_KEY`/`ARTEX_SECRET_KEY` env is set, or `<key_dir>/secret.key`
+/// exists. Lets startup refuse — rather than mint a fresh key — when the
+/// database already holds sealed secrets.
+pub fn secret_key_present(key_dir: &Path) -> bool {
+    if let Ok(raw) = env::var("HUNTR_SECRET_KEY").or_else(|_| env::var("ARTEX_SECRET_KEY")) {
+        if !raw.trim().is_empty() {
+            return true;
+        }
+    }
+    key_dir.join("secret.key").exists()
+}
+
 /// AES-256-GCM secret box with per-column AAD (`table.column`) — ADR-003.
 #[derive(Clone)]
 pub struct SecretBox {

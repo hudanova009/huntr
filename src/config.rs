@@ -96,11 +96,11 @@ fn default_browser_port() -> u16 {
 }
 
 fn default_data_dir() -> String {
-    "./data".to_string()
+    crate::pack::default_data_dir()
 }
 
 fn default_key_dir() -> String {
-    "./keys".to_string()
+    crate::pack::default_key_dir()
 }
 
 fn default_worker_concurrency() -> usize {
@@ -163,16 +163,7 @@ impl AppConfig {
                 .or_else(|_| env::var("ARTEX_CONFIG"))
                 .ok()
                 .map(PathBuf::from)
-                .unwrap_or_else(|| {
-                    // Prefer ./huntr.json; fall back to a pre-rename ./haven.json so an
-                    // existing install keeps its configuration after the HUNTR rename.
-                    let legacy = PathBuf::from("haven.json");
-                    if !Path::new("huntr.json").exists() && legacy.exists() {
-                        legacy
-                    } else {
-                        PathBuf::from("huntr.json")
-                    }
-                });
+                .unwrap_or_else(crate::pack::config_file_default);
             if env_path.exists() {
                 let raw = fs::read_to_string(&env_path)
                     .with_context(|| format!("failed to read config file {}", env_path.display()))?;

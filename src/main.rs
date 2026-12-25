@@ -12,6 +12,7 @@ mod i18n;
 mod llm;
 mod localfs;
 mod oob;
+mod pack;
 mod patching;
 mod poc;
 mod report;
@@ -125,6 +126,15 @@ fn bootstrap_runtime(cfg: &AppConfig) -> Result<AppState> {
     cfg.ensure_dirs()?;
     security::intercept::set_own_ports(cfg.own_ports());
     let key_dir = PathBuf::from(&cfg.key_dir);
+    // §7: never mint a fresh secret key when the database already holds sealed
+    // secrets — that would silently orphan AI keys, test accounts, and SSH creds.
+    if !crypto::secret_key_present(&key_dir) && db::database_has_secrets(&cfg.db_path())? {
+        return Err(anyhow::anyhow!(tr!(
+            "File kunci rahasia hilang dari {}, padahal database menyimpan rahasia (layanan AI, akun uji, atau SSH). Kembalikan folder kunci lalu jalankan lagi; HUNTR tidak membuat kunci baru supaya rahasia lama tidak hilang.",
+            "The secret key file is missing from {}, but the database holds secrets (AI services, test accounts, or SSH). Restore the key folder and run again; HUNTR will not mint a new key, so the stored secrets are not lost.",
+            key_dir.display()
+        )));
+    }
     let secrets = SecretBox::init(&key_dir)?;
     let jwt = JwtSigner::init(&key_dir)?;
     let db = Database::open(&cfg.db_path(), secrets)?;
@@ -406,5 +416,38 @@ mod tests {
         drop(running);
         open_for_command(&cfg).unwrap();
         assert!(!needs_migration(&cfg.db_path()).unwrap());
+    }
+
+    /// §7: if the key file is gone but the database already holds sealed secrets
+    /// (user copied `data\` but not `keys\`), HUNTR must refuse to start rather
+    /// than mint a fresh key that silently orphans those secrets.
+    #[test]
+    fn missing_key_with_secrets_refuses_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = AppConfig {
+            listen_addr: "127.0.0.1:0".into(),
+            data_dir: dir.path().to_string_lossy().into(),
+            key_dir: dir.path().join("keys").to_string_lossy().into(),
+            ..Default::default()
+        };
+        // First run: a key is created and a sealed secret is stored.
+        {
+            let secrets = SecretBox::init(&PathBuf::from(&cfg.key_dir)).unwrap();
+            let db = Database::open(&cfg.db_path(), secrets).unwrap();
+            db.upsert_llm_profile("p", "openai", "", "", "gpt-4o", "sk-secret", 100, true, 200, 4096)
+                .unwrap();
+        }
+        // The key file is lost.
+        std::fs::remove_file(PathBuf::from(&cfg.key_dir).join("secret.key")).unwrap();
+        // bootstrap must refuse, and must not mint a replacement key.
+        let err = bootstrap_runtime(&cfg).err().expect("harus menolak").to_string();
+        assert!(
+            err.to_lowercase().contains("kunci") || err.to_lowercase().contains("key"),
+            "{err}"
+        );
+        assert!(
+            !PathBuf::from(&cfg.key_dir).join("secret.key").exists(),
+            "tidak boleh membuat kunci baru"
+        );
     }
 }

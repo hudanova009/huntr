@@ -5,6 +5,11 @@ edition = "2021"
 description = "HUNTR — Autonomous multi-agent penetration testing platform written in Rust (ARTEX alternative)"
 license = "AGPL-3.0-or-later"
 
+[features]
+# The shipped single-exe build. Off by default: `cargo build` stays the console
+# dev build. Turned on only by buat-exe.bat.
+packaged = []
+
 [dependencies]
 tokio = { version = "1", features = ["full"] }
 axum = { version = "0.8", features = ["macros"] }

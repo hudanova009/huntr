@@ -18,6 +18,39 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
+/// Whether `path` is an existing database that already stores sealed secrets
+/// (`enc:v1:` values) — AI keys, test-account credentials, or SSH secrets. Used
+/// to refuse minting a fresh key that would orphan them (spec §7). Opens
+/// read-only and never needs the key, since it only looks for the prefix.
+pub(crate) fn database_has_secrets(path: &Path) -> Result<bool> {
+    if !path.exists() {
+        return Ok(false);
+    }
+    let conn = match Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY) {
+        Ok(c) => c,
+        Err(_) => return Ok(false),
+    };
+    const SEALED: &[(&str, &str)] = &[
+        ("llm_profiles", "api_key"),
+        ("website_credentials", "password"),
+        ("website_credentials", "auth_header"),
+        ("website_credentials", "cookies"),
+        ("website_ssh_targets", "secret"),
+        ("task_credentials", "password"),
+        ("task_ssh_targets", "secret"),
+    ];
+    for (table, col) in SEALED {
+        if migrate::table_exists(&conn, table)? {
+            let sql = format!("SELECT 1 FROM {table} WHERE {col} LIKE 'enc:v1:%' LIMIT 1");
+            let found: Option<i64> = conn.query_row(&sql, [], |r| r.get(0)).optional()?;
+            if found.is_some() {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
 const SCHEMA_SQL: &str = r#"
 PRAGMA journal_mode = WAL;
 PRAGMA foreign_keys = ON;
