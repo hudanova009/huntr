@@ -1,18 +1,23 @@
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { of } from 'rxjs';
-import { FindingRecord, HavenApi } from '../../api/haven-api';
+import { FindingPatchRecord, FindingRecord, HavenApi } from '../../api/haven-api';
 import { WebsiteStore } from '../../core/website-store';
-import { finding, press, scan, site, textOf } from '../../testing';
+import { finding, patch, press, scan, site, textOf } from '../../testing';
 import { Findings } from './findings';
 
 describe('Findings', () => {
+  let patches: FindingPatchRecord[] = [];
   function open(list: FindingRecord[], over: object = {}) {
     const listFindings = vi.fn((_task: number) => of({ findings: list }));
     const api = {
       getWebsite: () => of({ website: site({ code_source: { configured: true, kind: 'local', root: 'D:/app' } }), scans: [scan({ id: 9 }), scan(over)] }),
       listFindings,
-      listFindingPatches: () => of({ patches: [] }),
+      listFindingPatches: () => of({ patches }),
+      applyPatch: () => {
+        patches = [patch({ shared_with: [6], status: 'applied' })];
+        return of({ ok: true });
+      },
       reportUrl: (task: number, format: string) => `/api/tasks/${task}/report?format=${format}`,
     };
     TestBed.configureTestingModule({ providers: [provideRouter([]), WebsiteStore, { provide: HavenApi, useValue: api }] });
@@ -26,6 +31,7 @@ describe('Findings', () => {
     return { fixture, el, names, listFindings, text: () => textOf(el) };
   }
   afterEach(() => {
+    patches = [];
     TestBed.resetTestingModule();
   });
 
@@ -60,6 +66,15 @@ describe('Findings', () => {
     expect(names()).toEqual(['nyata']);
     press(fixture, 'Tampilkan yang diabaikan (2)');
     expect(names().length).toBe(3);
+  });
+
+  it('shows a confirmed fix on every finding it closes', () => {
+    patches = [patch({ shared_with: [6] })];
+    const { fixture, el } = open([finding({ id: 5 }), finding({ id: 6 })]);
+    press(fixture, 'Konfirmasi & Terapkan', el.querySelector('app-finding-card'));
+    fixture.detectChanges();
+    const cards = [...el.querySelectorAll('app-finding-card')].map(textOf);
+    expect(cards.map((c) => c.includes('Diterapkan'))).toEqual([true, true]);
   });
 
   it('filters by kind', () => {

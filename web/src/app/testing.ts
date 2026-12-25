@@ -1,6 +1,6 @@
 /** Data and helpers shared by the tests. */
 import { ComponentFixture } from '@angular/core/testing';
-import { DiffLine, FindingPatchRecord, FindingRecord, TaskRecord, WebsiteSummary } from './api/haven-api';
+import { DiffLine, FindingPatchRecord, FindingRecord, FixJob, TaskRecord, WebsiteSummary } from './api/haven-api';
 
 export const NO_FINDINGS = { Critical: 0, High: 0, Medium: 0, Low: 0, Info: 0 };
 
@@ -40,6 +40,9 @@ export function scan(over: object = {}): TaskRecord {
     round_no: 1,
     created_at: '2026-12-25T00:00:00Z',
     updated_at: '2026-12-25T00:00:00Z',
+    end_reason: '',
+    fixes_paused: false,
+    fixes: { total: 0, ready: 0, failed: 0, pending: 0, retesting: 0 },
     applied_patches: 0,
     pending_approvals: 0,
     ...over,
@@ -93,6 +96,10 @@ export const DIFF: DiffLine[] = [
   { kind: 'context', old_line: 13, new_line: 12, text: '});' },
 ];
 
+export function fixJob(over: Partial<FixJob> = {}): FixJob {
+  return { finding_id: 5, state: 'ready', error: '', note: '', updated_at: '2026-12-25T00:00:00Z', ...over };
+}
+
 export function patch(over: Partial<FindingPatchRecord> = {}): FindingPatchRecord {
   return {
     id: 7,
@@ -108,7 +115,10 @@ export function patch(over: Partial<FindingPatchRecord> = {}): FindingPatchRecor
     diff_lines: DIFF,
     status: 'proposed',
     backup_path: '',
+    retest_state: '',
     retest_result: '',
+    shared_with: [],
+    stale: false,
     created_at: '2026-12-25T00:00:00Z',
     ...over,
   };

@@ -53,6 +53,17 @@ pub struct FixJob {
     pub updated_at: String,
 }
 
+#[derive(Debug, Serialize)]
+pub struct FixCounts {
+    pub total: i64,
+    pub ready: i64,
+    pub failed: i64,
+    /// Queued or being prepared.
+    pub pending: i64,
+    /// Fixes being tested again.
+    pub retesting: i64,
+}
+
 const COLS: &str = "id, finding_id, exploration_id, state, error, note, fresh, attempts, updated_at";
 
 fn map_job(r: &Row<'_>) -> rusqlite::Result<FixJob> {
@@ -307,6 +318,22 @@ impl Database {
         let mut stmt = conn.prepare(&format!("SELECT {COLS} FROM fix_jobs WHERE exploration_id=?1 ORDER BY id"))?;
         let jobs = stmt.query_map(params![exploration_id], map_job)?.collect::<rusqlite::Result<_>>()?;
         Ok(jobs)
+    }
+
+    /// How far the fixes of a scan are, without those nobody needs anymore.
+    pub fn count_fixes(&self, exploration_id: i64) -> Result<FixCounts> {
+        let conn = self.conn.lock().unwrap();
+        let mut counts = conn.query_row(
+            "SELECT COALESCE(SUM(j.state='ready'),0), COALESCE(SUM(j.state='failed' AND f.status<>'fixed'),0),
+                    COALESCE(SUM(j.state IN ('queued','working') AND f.status<>'fixed'),0),
+                    (SELECT COUNT(*) FROM finding_patches WHERE exploration_id=?1 AND retest_state='running')
+             FROM fix_jobs j JOIN findings f ON f.id=j.finding_id
+             WHERE j.exploration_id=?1 AND f.status IN ('open','confirmed','fixed')",
+            params![exploration_id],
+            |r| Ok(FixCounts { total: 0, ready: r.get(0)?, failed: r.get(1)?, pending: r.get(2)?, retesting: r.get(3)? }),
+        )?;
+        counts.total = counts.ready + counts.failed + counts.pending;
+        Ok(counts)
     }
 
     pub fn get_fix_job(&self, finding_id: i64) -> Result<Option<FixJob>> {

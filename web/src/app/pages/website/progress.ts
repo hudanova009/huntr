@@ -1,13 +1,15 @@
 import { ChangeDetectionStrategy, Component, computed, inject, linkedSignal, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
+import { Observable } from 'rxjs';
 import { ActivityRecord, ExplorationNode, HavenApi } from '../../api/haven-api';
 import { ActivityLine, describeActivity } from '../../core/activity';
 import { relativeTime } from '../../core/labels';
 import { LanguageService } from '../../core/language.service';
 import { perScan } from '../../core/per-scan';
-import { canResume, isActive, scanStages } from '../../core/scan-status';
+import { canResume, endReason, fixesPaused, isActive, scanStages } from '../../core/scan-status';
 import { WebsiteStore } from '../../core/website-store';
 import { fieldText } from '../../ui/code-source-form';
+import { ConfirmService } from '../../ui/confirm';
 import { Icon, IconName } from '../../ui/icon';
 import { ScanBadge } from '../../ui/scan-badge';
 
@@ -23,6 +25,7 @@ const SHORT_LIST = 12;
 export class Progress {
   protected readonly store = inject(WebsiteStore);
   private readonly api = inject(HavenApi);
+  private readonly confirm = inject(ConfirmService);
   private readonly language = inject(LanguageService);
   protected readonly t = this.language.t;
   protected readonly text = fieldText;
@@ -30,6 +33,9 @@ export class Progress {
   protected readonly active = computed(() => isActive(this.store.scan()!));
   protected readonly stages = computed(() => scanStages(this.t(), this.store.scan()!));
   protected readonly canContinue = computed(() => canResume(this.store.scan()!));
+  protected readonly canFinish = computed(() => ['running', 'paused'].includes(this.store.scan()!.status));
+  protected readonly ended = computed(() => endReason(this.t(), this.store.scan()!));
+  protected readonly fixesPaused = computed(() => fixesPaused(this.store.scan()!));
   protected readonly sending = signal(false);
 
   protected readonly graph = perScan((id) => this.api.getTaskGraph(id));
@@ -67,10 +73,24 @@ export class Progress {
   protected readonly hinting = signal(false);
 
   protected toggle(): void {
-    if (this.sending()) return;
+    this.send((id) => (this.canContinue() ? this.api.startTask(id) : this.api.pauseTask(id)));
+  }
+
+  protected toggleFixes(): void {
+    this.send((id) => (this.fixesPaused() ? this.api.resumeFixes(id) : this.api.pauseFixes(id)));
+  }
+
+  protected async finish(): Promise<void> {
+    const t = this.t().progress;
     const id = this.store.scan()!.id;
+    const yes = await this.confirm.ask({ title: t.finishTitle(id), message: t.finishText, confirmLabel: t.finish });
+    if (yes) this.send(() => this.api.finishTask(id));
+  }
+
+  private send(request: (scanId: number) => Observable<unknown>): void {
+    if (this.sending()) return;
     this.sending.set(true);
-    (this.canContinue() ? this.api.startTask(id) : this.api.pauseTask(id)).subscribe({
+    request(this.store.scan()!.id).subscribe({
       next: () => {
         this.sending.set(false);
         this.store.refresh();

@@ -105,6 +105,7 @@ fn save_credential(st: &AppState, id: i64, req: &CreateCredReq) -> anyhow::Resul
 fn scan_json(st: &AppState, scan: &TaskRecord) -> Result<Value, ApiError> {
     let mut value = json!(scan);
     value["progress"] = json!(st.db.compute_task_progress(scan.id)?);
+    value["fixes"] = json!(st.db.count_fixes(scan.id)?);
     value["applied_patches"] = json!(st.db.count_applied_patches(scan.id)?);
     value["pending_approvals"] = json!(st.db.list_pending_approvals(Some(scan.id), true)?.len());
     Ok(value)
@@ -738,6 +739,32 @@ pub(super) mod tests {
         a.state.db.update_patch_status(applied, "applied", None, None).unwrap();
         let scan = a.get("/websites").await["websites"][0]["last_scan"].clone();
         assert_eq!(scan["applied_patches"], 1);
+    }
+
+    #[tokio::test]
+    async fn scan_reports_how_far_its_fixes_are() {
+        let a = app();
+        let applied = proposed_patch(&a).await;
+        let p = a.state.db.get_finding_patch(applied).unwrap().unwrap();
+        let scan = p.exploration_id;
+        let more = |name: &str| {
+            let id = a.state.db.create_finding(scan, None, name, "sqli", "High", "high", "executed-live", "s", "p", "", "").unwrap().id;
+            a.state.db.enqueue_fix(id).unwrap();
+            id
+        };
+        let fixes = || async { a.get("/websites").await["websites"][0]["last_scan"]["fixes"].clone() };
+        a.state.db.enqueue_fix(p.finding_id).unwrap();
+        let (waiting, dismissed) = (more("a"), more("b"));
+        a.state.db.update_finding_status(dismissed, "ignored", None).unwrap();
+        assert_eq!(fixes().await, json!({"total": 2, "ready": 0, "failed": 0, "pending": 2, "retesting": 0}));
+        let first = a.state.db.next_fix(scan).unwrap().unwrap();
+        a.state.db.finish_fix(first.id, Ok(())).unwrap();
+        let second = a.state.db.next_fix(scan).unwrap().unwrap();
+        assert_eq!(second.finding_id, waiting);
+        a.state.db.finish_fix(second.id, Err("x".into())).unwrap();
+        a.state.db.update_patch_status(applied, "applied", None, None).unwrap();
+        a.state.db.begin_retest(applied).unwrap();
+        assert_eq!(fixes().await, json!({"total": 2, "ready": 1, "failed": 1, "pending": 0, "retesting": 1}));
     }
 
     #[tokio::test]

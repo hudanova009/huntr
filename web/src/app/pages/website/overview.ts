@@ -5,7 +5,7 @@ import { scanTypeName } from '../../core/goal-templates';
 import { relativeTime } from '../../core/labels';
 import { LanguageService } from '../../core/language.service';
 import { perScan } from '../../core/per-scan';
-import { landingPage } from '../../core/scan-status';
+import { endReason, landingPage } from '../../core/scan-status';
 import { WebsiteStore } from '../../core/website-store';
 import { Icon } from '../../ui/icon';
 import { ScanBadge } from '../../ui/scan-badge';
@@ -47,6 +47,10 @@ import { SeverityCounts } from '../../ui/severity-counts';
           <dl>
             <dt>{{ t().overview.status }}</dt>
             <dd><app-scan-badge [scan]="scan" /> @if (scan.status !== 'achieved') { <span>{{ scan.progress?.percent ?? 0 }}%</span> }</dd>
+            @if (ended(); as why) {
+              <dt>{{ t().overview.ended }}</dt>
+              <dd>{{ why }}</dd>
+            }
             <dt>{{ t().overview.started }}</dt>
             <dd>{{ ago(scan.created_at) }}</dd>
             <dt>{{ t().overview.type }}</dt>
@@ -138,6 +142,7 @@ export class Overview {
     return counts;
   });
   protected readonly total = computed(() => Object.values(this.counts() ?? {}).reduce((a, b) => a + b, 0));
+  protected readonly ended = computed(() => endReason(this.t(), this.store.scan()!));
   protected readonly page = computed(() => landingPage(this.store.scan()!));
 
   protected typeName(type: string): string {

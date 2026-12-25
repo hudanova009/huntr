@@ -5,6 +5,7 @@ import { ActivityRecord, HavenApi } from '../../api/haven-api';
 import { scanStages } from '../../core/scan-status';
 import { WebsiteStore } from '../../core/website-store';
 import { id } from '../../i18n/id';
+import { ConfirmService } from '../../ui/confirm';
 import { press, scan, site, textOf, type } from '../../testing';
 import { Progress } from './progress';
 
@@ -38,22 +39,27 @@ describe('Progress', () => {
   });
   const node = (n: number, kind: string, state: string, payload: object) => ({ id: n, kind, state, payload, owner: 'worker-1' });
 
-  function open(over: object, activity: ActivityRecord[] = [], nodes: object[] = []) {
+  function open(over: object, activity: ActivityRecord[] = [], nodes: object[] = [], others: object[] = []) {
+    const ask = vi.fn(async () => true);
     const api = {
-      getWebsite: vi.fn(() => of({ website: site(), scans: [scan({ progress: { percent: 40, total_goals: 2, assets_count: 5 }, ...over })] })),
+      getWebsite: vi.fn(() => of({ website: site(), scans: [scan({ progress: { percent: 40, total_goals: 2, assets_count: 5 }, ...over }), ...others.map((o) => scan(o))] })),
+      finishTask: vi.fn(() => of({})),
+      pauseFixes: vi.fn(() => of({ ok: true })),
+      resumeFixes: vi.fn(() => of({ ok: true })),
       getTaskGraph: vi.fn(() => of({ nodes, edges: [] })),
       getTaskActivity: vi.fn(() => of({ activity, total: activity.length })),
       pauseTask: vi.fn(() => of({ ok: true })),
       startTask: vi.fn(() => of({ ok: true })),
       addHint: vi.fn(() => of({})),
     };
-    TestBed.configureTestingModule({ providers: [provideRouter([]), WebsiteStore, { provide: HavenApi, useValue: api }] });
+    TestBed.configureTestingModule({ providers: [provideRouter([]), WebsiteStore, { provide: HavenApi, useValue: api }, { provide: ConfirmService, useValue: { ask } }] });
     TestBed.inject(WebsiteStore).open(1);
+    TestBed.inject(WebsiteStore).selectScan(3);
     const fixture = TestBed.createComponent(Progress);
     fixture.detectChanges();
     const el = fixture.nativeElement as HTMLElement;
     const buttons = () => [...el.querySelectorAll('button')].map(textOf);
-    return { api, fixture, el, buttons };
+    return { api, ask, fixture, el, buttons, text: () => textOf(el) };
   }
   afterEach(() => TestBed.resetTestingModule());
 
@@ -129,5 +135,54 @@ describe('Progress', () => {
   it('points to approvals that block the AI', () => {
     const { el } = open({ status: 'running', pending_approvals: 2 });
     expect(el.querySelector('.notice a')?.getAttribute('href')).toBe('/website/1/scan/3/persetujuan');
+  });
+
+  it('cannot continue while another scan of the website runs', () => {
+    const { el } = open({ status: 'paused' }, [], [], [{ id: 9, status: 'running' }]);
+    const button = [...el.querySelectorAll('button')].find((b) => textOf(b) === 'Lanjutkan')!;
+    expect([button.disabled, button.title]).toEqual([true, 'Tunggu sampai scan yang berjalan selesai.']);
+  });
+
+  it('finishes a scan only after a second question', async () => {
+    for (const status of ['running', 'paused']) {
+      const { api, ask, fixture } = open({ status });
+      ask.mockResolvedValue(false);
+      press(fixture, 'Selesaikan scan');
+      await fixture.whenStable();
+      expect(api.finishTask).not.toHaveBeenCalled();
+      ask.mockResolvedValue(true);
+      press(fixture, 'Selesaikan scan');
+      await fixture.whenStable();
+      expect(api.finishTask.mock.calls).toEqual([[3]]);
+      expect(api.getWebsite).toHaveBeenCalledTimes(2);
+      TestBed.resetTestingModule();
+    }
+    expect(open({}).buttons()).not.toContain('Selesaikan scan');
+  });
+
+  it('counts prepared fixes apart from the search, and pauses only them', () => {
+    const fixes = { total: 5, ready: 2, failed: 1, pending: 2, retesting: 0 };
+    const { api, fixture, el, text } = open({ progress: { percent: 100 }, fixes });
+    expect(textOf(el.querySelector('.fixes')!)).toContain('Perbaikan disiapkan 2 dari 5');
+    expect(textOf(el.querySelector('.fixes')!)).toContain('1 gagal');
+    expect(textOf(el.querySelector('.percent')!)).toBe('100%');
+    api.getWebsite.mockReturnValue(of({ website: site(), scans: [scan({ fixes, fixes_paused: true })] }));
+    press(fixture, 'Jeda perbaikan');
+    expect(api.pauseFixes.mock.calls).toEqual([[3]]);
+    fixture.detectChanges();
+    expect(text()).toContain('Perbaikan dijeda.');
+    press(fixture, 'Lanjutkan perbaikan');
+    expect(api.resumeFixes.mock.calls).toEqual([[3]]);
+    TestBed.resetTestingModule();
+    expect(open({ fixes: { ...fixes, pending: 0 } }).buttons().join()).not.toContain('perbaikan');
+    TestBed.resetTestingModule();
+    expect(open({}).el.querySelector('.fixes')).toBeNull();
+  });
+
+  it('leaves the fixes of a paused scan to the scan', () => {
+    const fixes = { total: 5, ready: 2, failed: 0, pending: 3, retesting: 0 };
+    const { buttons, text } = open({ status: 'paused', fixes });
+    expect(text()).toContain('Perbaikan dijeda.');
+    expect(buttons().join()).not.toContain('perbaikan');
   });
 });

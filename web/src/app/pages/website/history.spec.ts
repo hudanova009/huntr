@@ -60,6 +60,13 @@ describe('History', () => {
     expect(row(9).querySelector('a')!.getAttribute('href')).toBe('/website/1/scan/9/temuan');
   });
 
+  it('cannot continue a scan while another one runs', () => {
+    scans = [scan({ id: 9, status: 'running' }), scan({ id: 3, status: 'paused' })];
+    const { row } = open();
+    const button = [...row(3).querySelectorAll('button')].find((b) => textOf(b) === 'Lanjutkan')!;
+    expect(button.disabled).toBe(true);
+  });
+
   it('warns that undo is lost only when fixes were applied', async () => {
     scans = [scan({ id: 9, applied_patches: 2 }), scan({ id: 3 })];
     yes = false;
@@ -95,6 +102,9 @@ describe('History', () => {
     press(fixture, 'Jeda', row(9));
     press(fixture, 'Jeda', row(9));
     expect(api.pauseTask.mock.calls).toEqual([[9]]);
+    scans = [scan({ id: 9, status: 'paused' }), scan({ id: 3, status: 'paused' })];
+    slow.next({ ok: true });
+    fixture.detectChanges();
     press(fixture, 'Lanjutkan', row(3));
     expect(api.startTask.mock.calls).toEqual([[3]]);
   });

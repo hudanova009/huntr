@@ -77,6 +77,26 @@ describe('WebsiteStore', () => {
     expect(getWebsite).toHaveBeenCalledTimes(5);
   });
 
+  it('keeps watching while fixes are prepared or tested, not while they are paused', () => {
+    const fixes = { total: 2, ready: 1, failed: 0, pending: 1, retesting: 0 };
+    answer = data(scan({ fixes }));
+    store.open(1);
+    expect(store.busy()).toBe(false);
+    vi.advanceTimersByTime(4000);
+    expect(getWebsite).toHaveBeenCalledTimes(2);
+    answer = data(scan({ fixes: { ...fixes, pending: 0, retesting: 1 } }));
+    vi.advanceTimersByTime(4000);
+    vi.advanceTimersByTime(4000);
+    expect(getWebsite).toHaveBeenCalledTimes(4);
+    for (const over of [{ fixes, fixes_paused: true }, { fixes, status: 'paused' }]) {
+      answer = data(scan(over));
+      store.refresh();
+      const before = getWebsite.mock.calls.length;
+      vi.advanceTimersByTime(60000);
+      expect(getWebsite).toHaveBeenCalledTimes(before);
+    }
+  });
+
   it('waits for a picture being taken', () => {
     answer = of({ website: site({ screenshot_pending: true }), scans: [] });
     store.open(1);

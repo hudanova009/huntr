@@ -43,6 +43,16 @@ h2 {
     background-position: -200% 0;
   }
 }
+.fixes .bar {
+  margin-top: 0.8rem;
+}
+.fixes p {
+  margin: 0.7rem 0 0;
+  font-size: 0.87rem;
+}
+.failed {
+  color: var(--bad);
+}
 .stages {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));

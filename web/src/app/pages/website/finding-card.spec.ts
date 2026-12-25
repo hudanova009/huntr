@@ -4,7 +4,7 @@ import { provideRouter } from '@angular/router';
 import { Subject, of, throwError } from 'rxjs';
 import { CodeSourceSummary, FindingPatchRecord, FindingRecord, HavenApi } from '../../api/haven-api';
 import { ConfirmService } from '../../ui/confirm';
-import { finding, patch, press, textOf } from '../../testing';
+import { finding, fixJob, patch, press, scan, textOf } from '../../testing';
 import { FindingCard } from './finding-card';
 
 const LOCAL: CodeSourceSummary = { configured: true, kind: 'local', root: 'D:/app' };
@@ -20,7 +20,7 @@ describe('FindingCard', () => {
     ask = vi.fn(async () => true);
     api = {
       listFindingPatches: vi.fn(() => of({ patches })),
-      generateFindingPatch: vi.fn(() => of({ patch: patch() })),
+      askForFix: vi.fn(() => of({ fix: fixJob({ state: 'queued' }) })),
       applyPatch: vi.fn(() => of({ ok: true })),
       rejectPatch: vi.fn(() => of({ ok: true })),
       retestPatch: vi.fn(() => of({ ok: true, retest_result: '' })),
@@ -32,11 +32,12 @@ describe('FindingCard', () => {
     });
   });
 
-  function open(over: Partial<FindingRecord> = {}, codeSource = LOCAL) {
+  function open(over: Partial<FindingRecord> = {}, codeSource = LOCAL, inputs: Record<string, unknown> = {}) {
     const fixture = TestBed.createComponent(FindingCard);
     fixture.componentRef.setInput('finding', finding(over));
     fixture.componentRef.setInput('codeSource', codeSource);
-    fixture.componentRef.setInput('websiteId', 2);
+    fixture.componentRef.setInput('scan', scan({ website_id: 2 }));
+    for (const [name, value] of Object.entries(inputs)) fixture.componentRef.setInput(name, value);
     const changed = vi.fn();
     fixture.componentInstance.changed.subscribe(changed);
     fixture.detectChanges();
@@ -88,39 +89,101 @@ describe('FindingCard', () => {
     expect(button('Konfirmasi & Terapkan')).toBeUndefined();
   });
 
-  it('keeps preparing a fix while another page is open', () => {
+  it('shows that a fix is being prepared until it is there', () => {
     patches = [];
-    const slow = new Subject<{ patch: FindingPatchRecord }>();
-    api['generateFindingPatch'].mockReturnValue(slow);
-    const first = open();
-    press(first.fixture, 'Siapkan perbaikan');
-    first.fixture.destroy();
-    const { fixture, text, button } = open();
-    expect(text()).toContain('Mencari kode penyebab…');
-    expect(button('Siapkan perbaikan')).toBeUndefined();
+    for (const state of ['queued', 'working'] as const) {
+      const { text, button } = open({ fix: fixJob({ state }) });
+      expect(text()).toContain('Mencari kode…');
+      expect(button('Siapkan perbaikan')).toBeUndefined();
+    }
+    const { fixture, text } = open({ fix: fixJob({ state: 'working' }) });
     patches = [patch()];
-    slow.next({ patch: patch() });
-    slow.complete();
+    fixture.componentRef.setInput('finding', finding({ fix: fixJob({ state: 'ready', updated_at: '2026-12-25T00:01:00Z' }) }));
     fixture.detectChanges();
-    expect(text()).not.toContain('Mencari kode penyebab…');
+    expect(text()).not.toContain('Mencari kode…');
     expect(text()).toContain('server.js');
-    expect(api['generateFindingPatch']).toHaveBeenCalledTimes(1);
+  });
+
+  it('says what a waiting fix waits for', () => {
+    patches = [];
+    const fix = fixJob({ state: 'queued', error: 'Batas pemakaian AI tercapai.' });
+    expect(open({ fix }).text()).toContain('Batas pemakaian AI tercapai.');
+    for (const over of [{ fixes_paused: true }, { status: 'paused' }]) {
+      const { text } = open({ fix }, LOCAL, { scan: scan({ website_id: 2, ...over }) });
+      expect(text()).toContain('Perbaikan dijeda.');
+      expect(text()).not.toContain('Mencari kode…');
+    }
   });
 
   it('says why no fix could be prepared and offers another try', () => {
     patches = [];
-    api['generateFindingPatch'].mockReturnValue(refused('AI belum diatur.'));
-    const { fixture, text } = open();
-    press(fixture, 'Siapkan perbaikan');
-    expect(text()).toContain('AI belum diatur.');
+    const { fixture, text, changed } = open({ fix: fixJob({ state: 'failed', error: 'AI berhenti tanpa usulan.' }) });
+    expect(text()).toContain('AI berhenti tanpa usulan.');
     press(fixture, 'Coba lagi');
-    expect(api['generateFindingPatch']).toHaveBeenCalledTimes(2);
+    expect(api['askForFix'].mock.calls).toEqual([[5]]);
+    expect(text()).toContain('Mencari kode…');
+    expect(text()).not.toContain('AI berhenti tanpa usulan.');
+    expect(changed).toHaveBeenCalled();
+  });
+
+  it('says why asking for a fix did not work', () => {
+    patches = [];
+    api['askForFix'].mockReturnValue(refused('Folder tidak ditemukan.'));
+    const { fixture, text, button } = open();
+    press(fixture, 'Siapkan perbaikan');
+    expect(text()).toContain('Folder tidak ditemukan.');
+    expect(button('Siapkan perbaikan')!.disabled).toBe(false);
+  });
+
+  it('says that a proposal was made again because the code changed', () => {
+    patches = [patch({ stale: true })];
+    const { fixture, text, button, el } = open({ fix: fixJob({ state: 'queued' }) });
+    expect(text()).toContain('Kode di file ini berubah, jadi usulan baru sedang disiapkan.');
+    expect(button('Konfirmasi & Terapkan')).toBeUndefined();
+    patches = [patch({ stale: true, file_path: 'lama.js' }), patch({ id: 8, file_path: 'baru.js' })];
+    fixture.componentRef.setInput('finding', finding({ fix: fixJob({ updated_at: '2026-12-25T00:01:00Z' }) }));
+    fixture.detectChanges();
+    expect(button('Konfirmasi & Terapkan')).toBeDefined();
+    expect(textOf(el.querySelector('details.older')!)).toContain('lama.js');
+  });
+
+  it('keeps a fix that is in the code within reach', () => {
+    patches = [patch({ id: 8, status: 'rejected' }), patch({ status: 'applied' })];
+    const { button } = open({ fix: fixJob() });
+    expect(button('Batalkan perbaikan')).toBeDefined();
+  });
+
+  it('marks what is not verified yet, but lets it be confirmed', () => {
+    const { text, button } = open({ status: 'open', verification_status: 'unverified' });
+    expect(text()).toContain('Belum diverifikasi');
+    expect(button('Konfirmasi & Terapkan')!.disabled).toBe(false);
+    expect(open().text()).not.toContain('Belum diverifikasi');
+  });
+
+  it('names the other findings a fix closes, and why', () => {
+    patches = [patch({ shared_with: [5, 9], finding_id: 4 })];
+    const { text } = open({ fix: fixJob({ note: 'Kueri yang sama dipakai di dua halaman.' }) });
+    expect(text()).toContain('Perbaikan ini juga menutup temuan #4, #9.');
+    expect(text()).toContain('Kueri yang sama dipakai di dua halaman.');
+    patches = [patch()];
+    expect(open().text()).not.toContain('juga menutup');
+  });
+
+  it('offers no fix for a finding that is closed', () => {
+    patches = [];
+    for (const status of ['false_positive', 'ignored', 'fixed']) {
+      const { el } = open({ status, fix: fixJob({ state: 'queued' }) });
+      expect(el.querySelector('.fix')).toBeNull();
+    }
+    patches = [patch({ status: 'verified_fixed' })];
+    expect(open({ status: 'fixed' }).button('Batalkan perbaikan')).toBeDefined();
   });
 
   it('asks for the code source first', () => {
     patches = [];
     const { el, text, button } = open({}, { configured: false, kind: 'none', root: '' });
     expect(text()).toContain('Sumber kode belum diatur');
+    expect(textOf(el.querySelector('.fix a')!)).toBe('Atur sumber kode');
     expect(button('Siapkan perbaikan')).toBeUndefined();
     expect(el.querySelector('a[href="/website/2/atur"]')).not.toBeNull();
   });
@@ -142,11 +205,9 @@ describe('FindingCard', () => {
     patches = [patch({ status: 'rolled_back' })];
     const { fixture, text, button } = open();
     expect(button('Konfirmasi & Terapkan')).toBeDefined();
-    patches = [patch({ id: 8, file_path: 'baru.js' }), patch({ status: 'rolled_back' })];
     press(fixture, 'Siapkan perbaikan lain');
-    expect(api['generateFindingPatch'].mock.calls).toEqual([[5]]);
-    fixture.detectChanges();
-    expect(text()).toContain('baru.js');
+    expect(api['askForFix'].mock.calls).toEqual([[5]]);
+    expect(text()).toContain('Mencari kode…');
     expect(button('Siapkan perbaikan lain')).toBeUndefined();
   });
 

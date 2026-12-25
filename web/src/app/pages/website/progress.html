@@ -4,11 +4,16 @@
       <h1>{{ t().pages.progres }}</h1>
       <p class="muted">{{ scan.title }}</p>
     </div>
-    @if (canContinue()) {
-      <button type="button" [disabled]="sending()" (click)="toggle()"><app-icon name="play" [size]="16" /> {{ t().progress.resume }}</button>
-    } @else if (scan.status === 'running') {
-      <button type="button" class="secondary" [disabled]="sending()" (click)="toggle()"><app-icon name="pause" [size]="16" /> {{ t().progress.pause }}</button>
-    }
+    <div class="row">
+      @if (canFinish()) {
+        <button type="button" class="ghost" [disabled]="sending()" (click)="finish()"><app-icon name="check" [size]="16" /> {{ t().progress.finish }}</button>
+      }
+      @if (canContinue()) {
+        <button type="button" [disabled]="sending() || store.busy()" [title]="store.busy() ? t().scan.waitForOther : ''" (click)="toggle()"><app-icon name="play" [size]="16" /> {{ t().progress.resume }}</button>
+      } @else if (scan.status === 'running') {
+        <button type="button" class="secondary" [disabled]="sending()" (click)="toggle()"><app-icon name="pause" [size]="16" /> {{ t().progress.pause }}</button>
+      }
+    </div>
   </header>
 
   @if (scan.pending_approvals) {
@@ -20,7 +25,12 @@
 
   <section class="card status">
     <div class="between">
-      <app-scan-badge [scan]="scan" />
+      <span>
+        <app-scan-badge [scan]="scan" />
+        @if (ended(); as why) {
+          <span class="muted">· {{ why }}</span>
+        }
+      </span>
       @if (scan.progress?.findings_count; as count) {
         <a [routerLink]="['/website', scan.website_id, 'scan', scan.id, 'temuan']">{{ t().progress.findings(count) }}</a>
       }
@@ -53,6 +63,31 @@
       }
     </ol>
   </section>
+
+  @if (scan.fixes?.total) {
+    @let fixes = scan.fixes!;
+    <section class="card fixes">
+      <div class="between">
+        <div>
+          <b>{{ t().progress.fixes(fixes.ready, fixes.total) }}</b>
+          @if (fixes.failed) {
+            <span class="failed">· {{ t().progress.fixesFailed(fixes.failed) }}</span>
+          }
+        </div>
+        @if (fixes.pending && scan.status !== 'paused') {
+          <button type="button" class="secondary sm" [disabled]="sending()" (click)="toggleFixes()">
+            <app-icon [name]="fixesPaused() ? 'play' : 'pause'" [size]="14" /> {{ fixesPaused() ? t().progress.resumeFixes : t().progress.pauseFixes }}
+          </button>
+        }
+      </div>
+      <div class="bar" role="progressbar" aria-valuemin="0" [attr.aria-valuemax]="fixes.total" [attr.aria-valuenow]="fixes.ready" [attr.aria-label]="t().fix.title">
+        <div [class.moving]="fixes.pending && !fixesPaused()" [style.width.%]="(100 * fixes.ready) / fixes.total"></div>
+      </div>
+      @if (fixes.pending && fixesPaused()) {
+        <p class="muted">{{ t().fix.paused }}</p>
+      }
+    </section>
+  }
 
   <div class="columns">
     <div>

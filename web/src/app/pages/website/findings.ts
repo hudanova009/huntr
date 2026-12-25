@@ -61,7 +61,7 @@ const rank = (f: FindingRecord) => {
           }
         </div>
         @for (f of shown(); track f.id) {
-          <app-finding-card [finding]="f" [codeSource]="store.website()!.code_source" [websiteId]="scan.website_id" (changed)="reload()" />
+          <app-finding-card [finding]="f" [codeSource]="store.website()!.code_source" [scan]="scan" [version]="version()" (changed)="reload()" />
         } @empty {
           <p class="muted">{{ t().findings.nothingHere }}</p>
         }
@@ -116,7 +116,10 @@ export class Findings {
       .sort((a, b) => rank(a) - rank(b) || b.id - a.id),
   );
 
+  protected readonly version = signal(0);
+
   protected reload(): void {
+    this.version.update((n) => n + 1);
     this.data.refresh();
     this.store.refresh();
   }

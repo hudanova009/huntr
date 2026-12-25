@@ -44,7 +44,7 @@ import { ScanBadge } from '../../ui/scan-badge';
           @if (s.status === 'running') {
             <button type="button" class="secondary sm" [disabled]="sending().has(s.id)" (click)="toggle(s)"><app-icon name="pause" [size]="14" /> {{ t().progress.pause }}</button>
           } @else if (canResume(s)) {
-            <button type="button" class="secondary sm" [disabled]="sending().has(s.id)" (click)="toggle(s)"><app-icon name="play" [size]="14" /> {{ t().progress.resume }}</button>
+            <button type="button" class="secondary sm" [disabled]="sending().has(s.id) || store.busy()" [title]="store.busy() ? t().scan.waitForOther : ''" (click)="toggle(s)"><app-icon name="play" [size]="14" /> {{ t().progress.resume }}</button>
           }
           <app-menu [label]="t().findings.more" icon="more" [iconOnly]="true" look="ghost icon">
             <button type="button" class="danger" (click)="remove(s)"><app-icon name="trash" [size]="15" /> {{ t().common.delete }}</button>

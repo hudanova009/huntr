@@ -2,7 +2,7 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { DestroyRef, Injectable, computed, inject, signal } from '@angular/core';
 import { Subscription } from 'rxjs';
 import { HavenApi, TaskRecord, WebsiteSummary } from '../api/haven-api';
-import { isActive } from './scan-status';
+import { isActive, isChanging } from './scan-status';
 
 const REFRESH_MS = 4000;
 
@@ -93,7 +93,7 @@ export class WebsiteStore {
 
   /** Ask again only while something can change by itself. */
   private later(): void {
-    if (!this.busy() && !this.offline() && !this.website()?.screenshot_pending) return;
+    if (!this.scans().some(isChanging) && !this.offline() && !this.website()?.screenshot_pending) return;
     this.timer = setTimeout(() => (document.hidden ? this.later() : this.refresh()), REFRESH_MS);
   }
 

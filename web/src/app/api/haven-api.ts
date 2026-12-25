@@ -50,9 +50,36 @@ export interface TaskRecord {
   verification_status?: string;
   verification_summary?: string;
   verified_at?: string | null;
+  /** Why the search ended; empty while it goes on and for scans of older versions. */
+  end_reason?: 'goals_met' | 'nothing_left' | 'budget' | 'owner' | '';
+  /** The owner paused only the fixes. */
+  fixes_paused?: boolean;
+  fixes?: FixCounts;
   /** Fixes of this scan now in the project files; undo needs the scan to exist. */
   applied_patches?: number;
   pending_approvals?: number;
+}
+
+/** How far the fixes of a scan are. */
+export interface FixCounts {
+  total: number;
+  ready: number;
+  failed: number;
+  /** Queued or being prepared. */
+  pending: number;
+  /** Fixes being tested again. */
+  retesting: number;
+}
+
+/** The fix HAVEN prepares for a finding. */
+export interface FixJob {
+  finding_id: number;
+  state: 'queued' | 'working' | 'ready' | 'failed';
+  /** Why it failed, or what a queued one waits for. */
+  error: string;
+  /** What to know about a ready one; "restart" when the code already has the fix. */
+  note: string;
+  updated_at: string;
 }
 
 export interface FindingVerification {
@@ -113,6 +140,8 @@ export interface FindingRecord {
   finding_type?: string;
   /** Browser checks, only when asked for one scan. */
   verifications?: Pick<FindingVerification, 'outcome' | 'role_label' | 'notes' | 'evidence_url'>[];
+  /** Only when asked for one scan; null when no fix was asked for. */
+  fix?: FixJob | null;
   created_at: string;
 }
 
@@ -137,7 +166,12 @@ export interface FindingPatchRecord {
   diff_lines?: DiffLine[];
   status: string;
   backup_path: string;
+  retest_state: '' | 'running' | 'closed' | 'open' | 'unsure';
   retest_result: string;
+  /** The other findings this fix counts for. */
+  shared_with: number[];
+  /** The code changed, so this proposal no longer fits. */
+  stale: boolean;
   created_at: string;
 }
 
@@ -509,6 +543,19 @@ export class HavenApi {
     return this.http.post<{ ok: boolean }>(`${this.baseUrl}/tasks/${id}/pause`, {});
   }
 
+  /** Ends the search; what was found is still verified. */
+  finishTask(id: number): Observable<unknown> {
+    return this.http.post(`${this.baseUrl}/tasks/${id}/finish`, {});
+  }
+
+  pauseFixes(id: number): Observable<unknown> {
+    return this.http.post(`${this.baseUrl}/tasks/${id}/fixes/pause`, {});
+  }
+
+  resumeFixes(id: number): Observable<unknown> {
+    return this.http.post(`${this.baseUrl}/tasks/${id}/fixes/resume`, {});
+  }
+
 
   getTaskGraph(id: number): Observable<{
     nodes: ExplorationNode[];
@@ -619,12 +666,9 @@ export class HavenApi {
     );
   }
 
-  generateFindingPatch(findingId: number): Observable<{ patch: FindingPatchRecord }> {
-    return this.http.post<{ patch: FindingPatchRecord }>(
-      `${this.baseUrl}/findings/${findingId}/generate-patch`,
-      {},
-      quietly(),
-    );
+  /** Queues a fix; it appears with the finding when it is ready. */
+  askForFix(findingId: number): Observable<{ fix: FixJob | null }> {
+    return this.http.post<{ fix: FixJob | null }>(`${this.baseUrl}/findings/${findingId}/fix`, {}, quietly());
   }
 
   applyPatch(patchId: number): Observable<{ ok: boolean; status: string; backup_path: string }> {
@@ -643,8 +687,9 @@ export class HavenApi {
     );
   }
 
-  retestPatch(patchId: number): Observable<{ ok: boolean; retest_result: string }> {
-    return this.http.post<{ ok: boolean; retest_result: string }>(
+  /** Starts the test; its result appears with the patch. */
+  retestPatch(patchId: number): Observable<{ ok: boolean; retest_state: string }> {
+    return this.http.post<{ ok: boolean; retest_state: string }>(
       `${this.baseUrl}/patches/${patchId}/retest`,
       {},
       quietly(),

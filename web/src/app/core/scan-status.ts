@@ -9,6 +9,13 @@ const isVerifying = (scan: TaskRecord) =>
 /** Whether HAVEN is still working on this scan. */
 export const isActive = (scan: TaskRecord) => scan.status === 'running' || isVerifying(scan);
 
+/** Its fixes stand still, by themselves or with the whole scan. */
+export const fixesPaused = (scan: TaskRecord) => !!scan.fixes_paused || scan.status === 'paused';
+
+/** Whether anything about the scan can change by itself. */
+export const isChanging = (scan: TaskRecord) =>
+  isActive(scan) || !!scan.fixes?.retesting || (!!scan.fixes?.pending && !fixesPaused(scan));
+
 /** Whether a scan that stopped can go on. */
 export const canResume = (scan: TaskRecord) => !isActive(scan) && scan.status !== 'achieved';
 
@@ -16,6 +23,10 @@ export function statusLabel(t: Dict, scan: TaskRecord): string {
   if (isVerifying(scan)) return t.scanStatus.verifying;
   return (t.scanStatus as Record<string, string>)[scan.status] ?? scan.status;
 }
+
+/** Why the search ended; empty when that is not known. */
+export const endReason = (t: Dict, scan: TaskRecord) =>
+  (scan.status === 'achieved' && (t.endReasons as Record<string, string>)[scan.end_reason ?? '']) || '';
 
 /** The page that matters most for a scan in this state. */
 export const landingPage = (scan: TaskRecord): ScanPage =>
