@@ -145,6 +145,17 @@ mod packaged_impl {
             .collect()
     }
 
+    /// The manifest's listed paths — exposed so the §11 "isi paket sesuai daftar"
+    /// test in `pack` can compare them against what the embed actually carries.
+    pub(crate) fn manifest_paths() -> Vec<String> {
+        manifest()
+    }
+
+    /// Every relative path the embed carries under `deploy/payload`.
+    pub(crate) fn embedded_paths() -> Vec<String> {
+        Payload::iter().map(|c| c.to_string()).collect()
+    }
+
     /// Extraction writes to one shared dir under `%LOCALAPPDATA%\HUNTR`. Two
     /// HUNTR.exe double-clicked at once both reach here before the single-instance
     /// port guard fires, so serialise within the process; the materialise step
@@ -167,6 +178,8 @@ mod packaged_impl {
 
 #[cfg(feature = "packaged")]
 pub use packaged_impl::ensure_extracted;
+#[cfg(feature = "packaged")]
+pub(crate) use packaged_impl::{embedded_paths, manifest_paths};
 
 #[cfg(test)]
 mod tests {

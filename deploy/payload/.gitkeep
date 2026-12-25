@@ -1,3 +1,0 @@
-# Placeholder so rust-embed's #[folder = "deploy/payload"] compiles in the repo.
-# buat-exe.bat (Task 7) populates this folder with node.exe and agent/** before
-# the packaged release build; it is otherwise empty on a dev checkout.

@@ -202,7 +202,7 @@ async fn run_with_tray(ctx: Ctx) -> Result<()> {
     let quit = Arc::new(Notify::new());
 
     let mut tray = tray_item::TrayItem::new(
-        &pack::dirs::version_string(),
+        &pack::version_string(),
         tray_item::IconSource::Resource(TRAY_ICON_RESOURCE),
     )
     .map_err(|e| anyhow::anyhow!("{}: {e}", tr!("gagal membuat ikon tray", "could not create the tray icon")))?;

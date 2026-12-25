@@ -168,6 +168,10 @@ State lives in an embedded **SQLite database in WAL mode** — tasks, the dual g
 
 > **Requirements:** a recent stable Rust toolchain, Node.js 18+ and npm, and a system Chrome or Edge install for the browser sidecar. No separate database or Chromium download is needed — SQLite is bundled and the sidecar reuses your installed browser.
 
+### Ready-to-run single `.exe` (Windows)
+
+To let a fellow programmer run HUNTR with no Rust/Node install: run `buat-exe.bat` on a build PC, then share `dist\HUNTR.exe`. The recipient's guide (SmartScreen, Smart App Control, antivirus, SHA-256 verification, data import) is in [`deploy/README-exe.md`](deploy/README-exe.md).
+
 ### Build from source
 
 ```bash

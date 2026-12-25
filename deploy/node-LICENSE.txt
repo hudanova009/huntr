@@ -1,0 +1,15 @@
+HUNTR bundles the official Node.js runtime (node.exe) in its single-exe build.
+Node.js is distributed under the MIT License.
+
+This file is a placeholder in the source tree. buat-exe.bat copies the real
+LICENSE that ships beside the node.exe on the build PC (for example
+C:\Program Files\nodejs\LICENSE) into the payload at build time, so the shipped
+HUNTR.exe carries Node's own current license text next to its node.exe.
+
+If you are assembling the payload by hand, copy that LICENSE here as
+node-LICENSE.txt. The canonical text is at:
+
+    https://github.com/nodejs/node/blob/main/LICENSE
+
+Node.js also bundles third-party components under their own licenses; the file
+above enumerates them. HUNTR itself is licensed AGPL-3.0-or-later (see LICENSE).

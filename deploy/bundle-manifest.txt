@@ -2,14 +2,15 @@
 #
 # One relative path per line (forward slashes), under deploy/payload. These are
 # the integrity-critical files pack::bundle::verify checks after extraction: if
-# any is missing the program dir is re-extracted. buat-exe.bat (Task 7) assembles
-# deploy/payload and Task 6's manifest test asserts this list stays in step with
-# what the embed actually carries. Lines starting with # and blank lines ignored.
+# any is missing the program dir is re-extracted. Lines starting with # and blank
+# lines are ignored.
 #
-# The bundled Node runtime.
-node.exe
-# The Playwright browser-agent entrypoint and its package metadata. Its
-# node_modules are shipped too (assembled by buat-exe.bat) but are not listed
-# file-by-file here; server.mjs and package.json are the integrity anchors.
+# Only the small, committable integrity anchors are listed here and tracked under
+# deploy/payload. node.exe and the agent's node_modules (playwright-core) are
+# large and/or machine-specific: buat-exe.bat (Task 7) stages them into
+# deploy/payload at build time AND regenerates this file to list everything it
+# staged, so the shipped exe verifies the whole payload. The pack::payload_tests
+# manifest test asserts this list stays in step with what the embed carries
+# (spec §8 step 3, §11 "isi paket sesuai daftar").
 agent/server.mjs
 agent/package.json

@@ -168,6 +168,10 @@ Status tersimpan di **database SQLite mode WAL** tertanam — task, graf ganda, 
 
 > **Prasyarat:** toolchain Rust stabil terbaru, Node.js 18+ dan npm, serta Chrome atau Edge terpasang di sistem untuk browser sidecar. Tak perlu database terpisah atau unduhan Chromium — SQLite sudah menyatu dan sidecar memakai browser yang sudah terpasang.
 
+### Satu berkas `.exe` siap pakai (Windows)
+
+Untuk teman programmer yang ingin menjalankan HUNTR tanpa memasang Rust/Node: jalankan `buat-exe.bat` di PC build, lalu bagikan `dist\HUNTR.exe`. Panduan penerima (SmartScreen, Smart App Control, antivirus, verifikasi SHA-256, impor data) ada di [`deploy/README-exe.md`](deploy/README-exe.md).
+
 ### Build dari sumber
 
 ```bash

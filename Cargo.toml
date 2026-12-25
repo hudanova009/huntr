@@ -64,6 +64,12 @@ windows-sys = { version = "0.59", features = [
     "Win32_System_Threading",
 ] }
 
+[target.'cfg(windows)'.build-dependencies]
+# Bakes the HUNTR icon + version info into the packaged exe. Build-time only:
+# the default build compiles it but build.rs embeds nothing unless the packaged
+# feature is on, so no runtime dependency or cost is added.
+winresource = "0.1"
+
 [dev-dependencies]
 tempfile = "3"
 tower = { version = "0.5", features = ["util"] }

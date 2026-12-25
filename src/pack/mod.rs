@@ -11,6 +11,10 @@ pub mod spawn;
 // Re-export the helpers used so far; later tasks (bundle, shell, build) extend
 // this list as they consume base_dir / log_path / version_string.
 pub use dirs::{config_file_default, default_data_dir, default_key_dir};
+// version_string() is consumed by the packaged GUI shell (tray tooltip); the
+// default build keeps the re-export as public API but never calls it itself.
+#[cfg_attr(not(feature = "packaged"), allow(unused_imports))]
+pub use dirs::version_string;
 
 #[cfg(feature = "packaged")]
 pub mod embed;
@@ -23,6 +27,28 @@ pub mod shell;
 /// Whether this binary was built as the shipped single-exe (`--features packaged`).
 pub fn is_packaged() -> bool {
     cfg!(feature = "packaged")
+}
+
+#[cfg(all(test, feature = "packaged"))]
+mod payload_tests {
+    use std::collections::BTreeSet;
+
+    /// Spec §8 step 3 / §11: the embedded payload carries exactly the files the
+    /// manifest declares — no missing anchor, no unlisted extra (`.gitkeep` is the
+    /// tracked folder placeholder and does not count). `buat-exe.bat` keeps the two
+    /// in step by regenerating the manifest from what it stages.
+    #[test]
+    fn embedded_payload_matches_the_manifest() {
+        let manifest: BTreeSet<String> = super::bundle::manifest_paths().into_iter().collect();
+        let payload: BTreeSet<String> = super::bundle::embedded_paths()
+            .into_iter()
+            .filter(|p| p != ".gitkeep")
+            .collect();
+        assert_eq!(
+            payload, manifest,
+            "deploy/payload must carry exactly the files listed in deploy/bundle-manifest.txt"
+        );
+    }
 }
 
 /// Ask the HUNTR already on `addr` to exit, proving we are also HUNTR with the
@@ -56,4 +82,48 @@ pub async fn request_takeover(addr: &str) -> anyhow::Result<bool> {
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
     Ok(false)
+}
+
+/// One-time, on explicit request only (spec §9): copy a project checkout's
+/// `data\` and `keys\` into the packaged data home so the owner's scans, findings
+/// and keys move to the single-exe install. HUNTR must be stopped first — this
+/// never runs automatically, and it refuses to overwrite an existing `data\`
+/// (which would clobber a fresh install's database).
+#[cfg(feature = "packaged")]
+pub fn import_owner_data(from_project_root: &std::path::Path) -> anyhow::Result<()> {
+    use anyhow::{bail, Context};
+    let base = dirs::base_dir()?;
+    std::fs::create_dir_all(&base).with_context(|| format!("membuat folder {}", base.display()))?;
+    for sub in ["data", "keys"] {
+        let src = from_project_root.join(sub);
+        if !src.is_dir() {
+            continue;
+        }
+        let dest = base.join(sub);
+        if dest.exists() {
+            bail!(crate::tr!(
+                "folder {} sudah ada; hentikan dan pindahkan manual agar data lama tidak tertimpa",
+                "{} already exists; stop and move it by hand so existing data is not overwritten",
+                dest.display()
+            ));
+        }
+        copy_dir_all(&src, &dest).with_context(|| format!("menyalin {}", src.display()))?;
+    }
+    Ok(())
+}
+
+#[cfg(feature = "packaged")]
+fn copy_dir_all(src: &std::path::Path, dest: &std::path::Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dest)?;
+    for entry in std::fs::read_dir(src)? {
+        let entry = entry?;
+        let from = entry.path();
+        let to = dest.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_dir_all(&from, &to)?;
+        } else {
+            std::fs::copy(&from, &to)?;
+        }
+    }
+    Ok(())
 }

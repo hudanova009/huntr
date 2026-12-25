@@ -18,3 +18,11 @@ web/.angular/
 web/.vscode/
 browser-agent/node_modules/
 *.log
+
+# Single-exe build (buat-exe.bat): the finished exe and the heavy payload it
+# stages. Only the small integrity anchors under deploy/payload/agent/ are tracked.
+/dist/
+/deploy/payload/node.exe
+/deploy/payload/*-LICENSE*.txt
+/deploy/payload/agent/node_modules/
+/deploy/payload/agent/package-lock.json
