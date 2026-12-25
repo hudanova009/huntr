@@ -2,6 +2,7 @@
 //! backend in [`crate::ssh`]. All operations are confined to a chosen root
 //! folder so HAVEN can inspect and patch a programmer's local project directly.
 
+use crate::patching::{apply_block, backup_name, WriteOutcome};
 use anyhow::{anyhow, Result};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -124,6 +125,9 @@ fn walk_collect(dir: &Path, root: &Path, query: &str, out: &mut Vec<String>) {
             }
             walk_collect(&path, root, query, out);
         } else if path.is_file() {
+            if name.ends_with(".haven.bak") {
+                continue;
+            }
             let meta = match fs::metadata(&path) {
                 Ok(m) => m,
                 Err(_) => continue,
@@ -163,46 +167,50 @@ pub fn search_code(root: &Path, query: &str) -> Result<String> {
     }
 }
 
-/// Apply a patch, writing a one-time `<rel>.haven.bak` backup of the original.
-/// When `auto_git_branch` is set and `root` is a git repo, first switch to a
-/// safety branch `haven-fix/finding-<id>` so the change is isolated and revertible.
-pub fn apply_patch_with_backup(
-    root: &Path,
-    rel_path: &str,
-    patched: &str,
-    finding_id: i64,
-    auto_git_branch: bool,
-) -> Result<String> {
+/// Replace the single occurrence of `from` with `to` in a project file. Other
+/// changes in the file are kept, and nothing is written when the block no
+/// longer matches. The first write saves the original as `<rel>.haven.bak`.
+pub fn write_block(root: &Path, rel_path: &str, from: &str, to: &str, branch: Option<&str>) -> Result<WriteOutcome> {
     let abs = sanitize_local_path(root, rel_path)?;
-    let backup_rel = format!("{}.haven.bak", rel_path.trim().replace('\\', "/").trim_start_matches('/'));
+    let backup_rel = backup_name(rel_path);
     let backup_abs = sanitize_local_path(root, &backup_rel)?;
 
-    if auto_git_branch && root.join(".git").exists() {
-        let branch = format!("haven-fix/finding-{}", finding_id);
-        // Best-effort: never block the patch if git is unavailable.
-        let _ = std::process::Command::new("git")
-            .current_dir(root)
-            .args(["checkout", "-B", &branch])
-            .output();
-    }
+    let original = fs::read(&abs).map_err(|e| anyhow!("gagal membaca {}: {}", rel_path, e))?;
+    let current = std::str::from_utf8(&original)
+        .map_err(|_| anyhow!("{} bukan teks UTF-8, jadi tidak bisa ditambal otomatis", rel_path))?;
+    let updated = match apply_block(current, from, to) {
+        Ok(text) => text,
+        Err(e) => return Ok(WriteOutcome::Conflict(e.to_string())),
+    };
 
+    if let Some(branch) = branch {
+        ensure_branch(root, branch);
+    }
     if !backup_abs.exists() {
-        let original = fs::read(&abs)
-            .map_err(|e| anyhow!("gagal membaca file asli {}: {}", rel_path, e))?;
         fs::write(&backup_abs, &original)?;
     }
-    fs::write(&abs, patched.as_bytes())?;
-    Ok(backup_rel)
+    fs::write(&abs, updated.as_bytes())?;
+    Ok(WriteOutcome::Written { backup_rel })
 }
 
-/// Restore a file from its `.haven.bak` backup.
-pub fn rollback_patch(root: &Path, rel_path: &str, backup_rel: &str) -> Result<()> {
-    let abs = sanitize_local_path(root, rel_path)?;
-    let bak_abs = sanitize_local_path(root, backup_rel)?;
-    let original = fs::read(&bak_abs)
-        .map_err(|e| anyhow!("backup {} tidak ditemukan: {}", backup_rel, e))?;
-    fs::write(&abs, &original)?;
-    Ok(())
+/// Create and enter the safety branch once. If it already exists, stay on
+/// whatever branch the operator has chosen. Best-effort: a missing git never
+/// blocks a patch.
+fn ensure_branch(root: &Path, branch: &str) {
+    if !root.join(".git").exists() {
+        return;
+    }
+    let git = |args: &[&str]| {
+        std::process::Command::new("git")
+            .current_dir(root)
+            .args(args)
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false)
+    };
+    if !git(&["rev-parse", "--verify", "--quiet", &format!("refs/heads/{}", branch)]) {
+        git(&["checkout", "-b", branch]);
+    }
 }
 
 #[cfg(test)]
@@ -250,54 +258,91 @@ mod tests {
         assert!(sanitize_local_path(root.path(), "ok.txt").is_ok());
     }
 
-    #[test]
-    fn apply_creates_backup_then_rollback_restores() {
-        let d = tempfile::tempdir().unwrap();
-        std::fs::write(d.path().join("f.js"), "ORIG\n").unwrap();
-        let bak = apply_patch_with_backup(d.path(), "f.js", "FIXED\n", 7, false).unwrap();
-        assert_eq!(
-            std::fs::read_to_string(d.path().join("f.js")).unwrap(),
-            "FIXED\n"
-        );
-        assert!(d.path().join(&bak).exists());
-        rollback_patch(d.path(), "f.js", &bak).unwrap();
-        assert_eq!(
-            std::fs::read_to_string(d.path().join("f.js")).unwrap(),
-            "ORIG\n"
-        );
+    fn write(d: &tempfile::TempDir, from: &str, to: &str) -> WriteOutcome {
+        write_block(d.path(), "f.js", from, to, None).unwrap()
+    }
+
+    fn text(d: &tempfile::TempDir, name: &str) -> String {
+        std::fs::read_to_string(d.path().join(name)).unwrap()
     }
 
     #[test]
-    fn apply_creates_git_branch_when_enabled() {
+    fn two_fixes_in_one_file_both_survive_and_undo_separately() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::write(d.path().join("f.js"), "a\nb\nc\n").unwrap();
+        assert_eq!(
+            write(&d, "a", "A"),
+            WriteOutcome::Written { backup_rel: "f.js.haven.bak".into() }
+        );
+        write(&d, "c", "C");
+        assert_eq!(text(&d, "f.js"), "A\nb\nC\n");
+        write(&d, "A", "a");
+        assert_eq!(text(&d, "f.js"), "a\nb\nC\n");
+        assert_eq!(text(&d, "f.js.haven.bak"), "a\nb\nc\n");
+    }
+
+    #[test]
+    fn edited_file_is_left_untouched_on_conflict() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::write(d.path().join("f.js"), "sudah diedit\n").unwrap();
+        assert!(matches!(write(&d, "a = 1", "a = 2"), WriteOutcome::Conflict(_)));
+        assert_eq!(text(&d, "f.js"), "sudah diedit\n");
+        assert!(!d.path().join("f.js.haven.bak").exists());
+    }
+
+    #[test]
+    fn non_utf8_file_is_refused_not_corrupted() {
+        let d = tempfile::tempdir().unwrap();
+        let bytes = [0x61, 0xE9, 0x0A];
+        std::fs::write(d.path().join("f.js"), bytes).unwrap();
+        let e = write_block(d.path(), "f.js", "a", "b", None).unwrap_err();
+        assert!(e.to_string().contains("UTF-8"));
+        assert_eq!(std::fs::read(d.path().join("f.js")).unwrap(), bytes);
+    }
+
+    #[test]
+    fn writes_stay_inside_the_root() {
+        let d = tempfile::tempdir().unwrap();
+        assert!(write_block(d.path(), "../f.js", "a", "b", None).is_err());
+    }
+
+    #[test]
+    fn one_branch_per_scan_and_operator_choice_is_respected() {
         let d = tempfile::tempdir().unwrap();
         let git = |args: &[&str]| {
-            std::process::Command::new("git")
+            let out = std::process::Command::new("git")
                 .current_dir(d.path())
                 .args(args)
                 .output()
-                .unwrap()
+                .unwrap();
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
         };
         git(&["init", "-q"]);
         git(&["config", "user.email", "t@t.local"]);
         git(&["config", "user.name", "t"]);
-        std::fs::write(d.path().join("f.js"), "ORIG\n").unwrap();
+        std::fs::write(d.path().join("f.js"), "a\nb\nc\n").unwrap();
         git(&["add", "-A"]);
         git(&["commit", "-q", "-m", "init"]);
 
-        apply_patch_with_backup(d.path(), "f.js", "FIXED\n", 42, true).unwrap();
+        let branch = Some("haven-fix/scan-9");
+        write_block(d.path(), "f.js", "a", "A", branch).unwrap();
+        write_block(d.path(), "f.js", "b", "B", branch).unwrap();
+        assert_eq!(git(&["rev-parse", "--abbrev-ref", "HEAD"]), "haven-fix/scan-9");
+        assert_eq!(text(&d, "f.js"), "A\nB\nc\n");
 
-        let out = git(&["rev-parse", "--abbrev-ref", "HEAD"]);
-        let branch = String::from_utf8_lossy(&out.stdout);
-        assert_eq!(branch.trim(), "haven-fix/finding-42", "git branch not created");
+        git(&["checkout", "-q", "-b", "punya-operator"]);
+        write_block(d.path(), "f.js", "c", "C", branch).unwrap();
+        assert_eq!(git(&["rev-parse", "--abbrev-ref", "HEAD"]), "punya-operator");
+        assert_eq!(text(&d, "f.js"), "A\nB\nC\n");
     }
 
     #[test]
-    fn apply_without_git_flag_does_not_require_repo() {
+    fn search_skips_haven_backups() {
         let d = tempfile::tempdir().unwrap();
-        std::fs::write(d.path().join("f.js"), "ORIG\n").unwrap();
-        // auto_git_branch = false, not a git repo — must still succeed.
-        apply_patch_with_backup(d.path(), "f.js", "FIXED\n", 1, false).unwrap();
-        assert_eq!(std::fs::read_to_string(d.path().join("f.js")).unwrap(), "FIXED\n");
+        std::fs::write(d.path().join("app.js"), "sqlQuery(a)\n").unwrap();
+        std::fs::write(d.path().join("app.js.haven.bak"), "sqlQuery(lama)\n").unwrap();
+        let out = search_code(d.path(), "sqlQuery").unwrap();
+        assert!(out.contains("app.js:1") && !out.contains("haven.bak"));
     }
 
     #[test]

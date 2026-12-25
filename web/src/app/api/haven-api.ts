@@ -126,6 +126,8 @@ export interface FindingPatchRecord {
   original_code: string;
   patched_code: string;
   unified_diff: string;
+  search_block: string;
+  replace_block: string;
   diff_lines?: DiffLine[];
   status: string;
   backup_path: string;
@@ -549,6 +551,13 @@ export class HavenApi {
   applyPatch(patchId: number): Observable<{ ok: boolean; status: string; backup_path: string }> {
     return this.http.post<{ ok: boolean; status: string; backup_path: string }>(
       `${this.baseUrl}/patches/${patchId}/apply`,
+      {},
+    );
+  }
+
+  rejectPatch(patchId: number): Observable<{ ok: boolean; status: string }> {
+    return this.http.post<{ ok: boolean; status: string }>(
+      `${this.baseUrl}/patches/${patchId}/reject`,
       {},
     );
   }

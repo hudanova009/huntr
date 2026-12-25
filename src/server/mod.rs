@@ -1,5 +1,8 @@
 use crate::agent::engine::Engine;
-use crate::agent::remediation::{generate_patch_for_finding, resolve_code_source};
+use crate::agent::remediation::{
+    apply_patch, describe_replay, generate_patch_for_finding, reject_patch, resolve_code_source, undo_patch,
+    PatchActionError,
+};
 use crate::agent::tools::run_identity_diff_for_task;
 use crate::browser::BrowserClient;
 use crate::config::AppConfig;
@@ -47,6 +50,8 @@ pub struct AppState {
     pub oob: OobStore,
     pub browser: BrowserClient,
     pub jwt: JwtSigner,
+    /// Confirmed patches are written to project files one at a time.
+    pub patch_lock: std::sync::Arc<tokio::sync::Mutex<()>>,
 }
 
 pub fn build_router(state: AppState, static_dir: Option<PathBuf>) -> Router {
@@ -113,6 +118,7 @@ pub fn build_router(state: AppState, static_dir: Option<PathBuf>) -> Router {
         .route("/findings/{id}/patches", get(list_finding_patches))
         .route("/findings/{id}/generate-patch", post(generate_finding_patch))
         .route("/patches/{id}/apply", post(apply_finding_patch))
+        .route("/patches/{id}/reject", post(reject_finding_patch))
         .route("/patches/{id}/retest", post(retest_finding_patch))
         .route("/patches/{id}/rollback", post(rollback_finding_patch))
         // Live SSE Stream
@@ -1233,19 +1239,19 @@ async fn apply_finding_patch(
     State(st): State<AppState>,
     AxumPath(id): AxumPath<i64>,
 ) -> Result<Json<Value>, ApiError> {
-    let patch = st
-        .db
-        .get_finding_patch(id)?
-        .ok_or_else(|| ApiError::not_found("patch not found"))?;
-    let source = resolve_code_source(&st.db, patch.exploration_id)?;
-    let backup = source
-        .apply(&patch.file_path, &patch.patched_code, patch.finding_id)
-        .await?;
-    st.db
-        .update_patch_status(patch.id, "applied", Some(&backup), None)?;
-    Ok(Json(json!({ "ok": true, "status": "applied", "backup_path": backup })))
+    let p = apply_patch(&st.db, &st.patch_lock, id).await?;
+    Ok(Json(json!({ "ok": true, "status": p.status, "backup_path": p.backup_path })))
 }
 
+async fn reject_finding_patch(
+    State(st): State<AppState>,
+    AxumPath(id): AxumPath<i64>,
+) -> Result<Json<Value>, ApiError> {
+    let p = reject_patch(&st.db, &st.patch_lock, id).await?;
+    Ok(Json(json!({ "ok": true, "status": p.status })))
+}
+
+/// Replay the PoC and report what the server answers. Never marks anything as fixed.
 async fn retest_finding_patch(
     State(st): State<AppState>,
     AxumPath(id): AxumPath<i64>,
@@ -1253,37 +1259,18 @@ async fn retest_finding_patch(
     let patch = st
         .db
         .get_finding_patch(id)?
-        .ok_or_else(|| ApiError::not_found("patch not found"))?;
+        .ok_or_else(|| ApiError::not_found("patch tidak ditemukan"))?;
     let traffic_ids = st.db.list_finding_evidence_traffic_ids(patch.finding_id)?;
-    let summary = if let Some(tid) = traffic_ids.first() {
-        let orig = st.db.get_traffic_exchange(tid)?;
-        let replayed = st.traffic.replay(tid).await?;
-        let orig_status = orig.map(|o| o.status_code).unwrap_or(200);
-        let blocked_now = replayed.status_code >= 400 && orig_status < 400;
-        if blocked_now {
-            st.db.update_finding_status(patch.finding_id, "fixed", Some("verified"))?;
-            let msg = format!(
-                "FIXED & VERIFIED: Replay PoC kini diblokir HTTP {} (sebelumnya HTTP {})",
-                replayed.status_code, orig_status
-            );
-            st.db
-                .update_patch_status(patch.id, "verified_fixed", None, Some(&msg))?;
-            msg
-        } else {
-            let msg = format!(
-                "Replayed PoC → HTTP {} (sebelumnya HTTP {}). Periksa ulang di Traffic & Replay.",
-                replayed.status_code, orig_status
-            );
-            st.db
-                .update_patch_status(patch.id, "applied", None, Some(&msg))?;
-            msg
+    let summary = match traffic_ids.first() {
+        Some(tid) => {
+            let before = st.db.get_traffic_exchange(tid)?.map(|o| o.status_code).unwrap_or(200);
+            let after = st.traffic.replay(tid).await?.status_code;
+            describe_replay(before as u16, after as u16)
         }
-    } else {
-        let msg = "Patch diterapkan. Tidak ada traffic_id terikat untuk auto-replay — verifikasi manual disarankan.".to_string();
-        st.db
-            .update_patch_status(patch.id, "applied", None, Some(&msg))?;
-        msg
+        None => "Temuan ini tidak punya rekaman permintaan untuk diulang; uji langkah PoC secara manual.".to_string(),
     };
+    st.db
+        .update_patch_status(patch.id, &patch.status, None, Some(&summary))?;
     Ok(Json(json!({ "ok": true, "retest_result": summary })))
 }
 
@@ -1291,18 +1278,8 @@ async fn rollback_finding_patch(
     State(st): State<AppState>,
     AxumPath(id): AxumPath<i64>,
 ) -> Result<Json<Value>, ApiError> {
-    let patch = st
-        .db
-        .get_finding_patch(id)?
-        .ok_or_else(|| ApiError::not_found("patch not found"))?;
-    if patch.backup_path.is_empty() {
-        return Err(ApiError::not_found("no backup_path recorded for rollback"));
-    }
-    let source = resolve_code_source(&st.db, patch.exploration_id)?;
-    source.rollback(&patch.file_path, &patch.backup_path).await?;
-    st.db
-        .update_patch_status(patch.id, "rolled_back", None, Some("Rolled back from backup"))?;
-    Ok(Json(json!({ "ok": true, "status": "rolled_back" })))
+    let p = undo_patch(&st.db, &st.patch_lock, id).await?;
+    Ok(Json(json!({ "ok": true, "status": p.status })))
 }
 
 async fn sse_events(
@@ -1332,6 +1309,19 @@ impl ApiError {
         Self {
             status: StatusCode::NOT_FOUND,
             message: msg.to_string(),
+        }
+    }
+}
+
+impl From<PatchActionError> for ApiError {
+    fn from(err: PatchActionError) -> Self {
+        match err {
+            PatchActionError::NotFound => ApiError::not_found("patch tidak ditemukan"),
+            PatchActionError::Conflict(message) => Self {
+                status: StatusCode::CONFLICT,
+                message,
+            },
+            PatchActionError::Other(e) => e.into(),
         }
     }
 }

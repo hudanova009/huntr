@@ -1,4 +1,5 @@
 use crate::db::SshTargetRecord;
+use crate::patching::{apply_block, backup_name, WriteOutcome};
 use anyhow::{anyhow, Context, Result};
 use async_trait::async_trait;
 use russh::client;
@@ -195,7 +196,7 @@ pub async fn search_code(cfg: &SshTargetRecord, query: &str) -> Result<String> {
     }
     let handle = connect(cfg).await?;
     let cmd = format!(
-        "cd {} && grep -rnI --exclude-dir=node_modules --exclude-dir=vendor --exclude-dir=.git --exclude-dir=storage --exclude-dir=dist -F {} . | head -n 35",
+        "cd {} && grep -rnI --exclude-dir=node_modules --exclude-dir=vendor --exclude-dir=.git --exclude-dir=storage --exclude-dir=dist --exclude='*.haven.bak' -F {} . | head -n 35",
         shell_escape(&root),
         shell_escape(q)
     );
@@ -226,75 +227,63 @@ pub async fn read_file(cfg: &SshTargetRecord, rel_path: &str) -> Result<String> 
     Ok(String::from_utf8_lossy(&buf).to_string())
 }
 
-/// Apply a verified patch via SFTP with mandatory `.haven.bak` backup (and optional git branch).
-pub async fn apply_patch_with_backup(
+/// SFTP counterpart of [`crate::localfs::write_block`], with the same guarantees.
+pub async fn write_block(
     cfg: &SshTargetRecord,
     rel_path: &str,
-    patched_content: &str,
-    finding_id: i64,
-) -> Result<String> {
+    from: &str,
+    to: &str,
+    branch: Option<&str>,
+) -> Result<WriteOutcome> {
     let root = sanitize_remote_path(&cfg.app_root_path, "")?;
     let abs = sanitize_remote_path(&cfg.app_root_path, rel_path)?;
-    let backup_rel = format!("{}.haven.bak", rel_path.trim_start_matches('/'));
+    let backup_rel = backup_name(rel_path);
     let backup_abs = sanitize_remote_path(&cfg.app_root_path, &backup_rel)?;
 
     let handle = connect(cfg).await?;
+    let channel = handle.channel_open_session().await?;
+    channel.request_subsystem(true, "sftp").await?;
+    let sftp = SftpSession::new(channel.into_stream()).await?;
 
-    // Optional git safety branch if enabled and repo exists
-    if cfg.auto_git_branch {
-        let branch = format!("haven-fix/finding-{}", finding_id);
+    let mut original = Vec::new();
+    let mut file = sftp
+        .open(&abs)
+        .await
+        .with_context(|| format!("gagal membuka {}", abs))?;
+    file.read_to_end(&mut original).await?;
+    drop(file);
+    let current = std::str::from_utf8(&original)
+        .map_err(|_| anyhow!("{} bukan teks UTF-8, jadi tidak bisa ditambal otomatis", rel_path))?;
+    let updated = match apply_block(current, from, to) {
+        Ok(text) => text,
+        Err(e) => return Ok(WriteOutcome::Conflict(e.to_string())),
+    };
+
+    // Create and enter the safety branch once; if it exists, respect the operator's branch.
+    if let Some(branch) = branch {
+        let b = shell_escape(branch);
+        let reference = shell_escape(&format!("refs/heads/{}", branch));
         let _ = exec_remote(
             &handle,
             &format!(
-                "cd {} && if [ -d .git ]; then git checkout -B {}; fi",
+                "cd {} && if [ -d .git ] && ! git rev-parse --verify --quiet {} >/dev/null; then git checkout -b {}; fi",
                 shell_escape(&root),
-                shell_escape(&branch)
+                reference,
+                b
             ),
         )
         .await;
     }
 
-    // Create backup copy of original file via SFTP
-    let channel = handle.channel_open_session().await?;
-    channel.request_subsystem(true, "sftp").await?;
-    let sftp = SftpSession::new(channel.into_stream()).await?;
-
-    let mut orig_file = sftp.open(&abs).await?;
-    let mut orig_bytes = Vec::new();
-    orig_file.read_to_end(&mut orig_bytes).await?;
-    drop(orig_file);
-
-    let mut bak = sftp.create(&backup_abs).await?;
-    bak.write_all(&orig_bytes).await?;
-    bak.shutdown().await?;
-    drop(bak);
-
-    // Write patched content
+    if !sftp.try_exists(&backup_abs).await? {
+        let mut bak = sftp.create(&backup_abs).await?;
+        bak.write_all(&original).await?;
+        bak.shutdown().await?;
+    }
     let mut target = sftp.create(&abs).await?;
-    target.write_all(patched_content.as_bytes()).await?;
+    target.write_all(updated.as_bytes()).await?;
     target.shutdown().await?;
-
-    Ok(backup_rel)
-}
-
-/// Roll back a previously applied patch from its `.haven.bak` backup file via SFTP.
-pub async fn rollback_patch(cfg: &SshTargetRecord, rel_path: &str, backup_rel: &str) -> Result<()> {
-    let abs = sanitize_remote_path(&cfg.app_root_path, rel_path)?;
-    let bak_abs = sanitize_remote_path(&cfg.app_root_path, backup_rel)?;
-    let handle = connect(cfg).await?;
-    let channel = handle.channel_open_session().await?;
-    channel.request_subsystem(true, "sftp").await?;
-    let sftp = SftpSession::new(channel.into_stream()).await?;
-
-    let mut bak = sftp.open(&bak_abs).await?;
-    let mut orig_bytes = Vec::new();
-    bak.read_to_end(&mut orig_bytes).await?;
-    drop(bak);
-
-    let mut target = sftp.create(&abs).await?;
-    target.write_all(&orig_bytes).await?;
-    target.shutdown().await?;
-    Ok(())
+    Ok(WriteOutcome::Written { backup_rel })
 }
 
 #[cfg(test)]

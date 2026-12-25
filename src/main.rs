@@ -180,6 +180,7 @@ fn bootstrap_runtime(cfg: &AppConfig) -> Result<AppState> {
         oob,
         browser,
         jwt,
+        patch_lock: Default::default(),
     })
 }
 

@@ -47,14 +47,14 @@ const routeStub = {
   snapshot: { queryParamMap: { get: (_: string) => null } },
 };
 
-async function renderWith(findings: unknown[]) {
+async function renderWith(findings: unknown[], overrides: Partial<HavenApi> = {}) {
   await TestBed.configureTestingModule({
     imports: [Findings],
     providers: [
       provideHttpClient(),
       {
         provide: HavenApi,
-        useValue: { ...makeApiStub(), listFindings: () => of({ findings }) as any },
+        useValue: { ...makeApiStub(), listFindings: () => of({ findings }) as any, ...overrides },
       },
       { provide: ActivatedRoute, useValue: routeStub },
     ],
@@ -101,6 +101,22 @@ describe('Findings card', () => {
     const el = await render();
     expect(el.textContent).toContain('📁 Lokal');
     expect(el.textContent).toContain('sample');
+  });
+
+  it('tombol Tolak menolak patch usulan lewat API', async () => {
+    const calls: number[] = [];
+    const patch = { id: 7, finding_id: 1, file_path: 'server.js', status: 'proposed', diff_lines: [], root_cause: '', retest_result: '', backup_path: '' };
+    const el = await renderWith([FINDING], {
+      listFindingPatches: () => of({ patches: [patch] }) as any,
+      rejectPatch: (id: number) => {
+        calls.push(id);
+        return of({ ok: true, status: 'rejected' }) as any;
+      },
+    });
+    const reject = [...el.querySelectorAll('button')].find((b) => b.textContent?.includes('Tolak'));
+    expect(reject).toBeTruthy();
+    reject!.click();
+    expect(calls).toEqual([7]);
   });
 
   it('memisahkan temuan berdasarkan tipe (Kerentanan vs Bug Fungsional)', async () => {

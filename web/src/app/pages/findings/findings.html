@@ -138,27 +138,22 @@
               </span>
             </div>
             <div class="row">
-              <button
-                class="success sm"
-                (click)="applyPatch(p)"
-                [disabled]="busyPatchId() === p.id"
-              >
-                ✅ Accept &amp; Apply
-              </button>
-              <button
-                class="sm"
-                (click)="retestPatch(p)"
-                [disabled]="busyPatchId() === p.id"
-              >
-                🧪 Auto-Retest
-              </button>
-              @if (p.backup_path) {
-                <button
-                  class="danger sm"
-                  (click)="rollbackPatch(p)"
-                  [disabled]="busyPatchId() === p.id"
-                >
-                  ↩ Rollback
+              @if (p.status === 'proposed' || p.status === 'rolled_back') {
+                <button class="success sm" (click)="applyPatch(p)" [disabled]="busyPatchId() === p.id">
+                  ✅ Konfirmasi &amp; Terapkan
+                </button>
+              }
+              @if (p.status === 'proposed') {
+                <button class="danger sm" (click)="rejectPatch(p)" [disabled]="busyPatchId() === p.id">
+                  Tolak
+                </button>
+              }
+              @if (p.status === 'applied' || p.status === 'verified_fixed') {
+                <button class="sm" (click)="retestPatch(p)" [disabled]="busyPatchId() === p.id">
+                  🧪 Uji ulang
+                </button>
+                <button class="danger sm" (click)="rollbackPatch(p)" [disabled]="busyPatchId() === p.id">
+                  ↩ Batalkan perbaikan
                 </button>
               }
               <button class="secondary sm" (click)="copyDiff(p)">📋 Copy Diff</button>

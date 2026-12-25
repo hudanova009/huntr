@@ -78,6 +78,19 @@ pub fn page_text(content: &str, start_line: usize, max_chars: usize) -> Result<S
     Ok(out)
 }
 
+/// Result of writing one block into a project file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WriteOutcome {
+    Written { backup_rel: String },
+    /// The file no longer matches; nothing was written.
+    Conflict(String),
+}
+
+/// `<file>.haven.bak`: the file as it was before HAVEN first changed it.
+pub fn backup_name(rel_path: &str) -> String {
+    format!("{}.haven.bak", rel_path.trim().replace('\\', "/").trim_start_matches('/'))
+}
+
 fn to_lf(s: &str) -> String {
     s.replace("\r\n", "\n")
 }

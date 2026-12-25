@@ -677,6 +677,8 @@ pub struct FindingPatchRecord {
     pub original_code: String,
     pub patched_code: String,
     pub unified_diff: String,
+    pub search_block: String,
+    pub replace_block: String,
     pub status: String,
     pub backup_path: String,
     pub retest_result: String,
@@ -2429,12 +2431,14 @@ impl Database {
         original_code: &str,
         patched_code: &str,
         unified_diff: &str,
+        search_block: &str,
+        replace_block: &str,
     ) -> Result<FindingPatchRecord> {
         let now = Utc::now().to_rfc3339();
         let conn = self.conn.lock().unwrap();
         conn.execute(
-            "INSERT INTO finding_patches(finding_id, exploration_id, file_path, root_cause, original_code, patched_code, unified_diff, status, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'proposed', ?8, ?8)",
+            "INSERT INTO finding_patches(finding_id, exploration_id, file_path, root_cause, original_code, patched_code, unified_diff, search_block, replace_block, status, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?9, ?10, 'proposed', ?8, ?8)",
             params![
                 finding_id,
                 exploration_id,
@@ -2443,7 +2447,9 @@ impl Database {
                 original_code,
                 patched_code,
                 unified_diff,
-                now
+                now,
+                search_block,
+                replace_block
             ],
         )?;
         let id = conn.last_insert_rowid();
@@ -2455,7 +2461,7 @@ impl Database {
     pub fn get_finding_patch(&self, id: i64) -> Result<Option<FindingPatchRecord>> {
         let conn = self.conn.lock().unwrap();
         conn.query_row(
-            "SELECT id, finding_id, exploration_id, file_path, root_cause, original_code, patched_code, unified_diff, status, backup_path, retest_result, created_at, updated_at
+            "SELECT id, finding_id, exploration_id, file_path, root_cause, original_code, patched_code, unified_diff, status, backup_path, retest_result, created_at, updated_at, search_block, replace_block
              FROM finding_patches WHERE id=?1",
             params![id],
             map_patch,
@@ -2467,7 +2473,7 @@ impl Database {
     pub fn list_finding_patches(&self, finding_id: i64) -> Result<Vec<FindingPatchRecord>> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
-            "SELECT id, finding_id, exploration_id, file_path, root_cause, original_code, patched_code, unified_diff, status, backup_path, retest_result, created_at, updated_at
+            "SELECT id, finding_id, exploration_id, file_path, root_cause, original_code, patched_code, unified_diff, status, backup_path, retest_result, created_at, updated_at, search_block, replace_block
              FROM finding_patches WHERE finding_id=?1 ORDER BY id DESC",
         )?;
         let rows = stmt
@@ -2526,6 +2532,8 @@ fn map_patch(r: &rusqlite::Row<'_>) -> rusqlite::Result<FindingPatchRecord> {
         retest_result: r.get(10)?,
         created_at: r.get(11)?,
         updated_at: r.get(12)?,
+        search_block: r.get(13)?,
+        replace_block: r.get(14)?,
     })
 }
 

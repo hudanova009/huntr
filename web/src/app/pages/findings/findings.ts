@@ -149,7 +149,7 @@ export class Findings implements OnInit {
 
   protected generatePatch(f: FindingRecord): void {
     this.busyFindingId.set(f.id);
-    this.patchMsg.set(`🔍 AI sedang menganalisis kode di server SSH untuk temuan #${f.id}…`);
+    this.patchMsg.set(`🔍 AI sedang menganalisis kode untuk temuan #${f.id}…`);
     this.api.generateFindingPatch(f.id).subscribe({
       next: (r) => {
         this.busyFindingId.set(null);
@@ -164,7 +164,7 @@ export class Findings implements OnInit {
   }
 
   protected applyPatch(p: FindingPatchRecord): void {
-    if (!confirm(`Terapkan patch ke '${p.file_path}' di server dev? (Backup .haven.bak akan dibuat otomatis)`)) {
+    if (!confirm(`Terapkan patch ke '${p.file_path}'? (Salinan .haven.bak dibuat otomatis)`)) {
       return;
     }
     this.busyPatchId.set(p.id);
@@ -177,6 +177,21 @@ export class Findings implements OnInit {
       error: (e) => {
         this.busyPatchId.set(null);
         this.patchMsg.set(`✕ Gagal apply patch: ${e?.error?.error ?? e.message}`);
+      },
+    });
+  }
+
+  protected rejectPatch(p: FindingPatchRecord): void {
+    this.busyPatchId.set(p.id);
+    this.api.rejectPatch(p.id).subscribe({
+      next: () => {
+        this.busyPatchId.set(null);
+        this.patchMsg.set(`Patch #${p.id} ditolak. Kode Anda tidak diubah.`);
+        this.loadPatches(p.finding_id);
+      },
+      error: (e) => {
+        this.busyPatchId.set(null);
+        this.patchMsg.set(`✕ Gagal menolak patch: ${e?.error?.error ?? e.message}`);
       },
     });
   }
@@ -198,12 +213,12 @@ export class Findings implements OnInit {
   }
 
   protected rollbackPatch(p: FindingPatchRecord): void {
-    if (!confirm(`Kembalikan '${p.file_path}' ke versi sebelum patch?`)) return;
+    if (!confirm(`Batalkan perbaikan ini di '${p.file_path}'? Perbaikan lain di file yang sama tetap ada.`)) return;
     this.busyPatchId.set(p.id);
     this.api.rollbackPatch(p.id).subscribe({
       next: () => {
         this.busyPatchId.set(null);
-        this.patchMsg.set(`↩ File ${p.file_path} berhasil di-rollback ke versi asli.`);
+        this.patchMsg.set(`↩ Perbaikan di ${p.file_path} dibatalkan.`);
         this.loadPatches(p.finding_id);
       },
       error: (e) => {
