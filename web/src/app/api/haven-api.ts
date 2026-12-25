@@ -350,7 +350,17 @@ export class HavenApi {
 
   // Websites
   listWebsites(): Observable<{ websites: WebsiteSummary[] }> {
-    return this.http.get<{ websites: WebsiteSummary[] }>(`${this.baseUrl}/websites`);
+    return this.http.get<{ websites: WebsiteSummary[] }>(`${this.baseUrl}/websites`, quietly());
+  }
+
+  /** Changes with every new picture, so the browser never shows an old one. */
+  screenshotUrl(site: WebsiteRecord): string {
+    return `${this.baseUrl}/websites/${site.id}/screenshot?v=${encodeURIComponent(site.screenshot_at ?? '')}`;
+  }
+
+  /** Starts taking the picture; the website reports `screenshot_pending` until it is done. */
+  captureScreenshot(id: number): Observable<unknown> {
+    return this.http.post(`${this.baseUrl}/websites/${id}/screenshot`, null);
   }
 
   getWebsite(id: number): Observable<{ website: WebsiteSummary; scans: TaskRecord[] }> {

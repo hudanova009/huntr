@@ -1,0 +1,152 @@
+<app-topbar />
+
+<ng-template #state let-site>
+  @if (site.last_scan; as scan) {
+    @if (scan.pending_approvals) {
+      <span class="pill warn"><app-icon name="hand" [size]="13" /> {{ t().home.waiting }}</span>
+    }
+    @if (unfinished(site)) {
+      <div class="progress">
+        <div class="between">
+          <app-scan-badge [scan]="scan" />
+          <span class="percent">{{ scan.progress?.percent ?? 0 }}%</span>
+        </div>
+        <div class="progress-track"><div class="progress-fill" [style.width.%]="scan.progress?.percent ?? 0"></div></div>
+      </div>
+    } @else {
+      <span class="open-count" [class.none]="!openCount(site)">{{ t().home.openFindings(openCount(site)) }}</span>
+    }
+  } @else {
+    <span class="muted">{{ t().home.neverScanned }}</span>
+  }
+</ng-template>
+
+<main class="page">
+  @if (sites(); as list) {
+    @if (offline()) {
+      <p class="notice warn"><app-icon name="alert" /> {{ t().errors.offline }} {{ t().home.stale }}</p>
+    }
+    @if (list.length) {
+      <header class="between head">
+        <div>
+          <h1>{{ t().home.title }}</h1>
+          <p class="muted">{{ t().home.subtitle }}</p>
+        </div>
+        <div class="row">
+          <div class="segmented" role="group" [attr.aria-label]="t().home.viewAs">
+            @for (v of views; track v) {
+              <button type="button" [class.active]="view() === v" [attr.aria-pressed]="view() === v" (click)="show(v)">
+                <app-icon [name]="viewIcons[v]" [size]="15" /> {{ t().home.views[v] }}
+              </button>
+            }
+          </div>
+          <button type="button" (click)="adding.set(true)"><app-icon name="plus" [size]="16" /> {{ t().home.add }}</button>
+        </div>
+      </header>
+
+      @if (view() === 'detail') {
+        <div class="card table-card">
+          <table>
+            <thead>
+              <tr>
+                <th>{{ t().home.columns.website }}</th>
+                <th>{{ t().home.columns.lastScan }}</th>
+                <th>{{ t().home.columns.findings }}</th>
+                <th>{{ t().home.columns.code }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (site of list; track site.id) {
+                <tr class="linked">
+                  <td>
+                    <a class="stretched name" [routerLink]="['/website', site.id]">{{ site.name }}</a>
+                    <div class="muted address">{{ address(site) }}</div>
+                  </td>
+                  <td>
+                    @if (site.last_scan; as scan) {
+                      <app-scan-badge [scan]="scan" />
+                      @if (unfinished(site)) {
+                        <span class="percent">{{ scan.progress?.percent ?? 0 }}%</span>
+                      }
+                      <div class="muted">{{ ago(scan.updated_at) }}</div>
+                      @if (scan.pending_approvals) {
+                        <span class="pill warn">{{ t().home.waiting }}</span>
+                      }
+                    } @else {
+                      <span class="muted">{{ t().home.neverScanned }}</span>
+                    }
+                  </td>
+                  <td>
+                    @if (openCount(site)) {
+                      <app-severity-counts [counts]="site.open_findings" />
+                    } @else {
+                      <span class="muted">{{ site.scan_count ? t().home.openFindings(0) : '–' }}</span>
+                    }
+                  </td>
+                  <td>
+                    <span [class.muted]="!site.code_source.configured" [title]="site.code_source.root">{{ t().home.code[site.code_source.kind] }}</span>
+                  </td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      } @else {
+        <div class="cards {{ view() }}">
+          @for (site of list; track site.id) {
+            <article class="site linked">
+              <div class="shot">
+                @if (site.has_screenshot) {
+                  <img [src]="api.screenshotUrl(site)" [alt]="t().home.pictureOf(site.name)" loading="lazy" />
+                } @else if (view() === 'kecil') {
+                  <app-icon name="globe" [size]="24" />
+                }
+                @if (view() === 'besar') {
+                  @if (site.screenshot_pending) {
+                    <div class="over" [class.alone]="!site.has_screenshot"><span class="spinner"></span> {{ t().home.capturing }}</div>
+                  } @else if (site.has_screenshot) {
+                    <button type="button" class="retake icon" [attr.aria-label]="t().home.retakePicture" [title]="site.screenshot_error || t().home.retakePicture" (click)="capture(site)">
+                      <app-icon name="refresh" [size]="15" />
+                    </button>
+                  } @else {
+                    <div class="over alone">
+                      <app-icon [name]="site.screenshot_error ? 'alert' : 'image'" [size]="26" />
+                      <span>{{ site.url ? site.screenshot_error || t().home.noPicture : t().home.noAddress }}</span>
+                      @if (site.url) {
+                        <button type="button" class="secondary sm" (click)="capture(site)">{{ site.screenshot_error ? t().home.retake : t().home.take }}</button>
+                      }
+                    </div>
+                  }
+                }
+              </div>
+              <div class="info">
+                <a class="stretched name" [routerLink]="['/website', site.id]">{{ site.name }}</a>
+                <div class="muted address">{{ address(site) }}</div>
+                <div class="state">
+                  <ng-container [ngTemplateOutlet]="state" [ngTemplateOutletContext]="{ $implicit: site }" />
+                  @if (view() === 'besar' && !unfinished(site) && openCount(site)) {
+                    <app-severity-counts [counts]="site.open_findings" />
+                  }
+                </div>
+              </div>
+            </article>
+          }
+        </div>
+      }
+    } @else {
+      <app-empty kind="website" [title]="t().home.emptyTitle" [text]="t().home.emptyText">
+        <button type="button" (click)="adding.set(true)"><app-icon name="plus" [size]="16" /> {{ t().home.add }}</button>
+      </app-empty>
+    }
+  } @else if (offline()) {
+    <app-empty kind="scan" [title]="t().home.offlineTitle" [text]="t().errors.offline">
+      <button type="button" (click)="load()"><app-icon name="refresh" [size]="16" /> {{ t().common.retry }}</button>
+    </app-empty>
+  } @else {
+    <div class="cards besar" [attr.aria-label]="t().common.loading">
+      @for (n of [1, 2, 3]; track n) {
+        <div class="site skeleton"></div>
+      }
+    </div>
+  }
+</main>
