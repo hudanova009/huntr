@@ -15,6 +15,7 @@ mod security;
 mod server;
 mod ssh;
 mod traffic;
+mod website;
 mod wire;
 
 use crate::agent::engine::Engine;
