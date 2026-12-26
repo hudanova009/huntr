@@ -6,7 +6,7 @@
 
 **Uji penetrasi otonom yang selalu menyimpan buktinya.**
 
-*<strong>H</strong>udanova <strong>A</strong>utonomous <strong>V</strong>ulnerability <strong>EN</strong>gine*
+*<strong>H</strong>udanova <strong>U</strong>nified <strong>N</strong>etwork <strong>T</strong>esting &amp; <strong>R</strong>emediation*
 
 Keamanan ofensif multi-agen, self-hosted — ditulis dengan Rust. Perencana (planner) memecah sebuah tujuan menjadi intent, worker menjalankan tool HTTP dan browser sungguhan, dan setiap temuan ditautkan ke request dan response yang membuktikannya.
 

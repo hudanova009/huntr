@@ -6,7 +6,7 @@
 
 **Autonomous penetration testing that keeps its receipts.**
 
-*<strong>H</strong>udanova <strong>A</strong>utonomous <strong>V</strong>ulnerability <strong>EN</strong>gine*
+*<strong>H</strong>udanova <strong>U</strong>nified <strong>N</strong>etwork <strong>T</strong>esting &amp; <strong>R</strong>emediation*
 
 Self-hosted, multi-agent offensive security — written in Rust. A planner breaks a goal into intents, workers run real HTTP and browser tools, and every finding is pinned to the request and response that proves it.
 
