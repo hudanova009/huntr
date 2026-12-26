@@ -15,6 +15,28 @@ rem ============================================================================
 setlocal enabledelayedexpansion
 cd /d "%~dp0"
 
+rem Run the build as a subroutine so that any `exit /b N` inside it returns here
+rem (instead of closing the window), and we always pause at the end. That keeps
+rem the error on screen when this file is double-clicked rather than run from a
+rem terminal.
+call :main
+set "RC=%ERRORLEVEL%"
+echo.
+if "%RC%"=="0" (
+    echo ============================================================================
+    echo  SELESAI. dist\HUNTR.exe sudah dibuat.
+    echo ============================================================================
+) else (
+    echo ============================================================================
+    echo  BUILD GAGAL ^(kode %RC%^). Baca pesan ERROR di atas untuk langkah yang gagal.
+    echo  Jendela sengaja dibiarkan terbuka supaya pesannya terbaca.
+    echo ============================================================================
+)
+pause
+endlocal
+exit /b %RC%
+
+:main
 set "PAYLOAD=deploy\payload"
 set "WORK=%TEMP%\huntr-build"
 set "SMOKE=%WORK%\smoke-data"
@@ -71,8 +93,11 @@ rem Node. A /health pass proves the exe starts and extracts its bundled payload
 rem without Node on PATH; it does not exercise the browser agent itself. We launch
 rem via PowerShell -PassThru to capture the PID, so we kill only THIS process and
 rem leave any project huntr.exe running (spec section 8).
+rem Strip Node from PATH but keep System32 and the PowerShell folder (the latter
+rem is a v1.0 subdir, NOT in %SystemRoot%\System32, so it must be named explicitly
+rem or the `powershell` calls below fail with "is not recognized").
 set "SAVED_PATH=%PATH%"
-set "PATH=%SystemRoot%\System32;%SystemRoot%"
+set "PATH=%SystemRoot%\System32;%SystemRoot%;%SystemRoot%\System32\WindowsPowerShell\v1.0"
 set "HUNTR_DATA_DIR=%SMOKE%\data"
 set "HUNTR_KEY_DIR=%SMOKE%\keys"
 set "SMOKE_PID="
@@ -105,4 +130,4 @@ certutil -hashfile "dist\HUNTR.exe" SHA256 | findstr /r /v "hash CertUtil"
 echo ============================================================================
 echo  Share dist\HUNTR.exe and deploy\README-exe.md. See that file for SmartScreen,
 echo  Smart App Control, antivirus notes, and the one-time data-import step.
-endlocal
+exit /b 0
