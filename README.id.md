@@ -242,6 +242,17 @@ Penulis tidak bertanggung jawab atas penyalahgunaan. Anda bertanggung jawab untu
 
 ---
 
+## Ucapan terima kasih
+
+HUNTR berdiri di atas gagasan dua proyek open source. Terima kasih yang tulus kepada para pembuat dan kontributornya:
+
+- **[ARTEX](https://github.com/BaaRai/ARTEX)** (AGPL-3.0), oleh BaaRai dan para kontributor, awalnya dibuat oleh [Autumn-27](https://github.com/Autumn-27). Fondasi HUNTR berasal dari sini: rancangan planner/worker, asset graph dan exploration graph yang terpisah, serta temuan yang terikat pada buktinya. HUNTR adalah penulisan ulang dengan Rust + Angular, dan sebagian mesinnya di-port dari kode Go milik ARTEX.
+- **[0security](https://github.com/0sec-labs/0security)** (Apache-2.0), oleh 0sec-labs. Proyek ini menginspirasi penggabungan analisis kode statis dengan pengujian dari luar. HUNTR dapat menjalankan pemindai mereka, [foxguard](https://github.com/0sec-labs/foxguard) (Apache-2.0), secara opsional untuk memetakan folder kode lokal sebuah website sebelum scan.
+
+HUNTR adalah proyek independen, tidak berafiliasi dengan maupun didukung resmi oleh keduanya.
+
+---
+
 ## Lisensi
 
 Dilisensikan di bawah **GNU Affero General Public License v3.0 atau setelahnya** (AGPL-3.0-or-later). Lihat [LICENSE](LICENSE).

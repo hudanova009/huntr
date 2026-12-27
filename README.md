@@ -242,6 +242,17 @@ The authors accept no liability for misuse. You are responsible for operating wi
 
 ---
 
+## Acknowledgements
+
+HUNTR stands on the shoulders of two open-source projects. Our sincere thanks to their authors and contributors:
+
+- **[ARTEX](https://github.com/BaaRai/ARTEX)** (AGPL-3.0), by BaaRai and contributors, originally created by [Autumn-27](https://github.com/Autumn-27). HUNTR's foundation comes from here: the planner/worker design, the separate asset and exploration graphs, and findings bound to their evidence. HUNTR is a Rust + Angular rewrite, and parts of its engine are ported from ARTEX's Go code.
+- **[0security](https://github.com/0sec-labs/0security)** (Apache-2.0), by 0sec-labs. It inspired combining static code analysis with testing from the outside. HUNTR can optionally run their scanner, [foxguard](https://github.com/0sec-labs/foxguard) (Apache-2.0), to map a website's local code folder before a scan.
+
+HUNTR is an independent project and is not affiliated with or endorsed by either of them.
+
+---
+
 ## License
 
 Licensed under the **GNU Affero General Public License v3.0 or later** (AGPL-3.0-or-later). See [LICENSE](LICENSE).
