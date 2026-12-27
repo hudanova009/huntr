@@ -185,6 +185,8 @@ pub fn build_router(state: AppState, static_dir: Option<PathBuf>) -> Router {
 
     let mut router = Router::new()
         .nest("/api", api)
+        // A second HUNTR.exe and buat-exe.bat look for a running HUNTR here.
+        .route("/health", get(health))
         .with_state(state)
         .layer(middleware::from_fn(reject_foreign_origins))
         .layer(cors);
@@ -1696,6 +1698,22 @@ mod exit_tests {
         let res = router.oneshot(req).await.unwrap();
         let bytes = axum::body::to_bytes(res.into_body(), 1 << 20).await.unwrap();
         let body: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(body["version"], json!(crate::pack::version_string()));
+    }
+
+    #[tokio::test]
+    async fn root_health_identifies_huntr_for_a_second_launch() {
+        // pack::shell::probe and pack::port ask /health, not /api/health. When it
+        // falls through to the UI they take HUNTR for a foreign program and start
+        // a second instance on the same data.
+        let (state, _dir) = test_state();
+        let router = build_router(state, None);
+        let req = Request::builder().method("GET").uri("/health").body(Body::empty()).unwrap();
+        let res = router.oneshot(req).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(res.into_body(), 1 << 20).await.unwrap();
+        let body: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(body["name"], json!("HUNTR"));
         assert_eq!(body["version"], json!(crate::pack::version_string()));
     }
 }

@@ -101,7 +101,10 @@ set "PATH=%SystemRoot%\System32;%SystemRoot%;%SystemRoot%\System32\WindowsPowerS
 set "HUNTR_DATA_DIR=%SMOKE%\data"
 set "HUNTR_KEY_DIR=%SMOKE%\keys"
 set "SMOKE_PID="
-for /f %%P in ('powershell -NoProfile -Command "(Start-Process -FilePath '%BUILT%' -ArgumentList 'serve','--addr','127.0.0.1:8799' -WindowStyle Hidden -PassThru -RedirectStandardOutput '%WORK%\smoke.log' -RedirectStandardError '%WORK%\smoke-err.log').Id"') do set "SMOKE_PID=%%P"
+rem The PID goes through a file: `for /f` would wait on the pipe the exe inherits
+rem and hang until HUNTR itself exits.
+powershell -NoProfile -Command "(Start-Process -FilePath '%BUILT%' -ArgumentList 'serve','--addr','127.0.0.1:8799' -WindowStyle Hidden -PassThru -RedirectStandardOutput '%WORK%\smoke.log' -RedirectStandardError '%WORK%\smoke-err.log').Id" > "%WORK%\smoke.pid"
+set /p SMOKE_PID=<"%WORK%\smoke.pid"
 set "PATH=%SAVED_PATH%"
 set "OK="
 for /l %%I in (1,1,20) do (
