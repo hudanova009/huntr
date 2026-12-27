@@ -10,7 +10,7 @@
 
 Keamanan ofensif multi-agen, self-hosted — ditulis dengan Rust. Perencana (planner) memecah sebuah tujuan menjadi intent, worker menjalankan tool HTTP dan browser sungguhan, dan setiap temuan ditautkan ke request dan response yang membuktikannya.
 
-[![Release](https://img.shields.io/badge/release-v0.1.0-6C4BF5)](https://github.com/hudanova009/huntr/releases)
+[![Release](https://img.shields.io/badge/release-v0.1.1-6C4BF5)](https://github.com/hudanova009/huntr/releases)
 [![License](https://img.shields.io/badge/license-AGPL--3.0-6C4BF5)](LICENSE)
 [![Rust](https://img.shields.io/badge/Rust-stable-6C4BF5?logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Angular](https://img.shields.io/badge/Angular-22-6C4BF5?logo=angular&logoColor=white)](https://angular.dev/)
@@ -170,7 +170,9 @@ Status tersimpan di **database SQLite mode WAL** tertanam — task, graf ganda, 
 
 ### Satu berkas `.exe` siap pakai (Windows)
 
-Untuk teman programmer yang ingin menjalankan HUNTR tanpa memasang Rust/Node: jalankan `buat-exe.bat` di PC build, lalu bagikan `dist\HUNTR.exe`. Panduan penerima (SmartScreen, Smart App Control, antivirus, verifikasi SHA-256, impor data) ada di [`deploy/README-exe.md`](deploy/README-exe.md).
+**[Unduh `HUNTR.exe` dari rilis terbaru](https://github.com/hudanova009/huntr/releases/latest)**, cocokkan SHA-256-nya dengan yang tertulis di halaman rilis, lalu klik dua kali. Tidak perlu memasang Rust atau Node.js; cukup Chrome atau Edge.
+
+Untuk membuatnya sendiri, jalankan `buat-exe.bat` di PC build; hasilnya ada di `dist\HUNTR.exe`. Panduan penerima (SmartScreen, Smart App Control, antivirus, verifikasi SHA-256, impor data) ada di [`deploy/README-exe.md`](deploy/README-exe.md).
 
 ### Build dari sumber
 

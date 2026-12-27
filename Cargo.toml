@@ -1,6 +1,6 @@
 [package]
 name = "huntr"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 description = "HUNTR — Autonomous multi-agent penetration testing platform written in Rust (ARTEX alternative)"
 license = "AGPL-3.0-or-later"
