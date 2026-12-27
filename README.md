@@ -10,7 +10,7 @@
 
 Self-hosted, multi-agent offensive security — written in Rust. A planner breaks a goal into intents, workers run real HTTP and browser tools, and every finding is pinned to the request and response that proves it.
 
-[![Release](https://img.shields.io/badge/release-v0.1.0-6C4BF5)](https://github.com/hudanova014/huntr/releases)
+[![Release](https://img.shields.io/badge/release-v0.1.0-6C4BF5)](https://github.com/hudanova009/huntr/releases)
 [![License](https://img.shields.io/badge/license-AGPL--3.0-6C4BF5)](LICENSE)
 [![Rust](https://img.shields.io/badge/Rust-stable-6C4BF5?logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Angular](https://img.shields.io/badge/Angular-22-6C4BF5?logo=angular&logoColor=white)](https://angular.dev/)
@@ -175,7 +175,7 @@ To let a fellow programmer run HUNTR with no Rust/Node install: run `buat-exe.ba
 ### Build from source
 
 ```bash
-git clone https://github.com/hudanova014/huntr.git
+git clone https://github.com/hudanova009/huntr.git
 cd huntr
 
 # Angular UI → web/dist/web/browser

@@ -10,7 +10,7 @@
 
 Keamanan ofensif multi-agen, self-hosted — ditulis dengan Rust. Perencana (planner) memecah sebuah tujuan menjadi intent, worker menjalankan tool HTTP dan browser sungguhan, dan setiap temuan ditautkan ke request dan response yang membuktikannya.
 
-[![Release](https://img.shields.io/badge/release-v0.1.0-6C4BF5)](https://github.com/hudanova014/huntr/releases)
+[![Release](https://img.shields.io/badge/release-v0.1.0-6C4BF5)](https://github.com/hudanova009/huntr/releases)
 [![License](https://img.shields.io/badge/license-AGPL--3.0-6C4BF5)](LICENSE)
 [![Rust](https://img.shields.io/badge/Rust-stable-6C4BF5?logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Angular](https://img.shields.io/badge/Angular-22-6C4BF5?logo=angular&logoColor=white)](https://angular.dev/)
@@ -175,7 +175,7 @@ Untuk teman programmer yang ingin menjalankan HUNTR tanpa memasang Rust/Node: ja
 ### Build dari sumber
 
 ```bash
-git clone https://github.com/hudanova014/huntr.git
+git clone https://github.com/hudanova009/huntr.git
 cd huntr
 
 # UI Angular → web/dist/web/browser
