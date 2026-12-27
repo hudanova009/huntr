@@ -2,7 +2,7 @@
 
 **Tanggal:** 2026-12-25
 **Status:** Rancangan (menunggu persetujuan sebelum perencanaan & implementasi)
-**Pemilik:** hudanova014
+**Pemilik:** hudanova009
 **Bahasa dokumen:** Bahasa Indonesia (dokumen untuk pemilik proyek)
 
 ---
